@@ -50,11 +50,11 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { _resetChatRegistry } from '../../src/lib/assistant/chat-registry.js';
-import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
+import { SUPER_STATE_REL, readSuperState, resetSuperIndex, superKey } from '../../src/lib/super/store.js';
 import { MAX_ASK_BODY, aboutHeads, emptySuperState, msgRef, type SuperQueueItem, type SuperState } from '../../src/lib/super/types.js';
-import { _resetSuperInbox, _superInboxDrained, markSuperEventTurn, ownerAbouts, setMemberGateForTest, superOwnerOwes, superStepTargets, wireSuperInbox, writeSuper } from '../../src/lib/super/inbox.js';
+import { _resetSuperInbox, _superInboxDrained, noteMemberToMain, syncMemberMirrors, markSuperEventTurn, noteSuperOwnerMsg, superAskOthers, superOthersWork, ownerAbouts, setMemberGateForTest, superOwnerOwes, superStepTargets, wireSuperInbox, writeSuper } from '../../src/lib/super/inbox.js';
 import { openMessageDebt } from '../../src/lib/super/owed.js';
-import { cardCovers, messageCovers, outwardLine, requestOutwardLine, sanitizeOutward } from '../../src/lib/super/outward.js';
+import { cardCovers, messageCovers, othersJobLine, outwardLine, requestOutwardLine, sanitizeOutward } from '../../src/lib/super/outward.js';
 import { cardGrant, recordStepWords, stepAnswerOf, stepCard } from '../../src/lib/super/step-card.js';
 import { _resetOwnerAnswers, answerOwnerItem, recordStepAnswer } from '../../src/lib/super/answer.js';
 import { mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
@@ -62,6 +62,7 @@ import { quotedData } from '../../src/lib/telegram/inbound.js';
 import { handleSuperVerb, setTeamAskRouteForTest, _setStepCardBetaForTests } from '../../src/server/routes/super.js';
 import { createAgent } from '../../src/lib/agents/store.js';
 import { _resetDelegating } from '../../src/lib/super/delegating.js';
+import { othersJobAt } from '../../src/lib/slack/as-owner.js';
 import { _resetOwnerQuestions } from '../../src/lib/super/owner-question.js';
 
 let dir: string;
@@ -221,7 +222,7 @@ describe('16-17 Dec replay: "Yönetici yetkisiyle birleştir" on his card', () =
   it('the intake only passes his own proven words to the step card (agent-chat wiring)', () => {
     const chat = readFileSync(join(__dirname, '../../src/server/routes/agent-chat.ts'), 'utf-8');
     expect(chat).toMatch(/const stepWords = isSuper && ownWords && words !== null \? superStepTargets\(chatRegistryId, abouts\) : null;/);
-    expect(chat).toMatch(/superOwnerOwes\(chatRegistryId, text, Date\.now\(\), tgRef, ownerPicturePaths\(text, contextRoot\), asksBeside, stepWords, roomRequestOf\(tg\.entry, text\)\)/);
+    expect(chat).toMatch(/superOwnerOwes\(chatRegistryId, text, Date\.now\(\), tgRef, ownerPicturePaths\(text, contextRoot\), asksBeside, stepWords, roomOf\(text\)\)/);
     // A room message (Slack) is never his consent (`superOwnerWordsOf`), so `words` is null for it.
     expect(chat).toMatch(/if \(turn\.telegram === 'room-request'\) return null;/);
   });
@@ -428,6 +429,145 @@ describe('the approval rides the job to a member (18 Dec: the member could not s
     const second = await verb('delegate', { ...job, prompt: `${job.prompt} 2`, for: request.id, outward: PLAIN_STEP }, session, 'm:rota');
     expect(second.status).toBe(400);
     expect(String(second.json.message)).toContain('already went to a job');
+  });
+});
+
+/**
+ * A job a teammate asked for in a channel stays marked as theirs wherever it goes, so what spends,
+ * publishes or deletes in it asks the owner (izin-varsayilan, addition 1; the gate: owner-step.test.ts).
+ */
+describe('whose job it is travels with the job', () => {
+  const REF = msgRef('Can: fiyat satırlarını düzelt');
+  const theirTurn = () => noteSuperOwnerMsg(MAIN, REF, { words: 'fiyat satırlarını düzelt', own: false, others: true });
+  const hisTurn = () => noteSuperOwnerMsg(MAIN, msgRef('devam et'), { words: 'devam et', own: true });
+  const flag = async (id: string) => (await main()).children[id]?.others;
+
+  it('a child started in their turn, the child that takes it over, and a restart in between', async () => {
+    theirTurn();
+    expect((await verb('delegate', job)).status).toBe(200);
+    expect(await flag('child-1')).toBe(true);
+    expect(othersJobAt(['child-1'])).toEqual({ granted: null });
+    // The app restarted: nothing in memory says whose the work was; the record does.
+    _resetSuperInbox(); wireSuperInbox(); resetSuperIndex();
+    const s = await main();
+    expect(superOthersWork(s, MAIN, [{ id: 'q1', sessionId: 'child-1', kind: 'finish' } as SuperQueueItem])).toBe(true);
+    hisTurn();
+    expect((await verb('delegate', { ...job, prompt: `${job.prompt} 2`, succeeds: 'child-1' })).status).toBe(200);
+    expect(await flag('child-2')).toBe(true);
+    // His own job is not marked.
+    expect((await verb('delegate', { ...job, prompt: `${job.prompt} 3` })).status).toBe(200);
+    expect(await flag('child-3')).toBeUndefined();
+    expect(othersJobAt(['child-3'])).toBeNull();
+  });
+
+  it('words sent into a running child make it theirs, and nothing the Super sends in his turn makes it his again', async () => {
+    hisTurn();
+    await verb('delegate', job);
+    theirTurn();
+    await verb('send', { child: 'child-1', text: 'bir satır daha' });
+    expect(await flag('child-1')).toBe(true);
+    expect(othersJobAt(['child-1'])).not.toBeNull();
+    hisTurn();
+    await verb('send', { child: 'child-1', text: 'ne durumda?' });
+    expect(await flag('child-1')).toBe(true);
+    expect(othersJobAt(['child-1'])).not.toBeNull();
+  });
+
+  it('a question it asks keeps whose work it was asked in', async () => {
+    theirTurn();
+    const theirs = await stepAsk(PLAIN_STEP, ['Birleştir', 'Bekle'], Q77);
+    expect((await main()).queue.find((q) => q.id === theirs)?.others).toBe(true);
+    expect(superAskOthers(MAIN, `[super answer] item=${theirs}`)).toBe(true);
+    expect(superAskOthers(MAIN, '[super answer] item=yok')).toBeUndefined();
+    await answerOwnerItem(root, { record: 'main', item: theirs, via: 'chat', answer: { kind: 'question', answers: { [Q77]: 'Bekle' } } });
+    // His answer goes back as an item of the record: still their work, also read with no memory of the turn.
+    const reply = (await main()).queue.find((q) => q.kind === 'reply' && q.answers === theirs)!;
+    expect(reply.others).toBe(true);
+    _resetSuperInbox();
+    expect(superOthersWork(await main(), MAIN, [reply])).toBe(true);
+    wireSuperInbox();
+    await writeSuper(root, (s) => { for (const q of s.queue) if (q.id === theirs || q.id === reply.id) q.state = 'done'; });
+    hisTurn();
+    const his = await stepAsk('git push origin fiyat', ['Gönder', 'Bekle'], 'Göndereyim mi?');
+    expect(superAskOthers(MAIN, `[super answer] item=${his}`)).toBe(false);
+  });
+
+  it('whatever comes back on a member\'s request of theirs is theirs too: an answer, a promised result, a cancel, a child\'s question', async () => {
+    await writeSuper(root, 'm:rota', (s) => {
+      s.session = 'm-1';
+      s.children['kid'] = { sessionId: 'kid', brief: 'x', adopted: false, startedAt: 1, others: true } as never;
+      const item = (id: string, more: object) => ({ id, sessionId: 'm-1', state: 'pending', createdAt: 1, text: 'x', ...more }) as SuperQueueItem;
+      s.queue.push(
+        item('q-req', { kind: 'request', others: true }), item('q-own', { kind: 'request' }), item('q-ask', { kind: 'ask', workOrigin: 'main:q-req', ownerText: 'x?' }),
+        item('q-r1', { kind: 'reply', answers: 'q-ask', workOrigin: 'owner' }), item('q-r2', { kind: 'reply', workOrigin: 'main:q-req', promise: 'result' }), item('q-r3', { kind: 'reply', workOrigin: 'main:q-req', cancels: true }),
+        item('q-kid', { kind: 'question', sessionId: 'kid', requestId: 'r' }), item('q-r4', { kind: 'reply', workOrigin: 'main:q-own' }),
+      );
+    });
+    const q = (await readSuperState(root, 'm:rota')).queue;
+    expect(q.filter((x) => x.others).map((x) => x.id)).toEqual(['q-req', 'q-ask', 'q-r1', 'q-r2', 'q-r3', 'q-kid']);
+  });
+
+  it('what crosses from a member\'s record into main\'s brings it along: its question, its note, a progress line', async () => {
+    await writeSuper(root, 'm:rota', (s) => {
+      s.session = 'm-1'; s.enabled = true;
+      const ask = (id: string, more: object) => ({ id, sessionId: 'm-1', kind: 'ask', state: 'escalated', createdAt: 1, ownerText: `${id}?`, ...more }) as SuperQueueItem;
+      s.queue.push(ask('q-theirs', { others: true }), ask('q-his', {}));
+    });
+    await syncMemberMirrors(superKey(root, 'm:rota'), await readSuperState(root, 'm:rota'));
+    await writeSuper(root, (s) => {
+      s.team.push({ id: 'team-1', runId: '2026-12-25T10:00:00.000Z', jobKind: 'run', queued: false, member: 'rota', request: 'q-req', brief: 'x', startedAt: 1, others: true } as never, { id: 'team-2', runId: '2026-12-25T10:00:01.000Z', jobKind: 'run', queued: false, member: 'rota', request: 'q-own', brief: 'y', startedAt: 1 } as never);
+    });
+    expect(await noteMemberToMain(root, 'rota', 'not 1', { forRequest: 'q-req' })).toBe('told');
+    expect(await noteMemberToMain(root, 'rota', 'not 2', { forRequest: 'q-own' })).toBe('told');
+    expect(await noteMemberToMain(root, 'rota', 'not 3', { others: true })).toBe('told');
+    // Read as after a restart: from the record alone.
+    _resetSuperInbox();
+    const s = await main();
+    const theirs = (q: SuperQueueItem | undefined): boolean => superOthersWork(s, MAIN, [q!]);
+    expect(['q-theirs', 'q-his'].map((id) => theirs(s.queue.find((q) => q.kind === 'member' && q.answers === id)))).toEqual([true, false]);
+    expect(['not 1', 'not 2', 'not 3'].map((t) => theirs(s.queue.find((q) => q.kind === 'member-note' && q.text === t)))).toEqual([true, false, true]);
+    expect(theirs({ id: 'q-p', sessionId: MAIN, kind: 'progress', state: 'pending', createdAt: 1, progress: { jobs: [{ team: 'team-1', ref: 'x' }] } } as never)).toBe(true);
+    wireSuperInbox();
+  });
+
+  it('whoever does the job is told what is not theirs to decide, whatever way they would do it', async () => {
+    const line = othersJobLine(false);
+    expect(line).toContain('code or a script you write yourself included');
+    hisTurn();
+    await verb('delegate', job);
+    expect(sent.prompts.at(-1)).not.toContain(line);
+    theirTurn();
+    await verb('delegate', { ...job, prompt: `${job.prompt} 2` });
+    expect(sent.prompts.at(-1)).toContain(line);
+  });
+
+  it('a job kept in the pool, and a request to a member', async () => {
+    theirTurn();
+    expect((await verb('pool-add', { ...job, note: 'sonra' })).status).toBe(200);
+    expect((await main()).pool[0]?.others).toBe(true);
+    expect((await verb('team-ask', { member: 'rota', text: 'Rotaya bak.', brief: 'rota' })).status).toBe(200);
+    expect((await main()).team.at(-1)?.others).toBe(true);
+    expect((await readSuperState(root, 'm:rota')).queue.find((q) => q.kind === 'request')?.others).toBe(true);
+  });
+
+  it('their message is never his word for an outward step; his card is, and the child carries exactly that step', async () => {
+    const theirs = msgRef('Can: PR 77 birleştir');
+    noteSuperOwnerMsg(MAIN, theirs, { words: 'PR 77 birleştir', own: false, others: true });
+    const during = await verb('delegate', { ...job, outward: PLAIN_STEP, origin: theirs });
+    expect([during.status, during.json.error]).toEqual([400, 'outward_needs_owner']);
+    await superOwnerOwes(MAIN, 'PR 77 birleştir', Date.now(), theirs, [], [], null, { request: 'r12345', room: '#urun', others: true });
+    markSuperEventTurn(MAIN, true);
+    const later = await verb('delegate', { ...job, outward: PLAIN_STEP, origin: theirs });
+    expect([later.status, later.json.error]).toEqual([400, 'outward_needs_owner']);
+    expect(String(later.json.message)).toContain("somebody else's request");
+    expect(sent.prompts).toHaveLength(0);
+
+    theirTurn();
+    const id = await stepAsk(PLAIN_STEP, ['Birleştir', 'Bekle'], Q77);
+    await answerOwnerItem(root, { record: 'main', item: id, via: 'chat', answer: { kind: 'question', answers: { [Q77]: 'Birleştir' } } });
+    const ok = await verb('delegate', { ...job, outward: PLAIN_STEP, card: id });
+    expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+    expect(othersJobAt(['child-1'])).toEqual({ granted: { step: PLAIN_STEP, exact: true } });
   });
 });
 

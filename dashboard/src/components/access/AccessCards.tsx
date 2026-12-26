@@ -93,10 +93,18 @@ export function AccessCardBody({ card, row = false }: { card: AccessCardView; ro
     }
     if (c.choice === 'always') return t('access.choice.always').replace('{domain}', namesOf(grants));
     if (c.choice === 'deny') return card.isNew ? t('access.choice.deny.new') : refuses.length ? t('access.choice.deny.known').replace('{domain}', namesOf(refuses)) : t('access.choice.deny.plain');
+    if (c.choice === 'once' && card.job) return t('access.choice.onceJob');
     if (c.choice === 'once' || c.choice === 'typed') return t(`access.choice.${c.choice}`);
     return c.label;
   };
+  /** The yes that covers the job says so, and names exactly what still asks for this person. */
+  const jobDesc = (job: NonNullable<AccessCardView['job']>): string => {
+    const names = inWords(job.names, 'short');
+    const still = job.kind === 'adds' || !names ? '' : t(job.names.length > 1 ? 'access.card.job.still.many' : 'access.card.job.still.one').replace('{what}', names);
+    return t(`access.card.job.${job.kind}`).replace('{name}', first).replace('{still}', still).replace('{what}', names);
+  };
   const desc = (c: CardChoice): string => {
+    if (card.job && c === (draft ? 'send' : access ? 'once' : 'approve')) return jobDesc(card.job);
     if (c === 'deny' && draft) return t(refuses.length === 1 ? 'access.card.never.one' : 'access.card.never.many').replace('{name}', first);
     if (c === 'deny') {
       if (card.isNew) return t('access.card.deny.new').replace('{name}', first);

@@ -76,7 +76,7 @@ import {
   type OwedEnd,
 } from './owed.js';
 import { recordStepWords } from './step-card.js';
-import { requestOutwardLine } from './outward.js';
+import { othersJobLine, requestOutwardLine } from './outward.js';
 import { vaultLiveChildren } from './capacity.js';
 import { vaultDelegating } from './delegating.js';
 import {
@@ -596,6 +596,8 @@ export async function syncMemberMirrors(memberKey: string, state: SuperState): P
       s.queue.push({
         id, sessionId: q.sessionId, kind: 'member', state: his ? 'escalated' : 'pending', createdAt: now,
         member: slug, answers: q.id, of, ...(his ? { ownerTalk: true as const } : {}),
+        // Whose work it is crosses with it: main cannot read it from its own record.
+        ...(q.others ? { others: true as const } : {}),
         ...(q.requestId ? { requestId: q.requestId } : {}),
         ...(text ? { ownerText: text } : {}),
         ...(q.ask ? { ask: q.ask } : {}),
@@ -1033,6 +1035,8 @@ export async function writeSuper(
     const before = new Map(draft.queue.map((q) => [q.id, q.state]));
     const padBefore = new Map((draft.pad ?? []).map((p) => [p.id, p.section]));
     const out = fn(draft) ?? draft;
+    // Whose work an item is comes with it into the record, whatever put it there (izin-varsayilan).
+    for (const q of out.queue) if (!q.others && itemOthers(out, q)) q.others = true;
     // The owed ledger starts with the first write after the upgrade (never on a read).
     stampOwedSince(out, Date.now());
     // An item that went pending -> delivered in THIS write and is owed (awaited, or its child
@@ -1135,6 +1139,8 @@ export interface SuperEventFrame {
    *  debt's ref): the bridge asks the Telegram route with them (talimat-yuku K2). Server-side only,
    *  never sent to the window. */
   refs?: string[];
+  /** The turn brings back somebody else's work ({@link superOthersWork}): never sent to the window. */
+  others?: true;
 }
 
 export interface SuperInbox {
@@ -1578,10 +1584,24 @@ function setOthersTurn(sessionId: string, others: boolean): void {
   else { othersTurns.delete(sessionId); w.spans[w.spans.length - 1].to = Date.now(); }
   othersWork.set(sessionId, w);
 }
+const jobOthers = (s: SuperState, child?: string, team?: string): boolean => (team ? s.team.find((j) => j.id === team) : child ? s.children[child] : undefined)?.others === true;
+/**
+ * Is this item of the record somebody else's work? Its own mark, the child or team job it is about, the
+ * question it answers, or the request it comes from. Every write stamps it (`writeSuper`), so an answer
+ * of the owner's to a coworker's question, from any surface, goes on with the coworker's job.
+ */
+function itemOthers(s: SuperState, q: SuperQueueItem): boolean {
+  if (q.others || jobOthers(s, q.sessionId, q.team) || q.progress?.jobs.some((j) => jobOthers(s, j.child, j.team))) return true;
+  const from = [q.answers, isMainWork(q.workOrigin) ? q.workOrigin?.slice('main:'.length) : undefined];
+  return from.some((id) => id !== undefined && s.queue.some((x) => x.id === id && x !== q && x.others === true));
+}
 /** Does one of these results, or an answer still owed, belong to somebody else's request: it answers
  *  that message, or its job carries no message and was started while that request (or a result of it)
  *  was being worked on? */
-export function superOthersWork(s: SuperState, sessionId: string, items: readonly SuperQueueItem[], owed: readonly { ref: string; child?: string; team?: string }[] = []): boolean {
+export function superOthersWork(s: SuperState, sessionId: string, items: readonly SuperQueueItem[], owed: readonly Pick<SuperOwed, 'ref' | 'child' | 'team' | 'others' | 'asked'>[] = []): boolean {
+  // The record says it of the request, the debt and the job, also after a restart of the app. A debt
+  // of a channel request itself (`asked`) is always somebody else's: the owner's own opens none.
+  if (items.some((q) => itemOthers(s, q)) || owed.some((d) => d.others || d.asked || jobOthers(s, d.child, d.team))) return true;
   const w = othersWork.get(sessionId);
   if (!w) return false;
   if (turnRefs(s, items, owed).some((r) => w.refs.has(r))) return true;
@@ -1590,21 +1610,33 @@ export function superOthersWork(s: SuperState, sessionId: string, items: readonl
     return !!job && !job.origin && w.spans.some((x) => job.startedAt >= x.from && job.startedAt <= (x.to ?? Infinity));
   });
 }
+/** Was the question this answer (`[super answer] item=…`) is for asked in a turn that worked for
+ *  somebody else? Undefined when the record no longer holds it. */
+export function superAskOthers(sessionId: string, answer: string): boolean | undefined {
+  const root = superKeyOfSession(sessionId);
+  const id = /\bitem=([A-Za-z0-9_-]+)/.exec(answer)?.[1];
+  const s = root ? lastStates.get(keyOf(root)) : undefined;
+  const q = id ? s?.queue.find((x) => x.id === id) : undefined;
+  return s && q ? itemOthers(s, q) : undefined;
+}
+/** Is the Super's running turn somebody else's request, or work that came of one? */
+export const superOthersTurn = (sessionId: string): boolean => othersTurns.has(sessionId);
 /**
  * Whose turn a message makes, for {@link noteSuperOwnerMsg}. `proof`: the server proved the owner
  * wrote it; `ownFiles`: late files of a request they wrote; `continues` (the server goes on after a
  * limit reset) and `cardAnswer` (a tap on a question a turn asked): the work that stopped goes on, so
- * it stays whose it was, and one no longer known (a restart, an inbox turn in between) is not the
- * owner's; `serverWritten`: the server's own text, which never frees a turn of somebody else.
+ * it stays whose it was. `was`: what the record says of it (the question's own, the last turn's mark),
+ * true for somebody else's; with no record it is the owner's only when this process saw it was;
+ * `serverWritten`: the server's own text, which never frees a turn of somebody else.
  */
-export function superTurnWho(sessionId: string, t: { proof: boolean; midTurn: boolean; roomRequest?: boolean; ownFiles?: boolean; data?: boolean; cardAnswer?: boolean; continues?: boolean; serverWritten?: boolean }): { own: boolean; midTurn: boolean; data: boolean; others: boolean } {
+export function superTurnWho(sessionId: string, t: { proof: boolean; midTurn: boolean; roomRequest?: boolean; ownFiles?: boolean; data?: boolean; cardAnswer?: boolean; continues?: boolean; was?: boolean; serverWritten?: boolean }): { own: boolean; midTurn: boolean; data: boolean; others: boolean } {
   const wasOwn = ownerMsgEntries.get(sessionId)?.own === true;
   const goesOn = t.continues === true || t.cardAnswer === true;
   return {
     own: t.proof || t.ownFiles === true || (goesOn && wasOwn),
-    midTurn: t.midTurn || goesOn || t.serverWritten === true,
+    midTurn: t.midTurn || (goesOn && t.was === undefined) || t.serverWritten === true,
     data: t.data === true,
-    others: goesOn ? !t.proof && !wasOwn : t.roomRequest === true && !t.proof && !t.ownFiles,
+    others: goesOn ? !t.proof && (t.was ?? !wasOwn) : t.roomRequest === true && !t.proof && !t.ownFiles,
   };
 }
 export function noteSuperOwnerMsg(sessionId: string, ref: string | null, more: { parts?: readonly string[]; words?: string; pictures?: readonly string[]; own?: boolean; /** it joined a turn already running */ midTurn?: boolean; /** the owner's, but data only (a forward, a file): it leaves a running turn of theirs theirs */ data?: boolean; /** somebody else's approved request */ others?: boolean } = {}): void {
@@ -2198,7 +2230,7 @@ export function superOwnerOwes(
   stepWords: { targets: readonly string[]; plain: boolean } | null = null,
   /** The channel request this turn is (the hub proved it, `telegramRefs`): its jobs' results are
    *  owed to that channel too. */
-  room: { request: string; room: string } | null = null,
+  room: { request: string; room: string; others?: true } | null = null,
 ): Promise<void> {
   const root = superKeyOfSession(sessionId);
   if (!root || typeof text !== 'string' || !text.trim() || text.startsWith('/')) return Promise.resolve();
@@ -2213,9 +2245,10 @@ export function superOwnerOwes(
     const card = /^\[super answer\] item=(\S+)/.exec(text)?.[1];
     if (card && QUEUE_ID_RE.test(card)) closeStepsByCard(s, card, now);
     const ref = tgRef && MSG_REF_RE.test(tgRef) ? tgRef : msgRefOf(text);
-    if (room) noteRoomRef(s, { ref, ...room }, now);
+    if (room) noteRoomRef(s, { ref, request: room.request, room: room.room }, now);
     if (openDebts(s).some((d) => d.kind === 'msg' && d.ref === ref && (d.nudges === 0 || d.parked === 'limit'))) return;
     const d = openMessageDebt(s, text, now, ref);
+    if (room?.others) d.others = true;
     d.gist = ownerGist(text, languageOfKey(keyOf(root)));
     // C8: the pictures he sent with it (checked at intake, S3); a resubmit above keeps the first's.
     if (pictures.length) d.pictures = [...pictures].slice(0, 8);
@@ -3228,6 +3261,7 @@ function requestItemLines(vault: string, item: SuperQueueItem): string[] {
     ...(item.kind === 'request' && item.owner ? [ownerRelayBlock(item.owner)] : []),
     // An outward step the owner approved rides the job itself (K4): server-built, outside the fence.
     ...(item.kind === 'request' && item.outward ? [requestOutwardLine(item.id, item.outward)] : []),
+    ...(item.kind === 'request' && item.others ? [othersJobLine(!!item.outward)] : []),
   ];
 }
 
@@ -5172,6 +5206,7 @@ async function pumpOnce(key: string): Promise<void> {
       : { kind: 'batch', child: items[0]?.sessionId ?? session, batch, items: items.filter((q) => !progressItem(q)).map((q) => ({ item: q.id, child: q.sessionId, kind: q.kind, ...(q.team ? { team: q.team } : {}) })) };
     const refs = turnRefs(state, items, owedNow);
     if (refs.length) event.refs = refs;
+    if (superOthersWork(state, session, items, owedNow)) event.others = true;
     // Whose work this turn is (plan-r10 1): a request's or reply's `main:<item>`, a batch's one origin.
     const turnOrigin = turnOriginOf(state, items);
     let ok = false;
@@ -5592,10 +5627,11 @@ export async function noteRequestToGlobalChat(root: string, slug: string, reques
   const homeRoot = globalTeamContextRoot(home);
   const id = superIdOfMember(slug);
   const project = { name: superVaultName(root), request: requestId, done };
+  const others = (await readSuperState(root, id, superSanitizeOpts()).catch(() => null))?.queue.some((q) => q.id === requestId && q.others === true) === true;
   let added = false;
   await writeSuper(homeRoot, id, (s) => {
     if (!s.session) return;
-    s.queue.push({ id: newQueueId(), sessionId: s.session, kind: 'project-result', state: 'pending', createdAt: Date.now(), project, text: line.slice(0, MAX_REQUEST_TEXT) });
+    s.queue.push({ id: newQueueId(), sessionId: s.session, kind: 'project-result', state: 'pending', createdAt: Date.now(), project, text: line.slice(0, MAX_REQUEST_TEXT), ...(others ? { others: true as const } : {}) });
     countEvent(s);
     added = true;
   });
@@ -5700,16 +5736,18 @@ export type MemberNoteResult = 'told' | 'super_off' | 'unknown_item';
  * `ownerAsked` says the owner himself told the member to pass it on. Main off or with no session:
  * `super_off` (the member tells the owner itself). Nothing goes to Telegram by itself.
  */
-export async function noteMemberToMain(contextRoot: string, slug: string, text: string, opts: { forRequest?: string; ownerAsked?: boolean } = {}): Promise<MemberNoteResult> {
+export async function noteMemberToMain(contextRoot: string, slug: string, text: string, opts: { forRequest?: string; ownerAsked?: boolean; /** the member's turn worked for somebody else */ others?: boolean } = {}): Promise<MemberNoteResult> {
   const root = rootOf(contextRoot);
   let result = 'super_off' as MemberNoteResult;
   await writeSuper(root, (s) => {
     if (!s.enabled || !s.session) return;
     let origin: string | undefined;
+    let others = opts.others === true;
     if (opts.forRequest) {
       const job = s.team.find((j) => j.request === opts.forRequest && j.member === slug);
       if (!job) { result = 'unknown_item'; return; }
       origin = job.origin;
+      others ||= job.others === true;
     }
     s.queue.push({
       id: newQueueId(), sessionId: s.session, kind: 'member-note', state: 'pending', createdAt: Date.now(),
@@ -5717,6 +5755,7 @@ export async function noteMemberToMain(contextRoot: string, slug: string, text: 
       ...(opts.forRequest ? { forRequest: opts.forRequest } : {}),
       ...(opts.ownerAsked ? { ownerAsked: true as const } : {}),
       ...(origin ? { origin } : {}),
+      ...(others ? { others: true as const } : {}),
     });
     countEvent(s);
     result = 'told';

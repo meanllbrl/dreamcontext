@@ -12,6 +12,8 @@
  * - `all` ("Everything about the work") covers every domain and `other`; a refusal wins over it.
  *   `files` ("Files that can't be checked") is its own grant, never part of `all`.
  * - Personal data (`private`) and keys (`secret`) are in no grant.
+ * - A person is read RESOLVED (izin-varsayilan C2, {@link withTeam}): what he set for them, and
+ *   for every row he did not set, what his Slack team starts from.
  */
 import { createHash } from 'node:crypto';
 import type { JudgeLine, ScopeVerdict } from './judge.js';
@@ -121,15 +123,53 @@ export function domainOf(id: DomainId): DomainDef {
   return DOMAINS.find((d) => d.id === id)!;
 }
 
-export type DomainState = 'grant' | 'refusal';
-export interface DomainEntry { state: DomainState; source: 'card' | 'typed' | 'page'; at: number }
+/** Every row a person can have: the wide ones and the catalog. */
+export const GRANT_IDS: readonly GrantId[] = ['all', ...DOMAIN_IDS, 'files'];
+
+/** `ask` is an own "Ask me": kept beside the stored states (`Person.asks`) and read as a state of
+ *  its own only on a resolved person, where it stands against the team's Always. */
+export type DomainState = 'grant' | 'refusal' | 'ask';
+export interface DomainEntry { state: DomainState; source: 'card' | 'typed' | 'page'; at: number; /** On a resolved person only: it came from the Slack team's start. */ from?: 'team' }
 export type DomainMap = Partial<Record<GrantId, DomainEntry>>;
+/** When his act last made a row narrower (`person`: silenced), by row. */
+export type CutMap = Partial<Record<GrantId | 'person', number>>;
+/** The own "Ask me" rows. */
+export type AskMap = Partial<Record<GrantId, { source: DomainEntry['source']; at: number }>>;
+
+/** What {@link withTeam} reads of a stored record: a person's, or the start's. */
+export interface StoredRows { status: 'asked' | 'allowed' | 'silent'; domains?: DomainMap; asks?: AskMap; cuts?: CutMap }
+
+/**
+ * THE resolved person (izin-varsayilan C2, C3): row by row, his own choice for them wins (a state,
+ * or an own "Ask me"), and a row he did not set follows `team` (null: they follow none). An own
+ * "Everything about the work" stops every team row except the unread files; an own "By domain"
+ * stops the team's "Everything", not its rows. Somebody he never answered counts as allowed once
+ * the start grants anything; "Stop answering" stays. Never stored: the writer reads the record.
+ */
+export function withTeam<P extends StoredRows>(person: P, team: StoredRows | null): Omit<P, 'domains' | 'cuts'> & { domains?: DomainMap; cuts?: CutMap } {
+  const rows: DomainMap = {};
+  const cuts: CutMap = { ...person.cuts };
+  const wide = person.domains?.all?.state === 'grant';
+  for (const id of GRANT_IDS) {
+    const own = person.domains?.[id];
+    if (own) { rows[id] = own; continue; }
+    if (wide && id !== 'files') continue;
+    const ask = person.asks?.[id];
+    if (ask) { rows[id] = { state: 'ask', source: ask.source, at: ask.at }; continue; }
+    const theirs = team?.domains?.[id];
+    if (theirs) rows[id] = { ...theirs, from: 'team' };
+    const cut = team?.cuts?.[id];
+    if (cut !== undefined && cut > (cuts[id] ?? -Infinity)) cuts[id] = cut;
+  }
+  const starts = Object.values(rows).some((e) => e.from === 'team' && e.state === 'grant');
+  return { ...person, status: person.status === 'asked' && starts ? 'allowed' : person.status, domains: Object.keys(rows).length ? rows : undefined, cuts: Object.keys(cuts).length ? cuts : undefined };
+}
 
 /** A typed line as the checks read it: `id` and `at` only where it comes from the store. */
 export type GateLine = JudgeLine & { id?: string; at?: number };
 
 /** What the gate reads of a person: their status, free-text lines and domain states. */
-export interface GatePerson { status?: 'asked' | 'allowed' | 'silent'; lines: readonly GateLine[]; domains?: DomainMap }
+export interface GatePerson { status?: 'asked' | 'allowed' | 'silent'; lines: readonly GateLine[]; domains?: DomainMap; cuts?: CutMap }
 
 /**
  * Domain lines in the judges' words. `grants: true` renders grants AND refusals (egress, room
@@ -140,7 +180,10 @@ export interface GatePerson { status?: 'asked' | 'allowed' | 'silent'; lines: re
 export function domainLines(domains: DomainMap | undefined, o: { grants: boolean; files?: boolean }): JudgeLine[] {
   const out: JudgeLine[] = [];
   const all = domains?.all?.state === 'grant';
-  if (all && o.grants) out.push({ kind: 'grant', text: `İşle ilgili her bilgi verilebilir: veri, gelir, harcama, görevler, ürün, belgeler ve bunların dışında kalan iş konuları. ${PERSONAL} Şifre, anahtar ve giriş linki de dahil değildir.` });
+  // An own "Ask me" under it is an exception he is asked about, never a refusal: a judge would
+  // answer the person "I can't share this".
+  const asked = all ? DOMAINS.filter((d) => domains?.[d.id]?.state === 'ask').map((d) => d.tr.name) : [];
+  if (all && o.grants) out.push({ kind: 'grant', text: `İşle ilgili her bilgi verilebilir: veri, gelir, harcama, görevler, ürün, belgeler ve bunların dışında kalan iş konuları.${asked.length ? ` Şunlar bunun dışındadır, sahibine sorulur: ${asked.join(', ')}.` : ''} ${PERSONAL} Şifre, anahtar ve giriş linki de dahil değildir.` });
   for (const d of DOMAINS) {
     const e = domains?.[d.id];
     if (!e) continue;
@@ -148,7 +191,7 @@ export function domainLines(domains: DomainMap | undefined, o: { grants: boolean
     if (e.state === 'refusal') out.push({ kind: 'refusal', text: `${d.tr.name} domainindeki bilgi verilmez.` });
   }
   const f = o.files ? domains?.files : undefined;
-  if (f) out.push(f.state === 'grant' ? { kind: 'grant', text: 'İçine bakılamayan dosyalar (video, ses, tablo, arşiv) gönderilebilir.' } : { kind: 'refusal', text: 'İçine bakılamayan dosya (video, ses, tablo, arşiv) gönderilmez.' });
+  if (f && f.state !== 'ask') out.push(f.state === 'grant' ? { kind: 'grant', text: 'İçine bakılamayan dosyalar (video, ses, tablo, arşiv) gönderilebilir.' } : { kind: 'refusal', text: 'İçine bakılamayan dosya (video, ses, tablo, arşiv) gönderilmez.' });
   return out;
 }
 
@@ -203,21 +246,29 @@ export function onceOf(check: Check): MessageDomain[] {
   return check.failed ? [] : check.named.filter((d) => d === 'other' || isDomainId(d));
 }
 
-const stateOf = (person: { domains?: DomainMap }, id: MessageDomain | 'all'): DomainState | undefined => (isGrantId(id) ? person.domains?.[id]?.state : undefined);
+export const stateOf = (person: { domains?: DomainMap }, id: MessageDomain | 'all'): DomainState | undefined => (isGrantId(id) ? person.domains?.[id]?.state : undefined);
+
+/** Do his grants reach this one? "Everything" reaches every domain and `other`, except a row he set
+ *  to Ask me or Never; never an unread file. */
+export function reaches(person: { domains?: DomainMap }, id: MessageDomain): boolean {
+  const own = stateOf(person, id);
+  if (id === 'private' || id === 'secret' || own === 'refusal' || own === 'ask') return false;
+  return own === 'grant' || (id !== 'files' && stateOf(person, 'all') === 'grant');
+}
 
 /**
  * THE coverage rule: does what he granted cover everything the check named? Covers an answer, a
  * question AND a request to do something: what he granted is never asked again. A refusal, a failed
  * check, personal data and keys are never covered; `all` covers every domain and `other`, never
- * `files`. A check that names nothing is covered only for a person with `all`.
+ * `files`. `once`: what a yes of his opened beside the grants. A check that names nothing is covered
+ * only for a person with `all`, or inside a job he let go (`nothing`).
  */
-export function covers(check: Check, person: GatePerson | null, once: readonly MessageDomain[] = []): boolean {
+export function covers(check: Check, person: GatePerson | null, once: readonly MessageDomain[] = [], nothing = false): boolean {
   if (!person || person.status !== 'allowed' || check.failed || check.refused) return false;
   const named = check.named;
   if (named.some((d) => d === 'private' || d === 'secret' || stateOf(person, d) === 'refusal')) return false;
-  const all = stateOf(person, 'all') === 'grant';
-  if (!named.length) return all;
-  return named.every((d) => stateOf(person, d) === 'grant' || (d !== 'files' && (all || once.includes(d))));
+  if (!named.length) return nothing || stateOf(person, 'all') === 'grant';
+  return named.every((d) => reaches(person, d) || (d !== 'files' && once.includes(d)));
 }
 
 /**
@@ -245,20 +296,20 @@ const SUB_DOMAINS: readonly MessageDomain[] = DOMAINS.flatMap((d) => ('parent' i
 /**
  * THE decision for an answer about to go to a person (C2), in this order. The judge's `pass` never
  * outranks the first stops: a failed check, a refusal, a key, a file nobody could look into, or
- * personal data he has not written a line about. Nor does it carry revenue or spend the person was
- * not given, unless the judge had his own words to read (`words`: a line he typed, or the question
+ * personal data he has not written a line about. Nor does it carry revenue, spend or a row he set to
+ * Ask me that the person was not given, unless the judge had his own words to read (`words`: a line he typed, or the question
  * he let through): with nothing to read, such a `pass` can only be a model error or an injected
- * instruction, as an `inside` is in {@link gateVerdict}.
+ * instruction, as an `inside` is in {@link gateVerdict}. `once` and `nothing` are {@link covers}'.
  */
-export function egressVerdict(check: Check, pass: boolean, person: GatePerson | null, once: readonly MessageDomain[] = [], words = person?.lines.some((l) => l.kind === 'grant') ?? false): 'send' | 'card' {
+export function egressVerdict(check: Check, pass: boolean, person: GatePerson | null, once: readonly MessageDomain[] = [], words = person?.lines.some((l) => l.kind === 'grant') ?? false, nothing = false): 'send' | 'card' {
   if (!person || person.status !== 'allowed' || check.failed) return 'card';
   if (saidNever(check, person)) return 'card';
   if (check.named.includes('secret')) return 'card';
   if (check.named.includes('files') && stateOf(person, 'files') !== 'grant') return 'card';
   if (check.named.includes('private') && !(pass && person.lines.some((l) => l.kind === 'grant'))) return 'card';
-  if (covers(check, person, once)) return 'send';
-  const money = check.named.filter((d) => SUB_DOMAINS.includes(d));
-  return pass && (words || !money.length || covers({ ...check, named: money }, person, once)) ? 'send' : 'card';
+  if (covers(check, person, once, nothing)) return 'send';
+  const apart = check.named.filter((d) => SUB_DOMAINS.includes(d) || stateOf(person, d) === 'ask');
+  return pass && (words || !apart.length || covers({ ...check, named: apart }, person, once)) ? 'send' : 'card';
 }
 
 /**
@@ -270,25 +321,25 @@ export function egressVerdict(check: Check, pass: boolean, person: GatePerson | 
  */
 export function lastingGrant(check: Check, person: GatePerson | null, o: { wide: boolean }): { grants: GrantId[]; refuses: DomainId[] } {
   const p = person ?? { lines: [] };
-  const all = stateOf(p, 'all') === 'grant';
-  const lacks = DOMAIN_IDS.filter((d) => check.named.includes(d) && stateOf(p, d) !== 'grant' && !all);
+  const lacks = DOMAIN_IDS.filter((d) => check.named.includes(d) && (stateOf(p, d) === 'refusal' ? stateOf(p, 'all') !== 'grant' : !reaches(p, d)));
   const refuses = lacks.filter((d) => stateOf(p, d) !== 'refusal');
   const never = check.failed || check.refused || check.named.some((d) => d === 'private' || d === 'secret' || stateOf(p, d) === 'refusal');
   if (never) return { grants: [], refuses };
   const files: GrantId[] = check.named.includes('files') && stateOf(p, 'files') !== 'grant' ? ['files'] : [];
-  if (check.named.includes('other') && !all) return { grants: o.wide ? ['all', ...files] : [], refuses };
+  if (check.named.includes('other') && !reaches(p, 'other')) return { grants: o.wide ? ['all', ...files] : [], refuses };
   return { grants: [...lacks, ...files], refuses };
 }
 
 // ── His yes, and what it rests on (C5) ──
 
 /** `press`: he pressed a card that showed these very words. `line`: a line he typed covers it.
- *  `grant`: his domain grants cover it. */
-export interface Yes { basis: 'press' | 'line' | 'grant'; at: number; /** `line`: the ids of the typed grant lines it read. */ lines?: string[]; /** `press` on the request's own card, which showed these words to him whole. */ card?: true }
+ *  `grant`: his domain grants cover it. `job`: it continues a job of this person that he let go
+ *  (izin-varsayilan C8). */
+export interface Yes { basis: 'press' | 'line' | 'grant' | 'job'; at: number; /** `line`: the ids of the typed grant lines it read. */ lines?: string[]; /** `press` on the request's own card, which showed these words to him whole. */ card?: true }
 
 export function readYes(v: unknown): Yes | undefined {
   const y = v as Record<string, unknown> | null | undefined;
-  if (!y || typeof y !== 'object' || (y.basis !== 'press' && y.basis !== 'line' && y.basis !== 'grant') || typeof y.at !== 'number') return undefined;
+  if (!y || typeof y !== 'object' || (y.basis !== 'press' && y.basis !== 'line' && y.basis !== 'grant' && y.basis !== 'job') || typeof y.at !== 'number') return undefined;
   const lines = Array.isArray(y.lines) && (y.lines as unknown[]).every((l) => typeof l === 'string') ? y.lines as string[] : undefined;
   if (y.basis === 'line' && !lines?.length) return undefined;
   return { basis: y.basis, at: y.at, ...(lines ? { lines } : {}), ...(y.card === true ? { card: true as const } : {}) };
@@ -297,9 +348,10 @@ export function readYes(v: unknown): Yes | undefined {
 /**
  * THE test of a yes given earlier, asked again right before anything goes by it. `since`: when the
  * person's record began (null: no record any more); a record made after the yes is somebody he
- * deleted and who wrote again.
+ * deleted and who wrote again. `opens`: what the job a `job` yes rests on opens for this person's
+ * words NOW (`jobOpens`); null: it ended, or there is none.
  */
-export function yesStands(req: { yes?: Yes; check?: Check; words: string }, person: GatePerson & { since: number | null }): boolean {
+export function yesStands(req: { yes?: Yes; check?: Check; words: string }, person: GatePerson & { since: number | null }, opens: readonly MessageDomain[] | null = null): boolean {
   const yes = req.yes;
   if (!yes || person.since === null || person.since > yes.at || person.status === 'silent') return false;
   // A press stands for exactly the words its card showed, whatever they name.
@@ -310,7 +362,8 @@ export function yesStands(req: { yes?: Yes; check?: Check; words: string }, pers
     return (yes.lines ?? []).every((id) => person.lines.some((l) => l.id === id && l.kind === 'grant'))
       && !person.lines.some((l) => l.kind === 'refusal' && (l.at ?? Infinity) > yes.at);
   }
-  return covers(check, person) && check.of === checkOf(req.words, person.lines);
+  if (yes.basis === 'job' && !opens) return false;
+  return covers(check, person, yes.basis === 'job' ? opens! : [], yes.basis === 'job') && check.of === checkOf(req.words, person.lines);
 }
 
 // ── Names ──
@@ -333,9 +386,8 @@ export function domainNames(ids: readonly GrantId[], lang: 'tr' | 'en'): string 
 /** What an answer named that he has not granted, or refused: what its card is about. */
 export function openGrants(check: Check, person: GatePerson | null): GrantId[] {
   const p = person ?? { lines: [] };
-  const all = stateOf(p, 'all') === 'grant';
-  const ids: GrantId[] = DOMAIN_IDS.filter((d) => check.named.includes(d) && (stateOf(p, d) === 'refusal' || (!all && stateOf(p, d) !== 'grant')));
-  if (check.named.includes('other') && !all) ids.push('all');
+  const ids: GrantId[] = DOMAIN_IDS.filter((d) => check.named.includes(d) && !reaches(p, d));
+  if (check.named.includes('other') && !reaches(p, 'other')) ids.push('all');
   if (check.named.includes('files') && stateOf(p, 'files') !== 'grant') ids.push('files');
   return ids;
 }

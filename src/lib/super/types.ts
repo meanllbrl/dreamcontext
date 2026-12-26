@@ -944,6 +944,9 @@ export interface SuperChild {
   origin?: string;
   /** A member Super's child: whose work it does (`delegate --for`, else the issuing turn's). */
   workOrigin?: SuperWorkOrigin;
+  /** Somebody else's request started it or moved it on (izin-varsayilan): its result is still their
+   *  turn, and what spends, publishes or deletes in it asks the owner. Gone once he sends it on himself. */
+  others?: true;
   /** Main Super promised a member this child's result (`super team answer <item> --after <child>`,
    *  uye-bekleme-haber, owner 2026-12-05: Micheal waited 1-2 h on a promise kept only in text).
    *  When its done, stuck or gone event reaches main, the server writes the child's last reply
@@ -1161,6 +1164,9 @@ export interface SuperQueueItem {
   /** A `request` that carries an outward step the owner approved (`team ask --outward`, K4): the
    *  member passes it on to the child that runs it (`delegate --for <item> --outward`). */
   outward?: OutwardGrant;
+  /** It is somebody else's work (`SuperChild.others`): a request passed on or a question asked while
+   *  working for them, and what answers or comes of one. Stamped by every write (inbox.ts). */
+  others?: true;
   /** When a child of the member took that step (`delegate --for <item> --outward`): one request,
    *  one child (K4). */
   outwardUsed?: number;
@@ -1740,6 +1746,8 @@ export interface SuperTeamJob {
   awaited?: true;
   /** The owner message it answers (`msgRef`): every awaited=owner event of it says `origin=<ref>`. */
   origin?: string;
+  /** Given in a turn that worked for somebody else (`SuperChild.others`). */
+  others?: true;
   /** Where the owner wants its result (`team ask --target`, where.ts K1): a done short of it opens a step debt. */
   target?: WhereTarget;
   /** The task it works for (`team ask --task`): its decision ledger rode the brief (K3). */
@@ -1895,6 +1903,8 @@ export interface SuperPoolItem {
   /** The push, PR or deploy his own message named, checked when the job was kept (outward.ts):
    *  it starts with the job, however late, never re-read from the owed ledger. */
   outward?: OutwardGrant;
+  /** Kept in a turn that worked for somebody else: its child starts so (`SuperChild.others`). */
+  others?: true;
   /** C11: what the job was accepted with; a reused row (same prompt) takes the new one's. */
   context?: JobContext;
   /** Kept because `delegate` hit the cap. */
@@ -2077,6 +2087,9 @@ export interface SuperOwed {
   ref: string;
   /** A multi-part message's part refs: a section under any of them closes it too. */
   parts?: string[];
+  /** A `msg` somebody else wrote (a channel request; never the owner's word for an outward step), or
+   *  a debt of a job that is somebody else's: the turn that takes it up is theirs. */
+  others?: true;
   /** Its number (`owedSeq` when opened): a turn end decides only debts at or under its ceiling. */
   seq: number;
   at: number;

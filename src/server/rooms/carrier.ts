@@ -109,6 +109,9 @@ export interface RoomCarrier {
   isOwner(personId: string): boolean;
   /** The person belongs to the agent's own workspace (Slack). Absent: the carrier has none. */
   ownTeam?(personId: string): boolean;
+  /** Slack's own word on a person: when it said they are a full member of the workspace their id
+   *  names, or false; undefined when it could not say. Absent: the carrier has no members. */
+  memberOf?(personId: string): Promise<number | false | undefined>;
   /** Plain text into the room (the carrier escapes it), in `thread` where the carrier has threads. */
   say(text: string, thread?: string): Promise<boolean>;
   /** A fixed line into the room. */

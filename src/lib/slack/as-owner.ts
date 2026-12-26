@@ -14,15 +14,20 @@
  *     yes after the agent said it goes from their account. It holds for that conversation; said for
  *     good ("hep", "always") it holds for the project. Their latest word wins, and a no closes both.
  *
+ * The same marks say when the running turn, or the whole job, is SOMEBODY ELSE'S (izin-varsayilan):
+ * then what spends, publishes or deletes waits for the owner too ({@link othersJobAt}, super/owner-step.ts).
+ *
  * A child has only its own chat: it opens when the owner types there, never by its brief. A routine's
  * run has no turn of the owner's: its approved prompt is read instead ({@link SLACK_AS_OWNER_ENV}).
  *
  * Light: the PreToolUse gate loads this on every call. No network.
  */
-import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { foldTr } from '../model-facts.js';
+import type { GrantedStep } from '../super/owner-step.js';
 
 /** Set by the runner on a routine whose approved prompt asks for the owner's own name. */
 export const SLACK_AS_OWNER_ENV = 'DREAMCONTEXT_SLACK_AS_OWNER';
@@ -168,8 +173,10 @@ function saidFromYours(said: string): boolean {
 
 // ─── The marks ────────────────────────────────────────────────────────────────
 
-/** `turn`: when the owner's running turn began, 0 in any other turn; `word`: their last word, and when. */
-interface Mark { seen: number; turn: number; word?: OwnNameWord; at?: number }
+/** `turn`: when the owner's running turn began, 0 in any other turn; `word`: their last word, and when.
+ *  `others`: this turn works on somebody else's request; `job`: the whole conversation is a job such a
+ *  turn gave out, with the one step the owner approved for it. */
+interface Mark { seen: number; turn: number; word?: OwnNameWord; at?: number; others?: true; job?: { granted?: GrantedStep } }
 
 const fileOf = (key: string, home: string): string => join(home, '.dreamcontext', SLACK_AS_OWNER_DIR, `${key}.json`);
 /** The project's lasting word; the dot keeps it apart from every conversation's key. */
@@ -181,15 +188,39 @@ function readMark(file: string): Mark | null {
     const v = JSON.parse(readFileSync(file, 'utf-8')) as Record<string, unknown>;
     const num = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
     const word = v.word === 'yes' || v.word === 'own' || v.word === 'no' ? v.word : undefined;
-    return { seen: num(v.seen), turn: num(v.turn), ...(word ? { word, at: num(v.at) } : {}) };
+    const job = v.job && typeof v.job === 'object' ? v.job as { granted?: Partial<GrantedStep> } : null;
+    const granted = typeof job?.granted?.step === 'string' ? { step: job.granted.step, exact: job.granted.exact !== false } : undefined;
+    return {
+      // One said in an old file's room has no date (`writeMark`): it counts before any dated one.
+      seen: v.seen === undefined ? Infinity : num(v.seen), turn: num(v.turn), ...(word ? { word, at: num(v.at) } : {}),
+      ...(v.others === true ? { others: true as const } : {}), ...(job ? { job: granted ? { granted } : {} } : {}),
+    };
   } catch { return null; }
 }
-function writeMark(file: string, mark: Mark, home: string): void {
+/** Whole or not at all: a mark that goes missing would lift a job's gate. False when it was not kept;
+ *  an old turn mark never outlives a failed write (the connector stays stopped). */
+function writeMark(file: string, mark: Mark, home: string): boolean {
+  const next = `${file}.${randomBytes(6).toString('hex')}.new`;
   try {
-    rmSync(file, { force: true });
     mkdirSync(join(home, '.dreamcontext', SLACK_AS_OWNER_DIR), { recursive: true, mode: 0o700 });
-    writeFileSync(file, `${JSON.stringify(mark)}\n`, { mode: 0o600, flag: 'wx' });
-  } catch { /* stays stopped */ }
+    writeFileSync(next, `${JSON.stringify(mark)}\n`, { mode: 0o600, flag: 'wx' });
+    renameSync(next, file);
+    return true;
+  } catch {
+    try { rmSync(next, { force: true }); } catch { /* nothing to take away */ }
+    // Whose work it is must stand, and no turn of the owner's outlives this: said in the room the old
+    // file has, which a full disk still allows. A plain mark goes, so the connector stays stopped.
+    const held = readMark(file);
+    const others = mark.others || held?.others;
+    if (!others && !mark.job && !held?.job) { if (!mark.turn) try { rmSync(file, { force: true }); } catch { /* nothing to take away */ } return false; }
+    try {
+      const room = statSync(file).size;
+      const text = JSON.stringify({ ...(others ? { others: true } : {}), ...(mark.job || held?.job ? { job: {} } : {}) });
+      const fd = text.length <= room ? openSync(file, 'r+') : null;
+      if (fd !== null) try { writeSync(fd, text.padEnd(room)); } finally { closeSync(fd); }
+    } catch { /* no old file to say it in */ }
+    return false;
+  }
 }
 /** One conversation has several ids and gains more as it goes: the mark written last is the true one. */
 const conversationMark = (keys: readonly string[], home: string): Mark | null => keys
@@ -205,6 +236,8 @@ export interface SlackTurn {
   said?: string;
   /** The project (`scopeOfContextRoot`), for a lasting word. */
   project?: string | null;
+  /** The turn works on somebody else's request, or on what came of one. */
+  others?: boolean;
 }
 
 /** One turn of a conversation. Never throws: a mark that cannot be written leaves the connector stopped. */
@@ -232,8 +265,37 @@ export function noteSlackAsOwner(keys: readonly string[], t: SlackTurn, home: st
       else if (STOP_RE.test(bare)) turn = false;
     }
   }
-  const mark: Mark = { seen: now, turn: turn ? now : 0, ...word };
+  const mark: Mark = { seen: now, turn: turn ? now : 0, ...word, ...(t.others ? { others: true as const } : {}), ...(before?.job ? { job: before.job } : {}) };
   for (const key of new Set(keys)) if (KEY_RE.test(key)) writeMark(fileOf(key, home), mark, home);
+}
+
+/** A child's conversation is a job somebody else asked for, with the step the owner approved for it. The
+ *  server writes it when it starts the job or moves it on, and nothing takes it back: his own turn
+ *  there opens that turn, an approved step that step. False: it could not be kept. */
+export function noteOthersJob(key: string, job: { granted?: GrantedStep }, home: string = homedir(), now: number = Date.now()): boolean {
+  if (!KEY_RE.test(key)) return false;
+  const file = fileOf(key, home);
+  return writeMark(file, { ...(readMark(file) ?? { turn: 0 }), seen: now, job }, home);
+}
+
+/** Is this child's conversation a job somebody else asked for, by its own mark? For a record that takes back
+ *  a child it no longer held. */
+export const isOthersJob = (key: string, home: string = homedir()): boolean => KEY_RE.test(key) && !!readMark(fileOf(key, home))?.job;
+
+/** Did this conversation's last turn work on somebody else's request? As the mark kept it, also after
+ *  a restart; undefined when there is none. */
+export const lastTurnOthers = (keys: readonly string[], home: string = homedir()): boolean | undefined => {
+  const c = conversationMark(keys, home);
+  return c ? c.others === true : undefined;
+};
+
+/** Is this conversation working for somebody else now, and what did the owner approve for it? Null:
+ *  it is not, or the owner typed the running turn. */
+export function othersJobAt(keys: readonly string[], home: string = homedir(), now: number = Date.now()): { granted: GrantedStep | null } | null {
+  const c = conversationMark(keys, home);
+  if (!c || (!c.others && !c.job)) return null;
+  if (c.turn > 0 && c.turn <= now + 60_000 && now - c.turn < SLACK_AS_OWNER_MS) return null;
+  return { granted: c.job?.granted ?? null };
 }
 
 /** Why a message may not go from the owner's account: whose turn it is, their no, or a channel. */

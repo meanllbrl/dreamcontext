@@ -147,7 +147,7 @@ describe('the answer to a channel request is sent, never asked first (izin-genis
   it('the turn of a person\'s request says to answer with files and ask nobody, and that money, publishing, deleting and writing to others are not in the permission', () => {
     for (const t of [turn(), turn({ pressed: false }), turn({ slack: true, channel: 'C0URUN' })]) {
       expect(t).toContain('önce kimseye sormadan ve soru kartı açmadan bu kişiye yaz');
-      expect(t).toContain('Para harcama, yayınlama, silme ya da başka birine yazma bu iznin içinde değildir');
+      expect(t).toContain('Para harcama, yayınlama, silme ya da başka birine yazma bu iznin içinde değildir, bunu kendi yazdığın kodla ya da betikle yapacak olsan da');
       expect(t).not.toContain('taslağı görüp gönderirse gider');
     }
     // One that went by a permission is never told as his press; the domains a press opened are for this one.

@@ -18,7 +18,7 @@ import { handleSuperVerb } from '../../src/server/routes/super.js';
 import { mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
 import { SUPER_STATE_REL, resetSuperIndex } from '../../src/lib/super/store.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
-import { _resetSuperInbox, markSuperEventTurn, noteSuperOwnerMsg, superOthersWork, superOwnerMsgRef, superTurnWho } from '../../src/lib/super/inbox.js';
+import { _resetSuperInbox, markSuperEventTurn, noteSuperOwnerMsg, superOthersTurn, superOthersWork, superOwnerMsgRef, superTurnWho } from '../../src/lib/super/inbox.js';
 import { telegramRefs } from '../../src/lib/assistant/chat-registry.js';
 import { deliverRoomTurn } from '../../src/server/rooms/deliver.js';
 import { slackLetters } from '../../src/lib/slack/web.js';
@@ -219,7 +219,7 @@ describe('whose turn it is', () => {
   });
 
   it('a tap on a question goes on with the turn that asked it', async () => {
-    const tap = () => noteSuperOwnerMsg(SID, `ref${String(++n).padStart(3, '0')}`, superTurnWho(SID, { proof: false, midTurn: false, cardAnswer: true }));
+    const tap = (was?: boolean) => noteSuperOwnerMsg(SID, `ref${String(++n).padStart(3, '0')}`, superTurnWho(SID, { proof: false, midTurn: false, cardAnswer: true, was }));
     // Somebody else's request asked it, also when an inbox turn ran in between.
     for (const between of [false, true]) {
       turn(false);
@@ -232,6 +232,13 @@ describe('whose turn it is', () => {
     tap();
     turn(true, true);
     expect((await post({ channel: '#dreamco-pod', text: 'x' })).status).toBe(200);
+    // The question's own record decides over what ran in between: his stays his, theirs theirs.
+    for (const theirs of [false, true]) {
+      turn(true);
+      markSuperEventTurn(SID, true, !theirs); markSuperEventTurn(SID, false);
+      tap(theirs);
+      expect(superOthersTurn(SID)).toBe(theirs);
+    }
   });
 
   it('the reset continue of the owner\'s own request stays theirs; one nobody remembers (a restart) is not', async () => {
@@ -259,12 +266,12 @@ describe('whose turn it is', () => {
     const src = readFileSync(join(__dirname, '../../src/server/routes/agent-chat.ts'), 'utf-8');
     expect(src).toMatch(/const ownerProof = serverWritten \? null : settleOwnerTurnSource\(source, /);
     expect(src).toMatch(/superTurnWho\(chatRegistryId, \{\s+proof: ownerProof\?\.writes === true, midTurn, roomRequest: tgSource === 'room-request', ownFiles: tg\.entry\?\.ownFiles === true, data: hisData,/);
-    expect(src).toMatch(/continues: serverContinue, serverWritten,/);
+    expect(src).toMatch(/continues: serverContinue, serverWritten,\s+was: \(answered \? superAskOthers\(chatRegistryId, text\) : undefined\) \?\? \(answered \|\| serverContinue \? lastTurnOthers\(ledgerKeys\(\)\) : undefined\),/);
     // The Slack connector goes by the same proof, and by the same record of whose turn it is.
     expect(src).toMatch(/noteSlackAsOwner\(ledgerKeys\(\), \{\s+own: ownerProof\?\.writes \? ownerProof\.own : null,\s+turn: isSuper \? superOwnerMsgEntry\(chatRegistryId\)\?\.own === true : ownerProof\?\.writes === true,/);
     expect(src.indexOf('noteSuperOwnerMsg(chatRegistryId, own, own ?')).toBeLessThan(src.indexOf('own: ownerProof?.writes ? ownerProof.own : null,'));
     // A turn the server opens from the inbox takes the mark away before it is written.
-    expect(src).toMatch(/noteSlackAsOwner\(ledgerKeys\(\), \{ own: null, turn: false \}\);\n\s+const wrote = writeStdin\(/);
+    expect(src).toMatch(/noteSlackAsOwner\(ledgerKeys\(\), \{ own: null, turn: false, others \}\);\n\s+const wrote = writeStdin\(/);
   });
 });
 

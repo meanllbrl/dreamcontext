@@ -36,7 +36,7 @@ export class FakeSlack {
   /** The user who presses Allow. */
   installer = 'U0DENIZ';
   apps = new Map<string, FakeApp>();
-  users: Record<string, { name: string; team?: string }> = {};
+  users: Record<string, { name: string; team?: string; /** More of what Slack says about them (`is_restricted`, `is_bot`, …). */ is?: Record<string, unknown> }> = {};
   /** conversations.history per channel (any app reads the same channel). */
   history: Record<string, SlackMessageLike[]> = {};
   /** conversations.replies per `<channel>:<thread>`. */
@@ -204,7 +204,7 @@ export class FakeSlack {
       }
       case 'users.info': {
         const u = this.users[p.user];
-        return u ? { ok: true, user: { name: u.name, team_id: u.team ?? this.team.id, profile: { display_name: u.name } } } : { ok: false, error: 'user_not_found' };
+        return u ? { ok: true, user: { name: u.name, team_id: u.team ?? this.team.id, profile: { display_name: u.name }, ...u.is } } : { ok: false, error: 'user_not_found' };
       }
       case 'users.conversations': {
         const a = this.appOfToken(token);

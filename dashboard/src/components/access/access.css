@@ -19,6 +19,14 @@
 .acc-name { margin: 0; display: flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); color: var(--color-text); overflow-wrap: anywhere; }
 .acc-where { margin: 0; font-size: var(--font-size-xs); line-height: 1.5; color: var(--color-text-secondary); overflow-wrap: anywhere; }
 
+/* A row that opens and closes is one button; the person text inside it is spans, drawn as before. */
+.acc-person-toggle { width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-sm); }
+.acc-person-toggle:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 4px; }
+.acc-person-text > .acc-where { display: block; }
+.acc-chevron { flex: none; color: var(--color-text-secondary); transition: transform 120ms ease; }
+.acc-person-toggle[aria-expanded='true'] .acc-chevron { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .acc-chevron { transition: none; } }
+
 .acc-chip { display: inline-flex; align-items: center; flex: none; padding: 2px var(--space-2); border-radius: var(--radius-full); font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); white-space: nowrap; background: var(--color-bg-tertiary); color: var(--color-text-tertiary); }
 .acc-chip--good { background: var(--color-success-subtle); color: var(--color-success-ink); }
 .acc-chip--wait { background: var(--color-warning-subtle); color: var(--color-warning-ink); }
@@ -40,6 +48,11 @@
 .acc-seg-btn.is-refusal[aria-checked='true'] { background: var(--color-error-subtle); color: var(--color-error-ink); }
 .acc-card-domain { font-weight: var(--font-weight-semibold); color: var(--color-text); }
 @media (max-width: 560px) {
+  /* The state of a row that opens goes under the words, so a long one never squeezes them. */
+  .acc-person-toggle { flex-wrap: wrap; row-gap: var(--space-1); }
+  .acc-person-toggle > .acc-person-text { flex-basis: calc(100% - 32px - var(--space-3)); }
+  .acc-person-toggle > .acc-chip { margin-left: calc(32px + var(--space-3)); }
+  .acc-chevron { margin-left: auto; }
   /* Narrow: the words take the whole row, the choice sits under them (never a squeezed column). */
   .acc-domain { flex-wrap: wrap; row-gap: var(--space-2); }
   .acc-domain-text { flex-basis: 100%; }
@@ -62,6 +75,7 @@
 .acc-add .acc-actions { justify-content: flex-end; }
 
 .acc-link { padding: 0; border: 0; background: none; color: var(--color-text); font: inherit; font-size: var(--font-size-sm); text-decoration: underline; text-decoration-color: var(--color-border-hover); text-underline-offset: 3px; cursor: pointer; }
+.acc-link--small { align-self: flex-start; min-height: 24px; font-size: var(--font-size-xs); }
 .acc-link:hover:not(:disabled) { text-decoration-color: currentColor; }
 .acc-link:disabled { opacity: 0.5; cursor: default; }
 .acc-link--danger { color: var(--color-error-ink); text-decoration: none; font-weight: var(--font-weight-semibold); }

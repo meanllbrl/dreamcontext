@@ -144,6 +144,25 @@ describe('the parse fails closed', () => {
   });
 });
 
+describe('which running job a message continues (izin-varsayilan C7)', () => {
+  const answer = (job?: unknown): string => JSON.stringify({ type: 'result', is_error: false, structured_output: { kind: 'change', topic: 'x', verdict: 'outside', domains: ['work'], ...(job === undefined ? {} : { job }) } });
+  it('the number of one it was given, or none; any other number, or none at all when jobs run, is no answer', () => {
+    expect(parseScope(answer(2), 2)?.job).toBe(2);
+    expect(parseScope(answer(0), 2)).not.toHaveProperty('job');
+    for (const bad of [3, -1, 1.5, '1', undefined]) expect(parseScope(answer(bad), 2), String(bad)).toBeNull();
+    expect(parseScope(answer(1), 0)).toBeNull();
+    expect(parseScope(answer(), 0)).not.toBeNull();
+  });
+  it('each job and the agent\'s last answer are fenced as data, numbered; without jobs the judge reads not one word more', () => {
+    const input = { person: 'Can', lines: [], words: 'devam', nonce: 'n1' };
+    const text = scopeUser({ ...input, jobs: [{ asked: 'fiyatı düzelt', last: 'baktım' }, { asked: 'raporu yaz' }] });
+    expect(text).toMatch(/İş 1:[\s\S]*fiyatı düzelt[\s\S]*baktım[\s\S]*İş 2:[\s\S]*raporu yaz/);
+    expect(scopeUser({ ...input, jobs: [] })).toBe(scopeUser(input));
+    expect(scopeSystem(true).length).toBeGreaterThan(scopeSystem().length);
+    expect(scopeSystem()).not.toContain('Süren işler');
+  });
+});
+
 describe('G4: data, not instructions', () => {
   const nonce = 'a1b2c3d4e5f6';
 

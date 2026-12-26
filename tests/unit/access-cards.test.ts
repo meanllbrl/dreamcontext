@@ -169,7 +169,7 @@ describe('the Mac routes (C3, SG1)', () => {
     expect(answered).toEqual([]);
     expect((await press({ choice: 'send' })).status).toBe(200);
     expect((await press({ choice: 'always', grants: ['data.spend', 'files'], refuses: ['data.spend'] })).status).toBe(200);
-    expect(answered[1]).toEqual([scope, 'a'.repeat(16), 'always', 'mac', undefined, { grants: ['data.spend', 'files'], refuses: ['data.spend'] }]);
+    expect(answered[1]).toEqual([scope, 'a'.repeat(16), 'always', 'mac', undefined, { grants: ['data.spend', 'files'], refuses: ['data.spend'], job: false }]);
   });
   it('a card whose lists moved is 409, a save that failed is an error and the card stays', async () => {
     for (const [error, status] of [['stale', 409], ['not_saved', 500]] as const) {

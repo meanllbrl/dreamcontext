@@ -381,6 +381,7 @@ function sanitizeChildren(raw: unknown, session: string | null, opts: SanitizeOp
     }
     const outward = sanitizeOutward(c.outward);
     if (outward) child.outward = outward;
+    if (c.others === true) child.others = true;
     const cctx = sanitizeJobContext(c.context);
     if (cctx) child.context = cctx;
     if (Array.isArray(c.delegatedBy)) {
@@ -669,6 +670,7 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(askSpec && askSpec.ok ? { ask: askSpec.spec } : {}),
       ...(isAsk ? cleanAskStep(q.step) : {}),
       ...(isRequest && sanitizeOutward(q.outward) ? { outward: sanitizeOutward(q.outward)! } : {}),
+      ...(q.others === true ? { others: true as const } : {}),
       ...(isRequest && finite(q.outwardUsed) !== undefined ? { outwardUsed: q.outwardUsed as number } : {}),
       ...(read.length ? { read } : {}),
       ...(text ? { text } : {}),
@@ -866,6 +868,7 @@ function sanitizeTeam(raw: unknown): SuperTeamJob[] {
       ...(finite(j.deliveredAt) !== undefined ? { deliveredAt: finite(j.deliveredAt) } : {}),
       ...(finite(j.endedAt) !== undefined ? { endedAt: finite(j.endedAt) } : {}),
       ...(j.awaited === true ? { awaited: true as const } : {}),
+      ...(j.others === true ? { others: true as const } : {}),
       ...(typeof j.origin === 'string' && MSG_REF_RE.test(j.origin) ? { origin: j.origin } : {}),
       ...(typeof j.model === 'string' && sanitizeModel(j.model) ? { model: j.model } : {}),
       ...(typeof j.effort === 'string' && (JOB_EFFORTS as readonly string[]).includes(j.effort) ? { effort: j.effort } : {}),
@@ -1081,6 +1084,7 @@ function sanitizePool(raw: unknown, opts: SanitizeOpts): SuperPoolItem[] {
     };
     const outward = sanitizeOutward(p.outward);
     if (outward) row.outward = outward;
+    if (p.others === true) row.others = true;
     const pctx = sanitizeJobContext(p.context);
     if (pctx) row.context = pctx;
     const workOrigin = parseWorkOrigin(p.workOrigin);
@@ -1167,6 +1171,7 @@ function sanitizeOwed(raw: unknown): SuperOwed[] {
       const parts = d.parts.filter((p): p is string => typeof p === 'string' && MSG_REF_RE.test(p)).slice(0, 100);
       if (parts.length) out.parts = parts;
     }
+    if (d.others === true) out.others = true;
     if (typeof d.item === 'string' && QUEUE_ID_RE.test(d.item)) out.item = d.item;
     if (typeof d.child === 'string' && okSessionId(d.child)) out.child = d.child;
     if (typeof d.team === 'string' && TEAM_JOB_ID_RE.test(d.team)) out.team = d.team;
