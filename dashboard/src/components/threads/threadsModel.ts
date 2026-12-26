@@ -133,7 +133,53 @@ export interface ChannelSummary {
   /** When he opened it (ISO). Optional: a server from before it was sent. */
   createdAt?: string;
   unread: number;
+  /** The AI Team member it belongs to (absent: no one, or an older server). */
+  member?: ChannelOwner;
 }
+
+/** Whose channel it is, as the server says it now (`feed.ts` `channelOwnerOf`): `off` is there but
+ *  cannot take a message, `gone` was removed, `away` is in a project not on this phone. */
+export interface ChannelOwner {
+  state: 'ready' | 'off' | 'gone' | 'away';
+  target?: string;
+  project?: string;
+  slug?: string;
+  name?: string;
+  face?: AgentFace;
+  photo?: { slug: string; stamp: number };
+}
+
+/** The owner's face and name beside a channel, or null when it has none to show. */
+export function channelOwnerFace(owner: ChannelOwner | undefined): RowAuthor | null {
+  if (!owner?.name || owner.state === 'gone' || owner.state === 'away') return null;
+  const { short } = nameAndJob(owner.name);
+  return {
+    name: short, tint: tintSlot(owner.name), initials: initials(short), project: owner.project,
+    ...(owner.face ? { face: owner.face } : {}), ...(owner.photo ? { photo: owner.photo } : {}),
+  };
+}
+
+/** The channel box's hint: who answers a message with no `@`, or that no one does (pure). */
+export function channelHint(channel: Pick<ChannelSummary, 'name' | 'member'> | null, short: boolean, t: Translate): string {
+  const owner = channel?.member;
+  const key = !owner ? 'threads.channel.placeholder' : `threads.channel.owner.${owner.state}`;
+  return t(short ? `${key}Short` : key)
+    .replace('{where}', channel ? `#${channel.name}` : t('threads.all'))
+    .replace('{name}', owner?.name ? nameAndJob(owner.name).short : '');
+}
+
+/** The members a channel can belong to, out of the `@` picker's rows: everyone but the Supers. */
+export function memberChoices(rows: readonly MentionRow[], query: string): MentionRow[] {
+  const q = query.trim().toLocaleLowerCase();
+  return rows.filter((r) => r.kind !== 'super' && !!r.project
+    && (!q || `${r.name} ${r.project} ${r.token}`.toLocaleLowerCase().includes(q)));
+}
+
+/** A picked row as the server takes it: `member:<project>/<slug>`, `global:<slug>` in its project. */
+export function memberOfRow(row: Pick<MentionRow, 'target' | 'project'>): { project: string; slug: string } {
+  return { project: row.project ?? '', slug: row.target.slice(row.target.lastIndexOf(row.target.startsWith('global:') ? ':' : '/') + 1) };
+}
+
 export interface UnreadSummary { count: number; priority: boolean; channels: ChannelSummary[] }
 
 export interface ThreadDetail {
@@ -842,6 +888,7 @@ export function channelErrorKey(err: unknown): string {
   if (code === 'not_found') return 'threads.dialog.notFound';
   if (code === 'invalid') return 'threads.dialog.invalid';
   if (code === 'owner_page_only') return 'threads.dialog.ownerOnly';
+  if (code === 'unknown_member') return 'threads.dialog.memberUnknown';
   return 'threads.dialog.failed';
 }
 

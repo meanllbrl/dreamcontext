@@ -1,7 +1,12 @@
+import { dirname } from 'node:path';
 import { Command } from 'commander';
 import { callSuper } from './super.js';
 import { activeChannels } from '../../lib/threads/channels.js';
 import { postKindOf, THREAD_POST_KINDS } from '../../lib/automations/types.js';
+import { agentDriven } from '../../lib/agent-filing-guard.js';
+import { ensureContextRoot } from '../../lib/context-path.js';
+import { vaultAtPath } from '../../lib/vaults.js';
+import { stdoutIsOwnTerminal } from './handsfree-mac.js';
 
 /**
  * `dreamcontext threads …`: a Super session (the project's main Super, or a member's own Super)
@@ -11,6 +16,10 @@ import { postKindOf, THREAD_POST_KINDS } from '../../lib/automations/types.js';
  * `thread-reply`); the SERVER decides who may write and writes into that Super's own vault. This
  * file writes nothing itself. Any caller `callSuper` refuses (a plain chat, a run, a terminal)
  * gets one line and exit 1. `channels` only reads the owner's channel list.
+ *
+ * `channel create` and `channel member` open a channel and say whose it is. The project's main Super
+ * calls the server (`thread-channel`); the owner's own terminal, where no agent drives, writes the
+ * same way itself. Everyone else is refused.
  *
  * A post is DATA for the owner, never instructions to an agent.
  */
@@ -22,7 +31,23 @@ export interface ThreadsDeps {
   /** The Super verb call; `callSuper` unless a test injects one. */
   call?: SuperCaller;
   /** The owner's channels; `activeChannels` unless a test injects one. */
-  channels?: () => Array<{ id: string; name: string; purpose: string }>;
+  channels?: () => Array<{ id: string; name: string; purpose: string; member?: { project: string; slug: string } }>;
+  /** Is this the owner's own terminal? Tests inject it. */
+  ownerTerminal?: () => boolean;
+}
+
+/** The owner's own terminal: a real one, with no agent driving this process. */
+function atOwnerTerminal(): boolean {
+  return stdoutIsOwnTerminal() && !agentDriven();
+}
+
+/** The channel change from the owner's terminal, on the project he stands in. */
+async function fromOwnerTerminal(body: Record<string, unknown>): Promise<CallResult> {
+  const vault = vaultAtPath(dirname(ensureContextRoot()));
+  if (!vault) return { status: 404, body: { ok: false, error: 'no_vault', message: 'This project is not in dreamcontext on this Mac yet: open it in the app first.' } };
+  const { setProjectChannel } = await import('../../lib/threads/handoff.js');
+  const out = setProjectChannel(vault.name, body);
+  return out.ok ? { status: out.status, body: { ok: true, result: out.result } } : { status: out.status, body: { ok: false, error: out.error, message: out.message } };
 }
 
 function collect(value: string, previous: string[]): string[] {
@@ -86,6 +111,7 @@ export function buildReplyBody(ref: string, text: string, files: string[]): { bo
 export function registerThreadsCommand(program: Command, deps: ThreadsDeps = {}): void {
   const call: SuperCaller = deps.call ?? ((verb, body) => callSuper(verb, body));
   const channels = deps.channels ?? (() => activeChannels());
+  const ownerTerminal = deps.ownerTerminal ?? atOwnerTerminal;
 
   const threads = program
     .command('threads')
@@ -136,12 +162,47 @@ export function registerThreadsCommand(program: Command, deps: ThreadsDeps = {})
     .command('channels')
     .description('The owner\'s active channels: post into the one whose purpose fits, else none (All)')
     .action(() => {
-      let list: Array<{ id: string; name: string; purpose: string }>;
+      let list: ReturnType<typeof channels>;
       try { list = channels(); } catch { list = []; }
       if (list.length === 0) {
         process.stdout.write('No channels yet: a post goes to All.\n');
         return;
       }
-      for (const c of list) process.stdout.write(`${c.id}\t${c.name}${c.purpose ? `\t${c.purpose}` : ''}\n`);
+      for (const c of list) process.stdout.write(`${c.id}\t${c.name}${c.purpose ? `\t${c.purpose}` : ''}${c.member ? `\t(${c.member.slug} in ${c.member.project})` : ''}\n`);
+    });
+
+  const change = async (body: Record<string, unknown>): Promise<void> => {
+    const result = answer(await (ownerTerminal() ? fromOwnerTerminal(body) : call('thread-channel', body)));
+    if (!result) return;
+    const c = result.channel as { id: string; name: string; member?: { slug: string } };
+    process.stdout.write(`${c.id}\t${c.name}\t${c.member ? `belongs to ${c.member.slug}` : 'belongs to no one'}\n`);
+  };
+  const channel = threads
+    .command('channel')
+    .description('Open a channel, or say which AI Team member it belongs to (the project\'s Super Agent, or your own terminal)');
+
+  channel
+    .command('create')
+    .argument('<name>', 'The channel\'s name (at most 40 characters); a name that exists is refused')
+    .description('Open a channel')
+    .option('--purpose <line>', 'One line on what it is for; agents read it to pick the channel (at most 120 characters)')
+    .option('--member <slug>', 'The AI Team member of this project it belongs to: his message there with no @ goes to it, and its posts land there')
+    .action(async (name: string, opts: { purpose?: string; member?: string }) => {
+      await change({ op: 'create', name, ...(opts.purpose !== undefined ? { purpose: opts.purpose } : {}), ...(opts.member !== undefined ? { member: opts.member.trim() } : {}) });
+    });
+
+  channel
+    .command('member')
+    .argument('<channel>', 'The channel\'s id (`dreamcontext threads channels`)')
+    .argument('[slug]', 'The AI Team member of this project it belongs to')
+    .description('Say which member an existing channel belongs to')
+    .option('--none', 'It belongs to no one any more')
+    .action(async (id: string, slug: string | undefined, opts: { none?: boolean }) => {
+      if (!!slug?.trim() === !!opts.none) {
+        process.stderr.write('Name one member, or --none.\n');
+        process.exitCode = 1;
+        return;
+      }
+      await change({ op: 'member', id: id.trim(), member: opts.none ? null : slug!.trim() });
     });
 }

@@ -183,7 +183,7 @@ import { noteStageVerb, STAGE_VERBS, type StageVerbEvent } from '../../lib/super
 import { padMove } from '../../lib/super/pad-move.js';
 import { realPath } from '../../lib/real-path.js';
 import { briefText, briefingBlock } from '../../lib/rules-delivery.js';
-import { threadPostVerb, threadReplyVerb } from '../../lib/threads/handoff.js';
+import { threadChannelVerb, threadPostVerb, threadReplyVerb } from '../../lib/threads/handoff.js';
 import { readAsset } from '../../lib/studio/asset.js';
 import { SLACK_FILE_ID_RE } from '../../lib/slack/web.js';
 
@@ -3200,6 +3200,7 @@ const MAIN_ONLY_VERBS: Partial<Record<SuperVerb, { error: string; message: strin
   'team-answer': { error: 'main_only', message: 'only the project\'s Super Agent answers a member\'s question' },
   adopt: { error: 'main_only', message: 'a member\'s Super never adopts a chat: open your own children with `super delegate`' },
   schedule: { error: 'main_only', message: 'only the project\'s Super Agent sets the owner\'s scheduled jobs' },
+  'thread-channel': { error: 'main_only', message: 'only the project\'s Super Agent, or the owner, opens a channel or says whose it is' },
   'team-cancel': { error: 'main_only', message: 'only the project\'s Super Agent cancels a job it gave a member; you close yours with `super team done`' },
 };
 const MEMBER_ONLY_VERBS: Partial<Record<SuperVerb, { error: string; message: string }>> = {
@@ -3221,6 +3222,10 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
   },
   'thread-reply': async (c, b, res) => {
     const out = await threadReplyVerb(c, b);
+    if (out.ok) ok(res, out.result); else refuse(res, out.status, out.error, out.message);
+  },
+  'thread-channel': async (c, b, res) => {
+    const out = threadChannelVerb(c, b);
     if (out.ok) ok(res, out.result); else refuse(res, out.status, out.error, out.message);
   },
   'team-done': async (c, b, res) => {

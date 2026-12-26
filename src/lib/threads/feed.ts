@@ -37,6 +37,7 @@ import {
   underGlobalAgents,
 } from '../agents/scope.js';
 import { getAgent } from '../agents/store.js';
+import { memberCallState } from '../agents/team-roster.js';
 import { SCHEDULE_SLUG_PREFIX } from '../super/schedule-limit.js';
 import { faceOf, type AgentFace } from '../agents/figure.js';
 import { memberPhotoStamp, projectLogoStamp } from '../super/phone-pictures.js';
@@ -45,7 +46,7 @@ import { vaultLogoCandidates } from '../vault-logo.js';
 import { resolveActivePerson } from '../people-resolve.js';
 import { readGitIdentity } from '../git-sync/git.js';
 import { formatRef, splitRef } from './ref.js';
-import { channelsPath, listChannels } from './channels.js';
+import { channelsPath, listChannels, type Channel, type ChannelMember } from './channels.js';
 import { allPostReadMarks, isPostUnread, threadsReadPath } from './read.js';
 import { matchesFeedFilters, type FeedFilters } from './filter.js';
 import { StampPass } from './stamps.js';
@@ -612,6 +613,17 @@ export function postCountsForOwner(first: ThreadEntry, entries: readonly ThreadE
   return entries.some((e) => (e.kind === 'user' && e.text.trim() !== '') || (e.kind === 'system' && e.event === 'asked' && !e.handoff));
 }
 
+/**
+ * A member's post in its OWN channel is his news too (owner 26 Dec: he follows these members only
+ * there). Its unread count only: it takes no Priority mark and rings nothing. An archived channel
+ * is one he stopped following.
+ */
+export function isMembersOwnPost(author: Pick<FeedAuthor, 'kind' | 'slug' | 'agent'>, project: string, channel: Pick<Channel, 'member' | 'archived'> | undefined): boolean {
+  const m = channel?.member;
+  if (!m || channel.archived || author.kind === 'owner' || author.kind === 'super' || m.project !== project) return false;
+  return m.slug === (author.kind === 'run' ? author.agent ?? author.slug : author.slug);
+}
+
 /** A news entry that counts for him: never a hand-off's `answered` line (C9), the answer itself is
  *  the agent's words under it. A `refused` one still counts: what he handed reached no one. */
 export function isOwnerNewsEntry(e: ThreadEntry): boolean {
@@ -742,7 +754,9 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
     });
     const rawReplies = (repliesTo.get(b.ref) ?? []).sort((x, y) => byIdAsc(x, y));
     const replies: (FeedReply | FeedHidden)[] = rawReplies.map((r): FeedReply | FeedHidden => (visible(r.project) ? r : { hidden: true, line: PHONE_HIDDEN_LINE }));
-    const counted = postCountsForOwner(b.first, [...b.own, ...rawReplies.flatMap((r) => r.entries)]) ? [
+    const ch = b.first.channel ? channels.get(b.first.channel) : undefined;
+    const his = isMembersOwnPost(b.author, b.project, ch) || postCountsForOwner(b.first, [...b.own, ...rawReplies.flatMap((r) => r.entries)]);
+    const counted = his ? [
       ...b.counted.filter((e) => !(e.kind === 'system' && e.handoff && hiddenHandoffs.has(e.handoff))),
       ...rawReplies.filter((r) => visible(r.project)).flatMap((r) => r.entries),
     ].filter(isOwnerNewsEntry) : [];
@@ -751,7 +765,6 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
       ...b.own.filter((e) => !(e.kind === 'system' && e.handoff && hiddenHandoffs.has(e.handoff))),
       ...rawReplies.filter((r) => visible(r.project)).flatMap((r) => r.entries),
     ]) ?? b.first;
-    const ch = b.first.channel ? channels.get(b.first.channel) : undefined;
     const from = b.author.kind === 'owner' ? attachedVault(b.first.text, listVaults(home), home) : null;
     built.push({
       post: {
@@ -973,7 +986,48 @@ export interface UnreadSummary {
   /** A Priority post is unread (the drawer row turns warning-tinted). */
   priority: boolean;
   /** `createdAt`: when he opened the channel (ISO), for "You opened this channel on …". */
-  channels: { id: string; name: string; purpose: string; archived: boolean; createdAt: string; unread: number }[];
+  channels: { id: string; name: string; purpose: string; archived: boolean; createdAt: string; unread: number; member?: ChannelOwner }[];
+}
+
+/**
+ * The member a channel belongs to, as the app shows it. `state`: `ready` takes his message now;
+ * `off` is there but cannot (turned off, waiting for its approval card, a teammate's); `gone` was
+ * removed, so the channel has no owner; `away` is in a project not on this phone (no name leaves).
+ */
+export interface ChannelOwner extends AppFace {
+  state: 'ready' | 'off' | 'gone' | 'away';
+  /** Its target as the message box names it (`member:<project>/<slug>`, `global:<slug>`). */
+  target?: string;
+  project?: string;
+  slug?: string;
+  name?: string;
+}
+
+/** Who a channel's member is right now, or null for a channel with none. */
+export function channelOwnerOf(channel: Pick<Channel, 'member'>, opts: Pick<FeedOptions, 'phone' | 'home'> = {}): ChannelOwner | null {
+  const m = channel.member;
+  if (!m) return null;
+  if (opts.phone && !opts.phone.exposed.includes(m.project)) return { state: 'away' };
+  const target = channelTargetOf(m, opts.home);
+  const known = { target, project: m.project, slug: m.slug };
+  const vault = listVaults(opts.home).find((v) => v.name === m.project);
+  if (!vault) return { state: 'gone', ...known, name: m.slug };
+  const root = join(vault.path, '_dream_context');
+  try {
+    const call = memberCallState(root, m.slug, opts.home);
+    if (call.state === 'missing') return { state: 'gone', ...known, name: m.slug };
+    const said = call.manifest as { agentTitle?: string; title?: string } | null;
+    const name = (said?.agentTitle || said?.title || m.slug).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim() || m.slug;
+    return { state: call.state === 'ready' ? 'ready' : 'off', ...known, name, ...appFaceOf(root, m.slug, 'member', opts.home) };
+  } catch { return { state: 'off', ...known, name: m.slug }; }
+}
+
+/** The hand-off target of a channel's member: a global agent of that project is named as one. */
+export function channelTargetOf(m: ChannelMember, home?: string): string {
+  const vault = listVaults(home).find((v) => v.name === m.project);
+  let global = false;
+  try { global = !!vault && isGlobalAgentHere(join(vault.path, '_dream_context'), m.slug, home); } catch { global = false; }
+  return global ? `global:${m.slug}` : `member:${m.project}/${m.slug}`;
 }
 
 /** `GET /api/threads/unread`: the drawer count, the Priority tint and each channel's count, all
@@ -985,14 +1039,18 @@ export function unreadSummary(opts: Omit<FeedOptions, 'filters'> = {}): UnreadSu
   return {
     count: unread.length,
     priority: unread.some((p) => p.priority === 'priority'),
-    channels: listChannels(home).map((c) => ({
-      id: c.id,
-      name: c.name,
-      purpose: c.purpose,
-      archived: c.archived,
-      createdAt: c.createdAt,
-      unread: unread.filter((p) => p.channel === c.id).length,
-    })),
+    channels: listChannels(home).map((c) => {
+      const member = channelOwnerOf(c, opts);
+      return {
+        id: c.id,
+        name: c.name,
+        purpose: c.purpose,
+        archived: c.archived,
+        createdAt: c.createdAt,
+        unread: unread.filter((p) => p.channel === c.id).length,
+        ...(member ? { member } : {}),
+      };
+    }),
   };
 }
 

@@ -2958,7 +2958,7 @@ export const SUPER_VERBS = [
   'room-post',
   // Threads (C3): a Super (main or member) posts into its own vault's posts, or answers a post it
   // owns or holds an open thread-job for. Allowed for main and member records alike.
-  'thread-post', 'thread-reply',
+  'thread-post', 'thread-reply', 'thread-channel',
   // A global member's own Global team chat runs a job in a project as that project's member
   // (owner 14 Dec): its result comes back to the Global chat.
   'project-ask',

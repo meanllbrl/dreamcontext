@@ -6,8 +6,8 @@ import { hasValidDeviceSession } from '../handsfree-auth.js';
 import { buildThreadsFeed, readThreadDetail, threadsViewOpts, unreadSummary, type FeedFilters } from '../../lib/threads/feed.js';
 import { parseRef } from '../../lib/threads/ref.js';
 import { markPostRead, markPostsRead } from '../../lib/threads/read.js';
-import { writeChannel, type ChannelArgs, type ChannelOp } from '../../lib/threads/channels.js';
-import { listThreadTargets, replyTargetsOf, recordHandoffEvent, sayToChannel, sayToThread, type Outcome, type SayDeps } from '../../lib/threads/handoff.js';
+import { CHANNEL_OPS, writeChannel, type ChannelArgs, type ChannelOp } from '../../lib/threads/channels.js';
+import { checkChannelMember, listThreadTargets, replyTargetsOf, recordHandoffEvent, sayToChannel, sayToThread, type Outcome, type SayDeps } from '../../lib/threads/handoff.js';
 import { sayOnce } from '../../lib/threads/say-once.js';
 import { setThreadJobEventSink } from '../../lib/super/inbox.js';
 import { replyToAgent } from './automations.js';
@@ -224,15 +224,22 @@ export const THREADS_HANDLERS = {
   async channels(req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>): Promise<void> {
     if (!threadsOwnerProof(req)) { refuseOwner(req, res); return; }
     const op = typeof body.op === 'string' ? body.op : '';
-    if (!['create', 'rename', 'purpose', 'archive', 'unarchive'].includes(op)) {
-      refuse(res, 400, 'invalid', 'op is create, rename, purpose, archive or unarchive');
+    if (!(CHANNEL_OPS as readonly string[]).includes(op)) {
+      refuse(res, 400, 'invalid', `op is one of ${CHANNEL_OPS.join(', ')}`);
       return;
     }
     const args: Record<string, unknown> = {};
     for (const k of ['id', 'name', 'purpose'] as const) if (body[k] !== undefined) args[k] = body[k];
+    if ((op === 'create' || op === 'member') && body.member !== undefined && body.member !== null) {
+      const checked = checkChannelMember(body.member);
+      if (!checked.ok) { refuse(res, checked.status, checked.error, checked.message); return; }
+      if (phoneRefused(req, checked.member.project)) { refuse(res, 403, 'phone_unavailable', 'That project is not on this phone'); return; }
+      args.member = checked.member;
+    }
     try {
-      const channel = writeChannel(op as ChannelOp, args as ChannelArgs);
-      sendJson(res, 200, { ok: true, channel });
+      const { member, ...channel } = writeChannel(op as ChannelOp, args as ChannelArgs);
+      // A phone never learns a member of a project it does not carry (the list says `away`).
+      sendJson(res, 200, { ok: true, channel: { ...channel, ...(member && !phoneRefused(req, member.project) ? { member } : {}) } });
     } catch (err) {
       const code = (err as { code?: string })?.code;
       const message = (err as Error)?.message || 'The channel could not be changed.';
