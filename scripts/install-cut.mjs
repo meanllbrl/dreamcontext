@@ -10,8 +10,9 @@
 //   5. a related test is red: the guards that NAME a file the cut changes since an installed
 //      build BY PATH, and the tests that import one (`builder guards --since <installed> --named`);
 //      every folder-walking guard too only with `--release "<why>"` (a release, not a job).
-//      They run in parts of PART_SIZE files, each with its own time limit; a part out of time is
-//      said as that, never as red; a part that passed on this commit is not run again.
+//      They run in parts of PART_SIZE files (a long end-to-end file alone), each with its own time
+//      limit; a part out of time is said as that, never as red; a part that passed on this commit
+//      is not run again.
 // Then: the app-open note, `npm pack`, HEAD still pinned, `npm i -g --prefix <its prefix> <tarball>`
 // with EVERY npm that had the package (PATH, every nvm node, brew: not Mac-specific), each run
 // with ITS OWN node and a clean env (an inherited `npm_config_prefix` from `npm run` made every
@@ -35,9 +36,21 @@ import { startInBackground } from './release/checks.mjs';
 import { staleDist } from './verify/lib/preflight.mjs';
 
 const SHA_RE = /^[0-9a-f]{40,64}$/;
-// About 1000 files in ONE 20-minute process never finished on a loaded Mac (2026-12-22).
-export const PART_SIZE = 100;
+// About 1000 files in ONE 20-minute process never finished on a loaded Mac (2026-12-22), and 100
+// did not either at load 90 to 110 (2026-12-26). A part must end well inside its limit, because only
+// a passed part is remembered: a stop then costs minutes.
+export const PART_SIZE = 25;
 export const PART_TIMEOUT_MS = 20 * 60_000;
+/** A file that alone runs for minutes (real git, real processes): a part of its own. */
+const LONG_FILE_RE = /\.e2e\.test\./;
+
+/** Every file exactly once: parts of PART_SIZE, then each long file alone. */
+export function planParts(files) {
+  const rest = files.filter((f) => !LONG_FILE_RE.test(f));
+  const parts = [];
+  for (let i = 0; i < rest.length; i += PART_SIZE) parts.push(rest.slice(i, i + PART_SIZE));
+  return [...parts, ...files.filter((f) => LONG_FILE_RE.test(f)).map((f) => [f])];
+}
 
 export function parseArgs(argv) {
   const installedFrom = new Map();
@@ -304,14 +317,15 @@ export async function installCut({ cwd = process.cwd(), argv = process.argv.slic
   // nothing to run is not a red.
   if (guards.size > 0) {
     const files = [...guards].sort();
-    const total = Math.ceil(files.length / PART_SIZE);
+    const parts = planParts(files);
+    const total = parts.length;
     log(`install:cut: ${files.length} ${args.release ? 'path guard' : 'related'} test file(s) of what this cut changes; running them in ${total} part(s)`);
     // One empty marker per passed part, named by the commit and the part's file list. In the
     // repo's common git dir: never in the worktree, which must stay clean.
     const common = git(['rev-parse', '--git-common-dir']).stdout.trim();
     const passed = common ? join(resolve(cwd, common), 'dc-install-passed') : null;
     for (let i = 0; i < total; i++) {
-      const part = files.slice(i * PART_SIZE, (i + 1) * PART_SIZE);
+      const part = parts[i];
       const name = `part ${i + 1} of ${total} (${part.length} file(s))`;
       const marker = passed && join(passed, createHash('sha1').update([pinned, ...part].join('\n')).digest('hex'));
       if (marker && existsSync(marker)) { log(`install:cut: ${name} already passed on this commit; not run again`); continue; }
