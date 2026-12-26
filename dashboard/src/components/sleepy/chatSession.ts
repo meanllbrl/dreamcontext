@@ -1234,6 +1234,13 @@ function sameEntry(t: ChatItem, l: ChatItem): boolean {
   return replayKey(t) === replayKey(l);
 }
 
+/** A row whose place on screen runs ahead of the transcript's: his words written into a running turn
+ *  (here or on the other surface) are recorded only at the next tool boundary, after rows drawn
+ *  below them; a picture strip is never recorded. */
+function runsAhead(l: ChatItem): boolean {
+  return l.kind === 'user' && !!(l.steered || l.echo || l.stageMedia);
+}
+
 /**
  * Fold a fresh transcript replay into what the pane already shows, so every entry appears
  * ONCE. The transcript becomes the history; a live item stays live only when the transcript
@@ -1245,29 +1252,45 @@ function sameEntry(t: ChatItem, l: ChatItem): boolean {
  * A live item with no transcript entry before the last matched one is dropped (the transcript
  * is authoritative for that span); everything after the last match is kept.
  *
+ * The rows of {@link runsAhead} are not in that order: each is looked for anywhere after the last
+ * match before it, and one the transcript does not hold yet stays live, never dropped (review
+ * 82ae103a9). A picture strip stays only with `keepStrips` (a first read): a reconnect is told
+ * again what the stage holds.
+ *
  * Returns, per kept live item, its old index, so position bookkeeping can be remapped.
  */
-export function mergeReplay(transcript: ChatItem[], live: ChatItem[]): { history: ChatItem[]; kept: number[] } {
+export function mergeReplay(transcript: ChatItem[], live: ChatItem[], keepStrips = false): { history: ChatItem[]; kept: number[] } {
   if (!live.length) return { history: transcript, kept: [] };
-  const matchFrom = (start: number): number[] => {
-    const hits: number[] = [];
+  const ordered = live.map((_, i) => i).filter((i) => !runsAhead(live[i]));
+  /** Live index → the transcript row that records it. */
+  const matchFrom = (start: number): Map<number, number> => {
+    const hits = new Map<number, number>();
     let j = start;
-    for (let i = 0; i < live.length; i++) {
+    for (const i of ordered) {
       let k = j;
       while (k < transcript.length && !sameEntry(transcript[k], live[i])) k++;
-      if (k < transcript.length) { hits.push(i); j = k + 1; }
+      if (k < transcript.length) { hits.set(i, k); j = k + 1; }
     }
     return hits;
   };
-  let best: number[] = [];
-  for (let s = 0; s < transcript.length; s++) {
-    if (!sameEntry(transcript[s], live[0]) && s !== 0) continue;
+  let best = new Map<number, number>();
+  for (let s = 0; ordered.length && s < transcript.length; s++) {
+    if (!sameEntry(transcript[s], live[ordered[0]]) && s !== 0) continue;
     const hits = matchFrom(s);
-    if (hits.length >= best.length) best = hits;
+    if (hits.size >= best.size) best = hits;
   }
-  const lastHit = best.length ? best[best.length - 1] : -1;
-  const kept: number[] = [];
-  for (let i = lastHit + 1; i < live.length; i++) kept.push(i);
+  const taken = new Set(best.values());
+  let after = -1;
+  for (let i = 0; i < live.length; i++) {
+    const l = live[i];
+    if (!runsAhead(l)) { after = best.get(i) ?? after; continue; }
+    if (l.kind === 'user' && l.stageMedia) continue;
+    const k = transcript.findIndex((t, at) => at > after && !taken.has(at) && sameEntry(t, l));
+    if (k >= 0) { best.set(i, k); taken.add(k); }
+  }
+  const lastHit = Math.max(-1, ...best.keys());
+  const stays = (l: ChatItem) => runsAhead(l) && (keepStrips || !(l.kind === 'user' && l.stageMedia));
+  const kept = live.map((_, i) => i).filter((i) => !best.has(i) && (i > lastHit || stays(live[i])));
   return { history: transcript, kept };
 }
 
@@ -4526,7 +4549,8 @@ export function createChatSession(
     }
   }
 
-  /** `matchIn`: the only rows a live item may be matched with (absent: the whole joined chain). */
+  /** `matchIn`: the only rows a live item may be matched with, on a first read (absent: a
+   *  reconnect's replay, matched with the whole joined chain). */
   function applyReplay(entries: HistoryEntry[], matchIn?: ChatItem[], above: ChatItem[] = []): void {
     // A row already on screen keeps its id: the view follows and holds rows by it, and a chat whose
     // rows all came back under new ids stopped following its end.
@@ -4537,7 +4561,7 @@ export function createChatSession(
     // Matched against the whole chain: a live row of the conversation before a handoff is in an
     // earlier page now, and must not stay behind as a second copy at the bottom.
     const { history: transcript, historyMore, historyBreaks } = joinHistory(current, above);
-    const { kept } = mergeReplay(matchIn ?? transcript, conv.items);
+    const { kept } = mergeReplay(matchIn ?? transcript, conv.items, !!matchIn);
     const history = transcript;
     const remap = new Map<number, number>();
     kept.forEach((oldPos, newPos) => remap.set(oldPos, newPos));

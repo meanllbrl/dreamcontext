@@ -382,8 +382,9 @@ describe('a history answer that comes late (brief bos-sohbet, 2026-12-26)', () =
       expect(sockets.length).toBeGreaterThan(n);
       up();
     };
-    const say = (text: string) => sockets.at(-1)!.onmessage?.({ data: JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } }) });
-    return { s, drop, say };
+    const frame = (o: unknown) => sockets.at(-1)!.onmessage?.({ data: JSON.stringify(o) });
+    const say = (text: string) => frame({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } });
+    return { s, drop, say, frame };
   }
 
   it('a handoff during the first read\'s wait: the older conversation\'s late answer changes nothing', async () => {
@@ -488,6 +489,28 @@ describe('a history answer that comes late (brief bos-sohbet, 2026-12-26)', () =
     say('merhaba');
     await vi.advanceTimersByTimeAsync(LATE);
     expect(texts(s)).toEqual(['before', 'merhaba']);
+    s.dispose();
+  });
+
+  it('his words written into a running turn while the first answer is late stay on screen, once', async () => {
+    const at = Date.now() + 2000;
+    const t1 = { kind: 'tool', toolUseId: 't1', name: 'Bash', input: {}, status: 'done', at };
+    const { s, drop, say, frame } = await scripted('6f1c2e9a-a001-4a5b-8c9d-0123456789e8', [
+      { ms: LATE, body: { items: [row('old', 1), row('working', at), t1] } },
+      { ms: 100, body: { items: [row('old', 1), row('working', at), t1, { kind: 'user', text: 'use the other file', at }] } },
+    ], 0);
+    await vi.advanceTimersByTimeAsync(2000);
+    say('working');
+    s.busy = true;
+    expect(s.steer('use the other file')).toBe(true);
+    frame({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: {} }] } });
+    const rows = () => [...s.getModel().history, ...s.getModel().items].map((it) => (it.kind === 'tool' ? it.toolUseId : 'text' in it ? it.text : it.kind));
+    expect(rows()).toEqual(['working', 'use the other file', 't1']);
+    await vi.advanceTimersByTimeAsync(LATE);
+    expect(rows()).toEqual(['old', 'working', 't1', 'use the other file']);
+    await drop();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(rows()).toEqual(['old', 'working', 't1', 'use the other file']);
     s.dispose();
   });
 
