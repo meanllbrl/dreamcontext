@@ -477,7 +477,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
         <CreateChannelDialog project={project} onClose={() => setDialog(null)} onCreated={(id) => { setDialog(null); if (home) openPlace({ kind: 'channel', id }); else select(id); }} />
       )}
       {dialog?.kind === 'details' && channel && (
-        <ChannelDetailsDialog channel={channel} postsToday={postsToday} initialEdit={dialog.edit} onClose={() => setDialog(null)} />
+        <ChannelDetailsDialog channel={channel} project={project} postsToday={postsToday} initialEdit={dialog.edit} onClose={() => setDialog(null)} />
       )}
     </div>
   );

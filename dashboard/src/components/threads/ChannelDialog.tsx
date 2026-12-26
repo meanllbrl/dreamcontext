@@ -5,7 +5,7 @@ import { useChannelOp, useChannelTargets } from '../../hooks/useThreads';
 import { useThreadMentions } from './MentionPicker';
 import { ThreadFace } from './ThreadMessage';
 import {
-  CHANNEL_NAME_MAX, CHANNEL_PURPOSE_MAX, channelDisplay, channelErrorKey, channelOwnerFace, memberChoices, memberOfRow, openedOn, channelNameError, channelPurposeError,
+  CHANNEL_NAME_MAX, CHANNEL_PURPOSE_MAX, channelDisplay, channelErrorKey, channelOwnerFace, memberChoices, memberLabel, memberOfRow, openedOn, channelNameError, channelPurposeError,
   type ChannelSummary, type MentionRow,
 } from './threadsModel';
 
@@ -59,7 +59,8 @@ function Field({ value, onChange, max, prefix, label, testId, invalid }: {
 
 /**
  * Whose channel it is: the `@` picker's own rows (`MentionPicker`: face, name, job or project, the
- * nearest project first) as a list with a search, and "No one". The Supers are left out.
+ * nearest project first) as a list with a search, and "No one". The Supers are left out. A global agent
+ * is meant in `project`, and its row says which one that is.
  */
 function MemberList({ project, picked, onPick, busy = false }: {
   project: string | null;
@@ -69,7 +70,7 @@ function MemberList({ project, picked, onPick, busy = false }: {
   busy?: boolean;
 }) {
   const { t } = useI18n();
-  const targetsQ = useChannelTargets();
+  const targetsQ = useChannelTargets(project);
   const mentions = useThreadMentions(targetsQ.data?.targets, { project });
   const [query, setQuery] = useState('');
   const rows = memberChoices(mentions.rows, query);
@@ -86,7 +87,7 @@ function MemberList({ project, picked, onPick, busy = false }: {
         {!query.trim() && option('none', picked === null, () => onPick(null), t('threads.dialog.memberNone'))}
         {rows.map((r, i) => [
           r.heading !== rows[i - 1]?.heading && <div key={`h:${r.target}`} className="th-members-h">{r.heading}</div>,
-          option(r.target, picked === r.target, () => onPick(r), mentions.renderRow({ vault: r.token } as Parameters<typeof mentions.renderRow>[0])),
+          option(r.target, picked === r.target, () => onPick(r), <>{mentions.renderRow({ vault: r.token } as Parameters<typeof mentions.renderRow>[0])}{r.kind === 'global' && <span className="th-mrow"><span className="th-mrow-where">{r.project}</span></span>}</>),
         ])}
         {rows.length === 0 && <p className="th-help" role="status">{t(targetsQ.isPending ? 'threads.loading' : targetsQ.isError ? 'threads.panel.targetsFailed' : 'threads.dialog.memberNoMatch')}</p>}
       </div>
@@ -135,7 +136,7 @@ export function CreateChannelDialog({ onClose, onCreated, project = null }: { on
           ? <MemberList project={project} picked={member?.target ?? null} onPick={(r) => { setMember(r); setPicking(false); setError(null); }} />
           : (
             <button type="button" className="th-input" onClick={() => setPicking(true)} aria-haspopup="listbox" data-testid="threads-create-member">
-              {member ? member.short : t('threads.dialog.memberNone')}<span className="th-car" aria-hidden="true">▾</span>
+              {member ? memberLabel(member.short, member.target, member.project) : t('threads.dialog.memberNone')}<span className="th-car" aria-hidden="true">▾</span>
             </button>
           )}
         <div className="th-mf">
@@ -155,8 +156,10 @@ type TextField = 'name' | 'purpose';
  * description and the member it belongs to, each with Edit, when it was made and how many posts it got today, and Archive (or
  * Unarchive) in its own box. There is no delete (Decision 3).
  */
-export function ChannelDetailsDialog({ channel, postsToday, onClose, initialEdit = null }: {
+export function ChannelDetailsDialog({ channel, postsToday, onClose, initialEdit = null, project = null }: {
   channel: ChannelSummary;
+  /** The project on screen, for a channel that belongs to no one yet. */
+  project?: string | null;
   postsToday: number;
   onClose(): void;
   /** "Edit description" in the channel intro opens straight on the description. */
@@ -252,12 +255,12 @@ export function ChannelDetailsDialog({ channel, postsToday, onClose, initialEdit
                   <div className="th-k">{t('threads.dialog.member')}</div>
                   {editing === 'member' ? (
                     <div className="th-inline-edit">
-                      <MemberList project={channel.member?.project ?? null} picked={channel.member?.target ?? null} onPick={setMember} busy={op.isPending} />
+                      <MemberList project={channel.member?.project ?? project} picked={channel.member?.target ?? null} onPick={setMember} busy={op.isPending} />
                       <div className="th-inline-acts"><button type="button" className="th-btn" onClick={() => { setEditing(null); setError(null); }}>{t('threads.dialog.cancel')}</button></div>
                     </div>
                   ) : (
                     <div className="th-v">{owner
-                      ? <span className="th-head-owner"><ThreadFace author={owner} size={24} />{owner.name}</span>
+                      ? <span className="th-head-owner"><ThreadFace author={owner} size={24} />{memberLabel(owner.name, channel.member?.target, owner.project)}</span>
                       : <span className="th-muted">{t(channel.member?.state === 'gone' ? 'threads.dialog.memberGone' : channel.member?.state === 'away' ? 'threads.dialog.memberAway' : 'threads.dialog.memberNone')}</span>}</div>
                   )}
                 </div>

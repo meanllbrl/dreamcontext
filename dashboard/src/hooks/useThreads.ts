@@ -121,11 +121,12 @@ export function useThreadTargets(ref: string | null) {
   });
 }
 
-/** The channel box's `@` targets: every one he may name, with no post of its own. */
-export function useChannelTargets() {
+/** The channel box's `@` targets: every one he may name, with no post of its own. `project`: the one
+ *  a global agent (in many projects) is meant in; its row names it. */
+export function useChannelTargets(project: string | null = null) {
   return useQuery({
-    queryKey: keys.targets(''),
-    queryFn: () => api.get<{ targets: ThreadTarget[] }>('/threads/targets'),
+    queryKey: keys.targets(project ? `@${project}` : ''),
+    queryFn: () => api.get<{ targets: ThreadTarget[] }>(`/threads/targets${project ? `?project=${encodeURIComponent(project)}` : ''}`),
     staleTime: 30_000,
     retry: false,
   });

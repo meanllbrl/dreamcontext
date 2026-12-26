@@ -29,7 +29,7 @@ import { isMembersOwnPost, readThreadDetail, unreadSummary } from '../../src/lib
 import { setThreadPrioritySink } from '../../src/lib/threads/notify.js';
 import { markPostRead } from '../../src/lib/threads/read.js';
 import {
-  _resetHandoffEvents, quotePostFor, replyTargetsOf, sayToChannel, sayToThread, setProjectChannel, THREAD_QUOTE_MAX, threadPostVerb, threadReplyVerb,
+  _resetHandoffEvents, listThreadTargets, quotePostFor, replyTargetsOf, sayToChannel, sayToThread, setProjectChannel, THREAD_QUOTE_MAX, threadPostVerb, threadReplyVerb,
 } from '../../src/lib/threads/handoff.js';
 import { superVerbRefusal } from '../../src/server/routes/super.js';
 import { THREADS_HANDLERS } from '../../src/server/routes/threads.js';
@@ -152,6 +152,31 @@ describe('his message in a member\'s channel', () => {
     expect(targets(await under(early, 'And now?'))).toEqual(['global:scribe queued']);
     expect(await jobs('orchard')).toBe(4);
     expect(await jobs('lantern')).toBe(0);
+
+    // Typing its @ is the same as leaving it out, there and under a post kept elsewhere.
+    const at = { mentions: [{ target: 'global:scribe' }] };
+    const named = await toChannel('@Scribe find why', { channel: 'docs', ...at });
+    expect(refOf(named)).toMatch(/^orchard:_owner:/);
+    await under(refOf(named), 'Fix it');
+    expect(await jobs('orchard')).toBe(6);
+    expect(await jobs('lantern')).toBe(0);
+  });
+
+  it('a follow-up stays in the project the global agent worked in, whatever the channel says since', async () => {
+    createGlobalAgent({ slug: 'scribe', title: 'Scribe', prompt: 'You are Scribe.' }, { approve: { now: new Date() } });
+    writeChannel('create', { name: 'Docs' });
+    const jobs = async (name: string) => (await readSuperState(join(projects, name, '_dream_context'), superIdOfMember('scribe'))).queue.filter((q) => q.kind === 'thread-job').length;
+    const ref = refOf(await toChannel('@Scribe look', { channel: 'docs', vault: 'lantern', mentions: [{ target: 'global:scribe' }] }));
+    writeChannel('member', { id: 'docs', member: { project: 'orchard', slug: 'scribe' } });
+    await under(ref, 'Fix it');
+    await under(ref, '@Scribe and the index', { mentions: [{ target: 'global:scribe' }] });
+    expect([await jobs('lantern'), await jobs('orchard')]).toEqual([3, 0]);
+  });
+
+  it('the member list means a global agent in the project on screen, and names it', async () => {
+    createGlobalAgent({ slug: 'scribe', title: 'Scribe', prompt: 'You are Scribe.' }, { approve: { now: new Date() } });
+    const at = async (near: string | null) => (await listThreadTargets({ near })).find((r) => r.target === 'global:scribe')?.project;
+    expect([await at('orchard'), await at('lantern'), await at(null)]).toEqual(['orchard', 'lantern', 'lantern']);
   });
 
   it('a phone without the member\'s project is refused, and learns no name', async () => {

@@ -154,7 +154,7 @@ export const THREADS_HANDLERS = {
     const p = phoneOpts(req);
     let reply: ReturnType<typeof replyTargetsOf> | null = null;
     try { reply = ref ? replyTargetsOf(ref) : null; } catch { reply = null; }
-    const targets = await listThreadTargets({ ...(p.phone ? { phone: p.phone } : {}), postRef: ref, inThread: reply?.handed });
+    const targets = await listThreadTargets({ ...(p.phone ? { phone: p.phone } : {}), postRef: ref, inThread: reply?.handed, near: queryOf(req).get('project') });
     // Who a reply with no `@` reaches, by name, so the box can say it before he sends.
     const rows = (reply?.targets ?? []).map((x) => targets.find((row) => row.target === x));
     const replyTo = rows[0] && rows.every(Boolean) ? { target: rows[0].target, name: rows.map((r) => r?.name).join(', '), author: rows.length === 1 && rows[0].target === reply?.authorTarget } : null;

@@ -175,6 +175,11 @@ export function memberChoices(rows: readonly MentionRow[], query: string): Menti
     && (!q || `${r.name} ${r.project} ${r.token}`.toLocaleLowerCase().includes(q)));
 }
 
+/** A channel's member by name; a global agent (in many projects) with the one it answers in. */
+export function memberLabel(name: string, target: string | undefined, project: string | null | undefined): string {
+  return target?.startsWith('global:') && project ? `${name} · ${project}` : name;
+}
+
 /** A picked row as the server takes it: `member:<project>/<slug>`, `global:<slug>` in its project. */
 export function memberOfRow(row: Pick<MentionRow, 'target' | 'project'>): { project: string; slug: string } {
   return { project: row.project ?? '', slug: row.target.slice(row.target.lastIndexOf(row.target.startsWith('global:') ? ':' : '/') + 1) };

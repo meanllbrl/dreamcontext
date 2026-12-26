@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { appendPostEntry, isContainedBrainRel, OWNER_POST_AUTHOR, prunePosts } from '../automations/threads.js';
 import { getAutomation } from '../automations/store.js';
 import { pendingQuestionOfRun } from '../automations/hitl.js';
-import { AutomationError, postKindOf, THREAD_POST_KINDS } from '../automations/types.js';
+import { AutomationError, postKindOf, THREAD_POST_KINDS, type ThreadHandoff } from '../automations/types.js';
 import { formatRef, parseRef, resolvePostRef } from './ref.js';
 import { channelById, channelMemberOf, ChannelError, ownChannelOf, resolvePostChannel, writeChannel, type ChannelMember } from './channels.js';
 import { notifyPriorityPost } from './notify.js';
@@ -331,7 +331,7 @@ export async function planTarget(target: string, postVault: string | null, home?
 /** The mention picker's rows (`GET /api/threads/targets`). A phone sees exposed projects only and
  *  no global agent. `postRef` puts the post's own author in the "This thread" group, `inThread`
  *  the agents he handed something to under it (`replyTargetsOf`). */
-export async function listThreadTargets(opts: { phone?: { exposed: readonly string[] }; postRef?: string | null; inThread?: readonly string[]; home?: string } = {}): Promise<ThreadTarget[]> {
+export async function listThreadTargets(opts: { phone?: { exposed: readonly string[] }; postRef?: string | null; inThread?: readonly string[]; /** With no post: the project a global agent is meant in. */ near?: string | null; home?: string } = {}): Promise<ThreadTarget[]> {
   const home = opts.home;
   const exposed = opts.phone ? new Set(opts.phone.exposed) : null;
   const post = opts.postRef ? parseRef(opts.postRef) : null;
@@ -353,7 +353,7 @@ export async function listThreadTargets(opts: { phone?: { exposed: readonly stri
   }
   if (!exposed) {
     for (const slug of listGlobalAgentSlugs(home)) {
-      const plan = await planTarget(`global:${slug}`, post?.vault ?? null, home);
+      const plan = await planTarget(`global:${slug}`, post?.vault ?? opts.near ?? null, home);
       const name = plan.ok ? plan.name : slug;
       out.push({ target: `global:${slug}`, kind: 'global', name, project: plan.vault, group: 'global', available: plan.ok, ...(plan.ok ? {} : { reason: plan.line }), ...(plan.ok ? appFaceOf(plan.contextRoot, slug, 'global', home) : {}) });
     }
@@ -366,19 +366,20 @@ export async function listThreadTargets(opts: { phone?: { exposed: readonly stri
 
 /** Everyone he handed something to in the thread, the agents of his LATEST message there that gave a
  *  job (an `fyi` moves nothing), and the member of the channel the post is in. */
-function threadHandedOf(ref: string, home?: string): { jobs: string[]; handed: string[]; channelMember: ChannelMember | null } {
+function threadHandedOf(ref: string, home?: string): { jobs: string[]; handed: string[]; ranIn: Map<string, string>; channelMember: ChannelMember | null } {
   let entries: ReturnType<typeof readThreadDetail> = null;
   try { entries = readThreadDetail(ref, home ? { home } : {}); } catch { entries = null; }
   let last: string[] = [];
   const handed = new Set<string>();
+  const ranIn = new Map<string, string>();
   for (const e of entries?.entries ?? []) {
     if (e.kind !== 'user' || !e.handoffs) continue;
-    for (const h of e.handoffs) handed.add(h.target);
+    for (const h of e.handoffs) { handed.add(h.target); if (h.project) ranIn.set(h.target, h.project); }
     const jobs = e.handoffs.filter((h) => h.intent === 'job').map((h) => h.target);
     if (jobs.length) last = [...new Set(jobs)];
   }
   const channel = entries?.post.channel ? channelById(entries.post.channel, home) : null;
-  return { jobs: last, handed: [...handed], channelMember: channel?.member ?? null };
+  return { jobs: last, handed: [...handed], ranIn, channelMember: channel?.member ?? null };
 }
 
 /**
@@ -389,14 +390,18 @@ function threadHandedOf(ref: string, home?: string): { jobs: string[]; handed: s
  * In a member's own channel (`channelTarget`) that member stands where there was no one: under his own
  * message, and under a post its own routine made (a run that waits for his answer still gets it).
  */
-export function replyTargetsOf(ref: string, home?: string): { targets: string[]; authorTarget: string | null; channelTarget: string | null; channelProject: string | null; handed: string[] } {
+export function replyTargetsOf(ref: string, home?: string): { targets: string[]; authorTarget: string | null; channelTarget: string | null; handed: string[]; projectOf: (target: string) => string | null } {
   const parsed = parseRef(ref, home);
   const where = parsed ? resolvePostRef(ref, home) : null;
-  if (!parsed || !where) return { targets: [], authorTarget: null, channelTarget: null, channelProject: null, handed: [] };
+  if (!parsed || !where) return { targets: [], authorTarget: null, channelTarget: null, handed: [], projectOf: () => parsed?.vault ?? null };
   const authorTarget = parsed.author === OWNER_POST_AUTHOR ? null : authorTargetOf(where.root, parsed.vault, parsed.author, home);
-  const { jobs, handed, channelMember } = threadHandedOf(ref, home);
+  const { jobs, handed, ranIn, channelMember } = threadHandedOf(ref, home);
   const channelTarget = channelMember ? channelTargetOf(channelMember, home) : null;
-  const out = (targets: string[]) => ({ targets, authorTarget, channelTarget, channelProject: channelMember?.project ?? null, handed });
+  // A global agent is in many projects and its target names none. In one thread it stays in the one it
+  // already worked in; the channel's own one starts in the channel's project; any other in the post's.
+  const projectOf = (target: string): string => ranIn.get(target)
+    ?? (channelMember && target === channelTarget && target !== authorTarget && !handed.includes(target) ? channelMember.project : parsed.vault);
+  const out = (targets: string[]) => ({ targets, authorTarget, channelTarget, handed, projectOf });
   if (jobs.length) return out(jobs);
   if (where.source === 'run') return out(channelMember && channelTarget && runOfMember(where, channelMember, home) ? [channelTarget] : []);
   return out(authorTarget ? [authorTarget] : channelTarget ? [channelTarget] : []);
@@ -444,6 +449,11 @@ export interface SayHandoff { id: string; target: string; state: 'queued' | 'ref
 
 function newHandoffId(): string {
   return `h${Date.now().toString(36)}${randomBytes(4).toString('hex')}`;
+}
+
+/** A hand-off as his entry keeps it; a global agent's says which project it runs in. */
+function handoffEntry(h: { id: string; m: SayMention; plan: TargetPlan }): ThreadHandoff {
+  return { id: h.id, target: h.m.target, intent: h.m.intent, ...(h.m.target.startsWith('global:') && h.plan.vault ? { project: h.plan.vault } : {}) };
 }
 
 function newOwnerMsgRef(): string {
@@ -559,12 +569,11 @@ export async function sayToThread(input: SayInput, deps: SayDeps = {}): Promise<
 
   // A reply that names no one goes to `replyTargetsOf` with the chosen intent (C5, default job). A
   // run post with no job given in it resumes the run with his text as typed, whatever the intent.
-  const fallback = mentions.length ? null : replyTargetsOf(ref, home);
+  const thread = replyTargetsOf(ref, home);
+  const fallback = mentions.length ? null : thread;
   const wanted: SayMention[] = fallback ? fallback.targets.map((target) => ({ target, intent })) : mentions;
   const plans: { m: SayMention; plan: TargetPlan }[] = [];
-  // A global agent is in many projects: the channel's one is meant in the channel's project, not the post's.
-  const near = (target: string): string => (fallback?.channelProject && target === fallback.channelTarget && target !== fallback.authorTarget ? fallback.channelProject : parsed.vault);
-  for (const m of wanted) plans.push({ m, plan: await planTarget(m.target, near(m.target), home) });
+  for (const m of wanted) plans.push({ m, plan: await planTarget(m.target, thread.projectOf(m.target), home) });
   // A phone reaches only exposed projects and no global agent: refused whole, before any write.
   if (input.phone) {
     const exposed = input.phone.exposed;
@@ -599,7 +608,7 @@ export async function sayToThread(input: SayInput, deps: SayDeps = {}): Promise<
   try {
     appendPostEntry(where.root, where.author, {
       role: 'user', text, postId: where.postId,
-      handoffs: handoffs.map((h) => ({ id: h.id, target: h.m.target, intent: h.m.intent })),
+      handoffs: handoffs.map(handoffEntry),
       ...(files.files.length ? { files: files.files } : {}),
     });
   } catch (err) { return storeError(err); }
@@ -704,11 +713,14 @@ export async function sayToChannel(input: ChannelSayInput, deps: SayDeps = {}): 
   const named = cleanMentions(input.mentions, intent);
   if (!named) return no(400, 'invalid_args', 'mentions are [{target, intent: job|fyi}]');
   const asked = typeof input.channel === 'string' && input.channel.trim() && input.channel.trim() !== 'all' ? input.channel.trim() : null;
-  const member = asked && !named.length ? channelById(asked, home)?.member : undefined;
+  const own = asked ? channelById(asked, home)?.member : undefined;
+  const member = named.length ? undefined : own;
   const mentions: SayMention[] = member ? [{ target: channelTargetOf(member, home), intent }] : named;
   // His words to the channel's member are kept in ITS project, so a global agent (in many projects) gets
-  // them there, and so do the follow-ups under them.
-  const vault = (member ? vaultNamed(member.project, home) : null) ?? await channelHomeVault(input, mentions, home);
+  // them there, and so do the follow-ups under them; typing its `@` changes nothing.
+  const ownTarget = own ? channelTargetOf(own, home) : null;
+  const toOwn = !!member || (!!ownTarget?.startsWith('global:') && named.some((m) => m.target === ownTarget));
+  const vault = (own && toOwn ? vaultNamed(own.project, home) : null) ?? await channelHomeVault(input, mentions, home);
   if (!vault) return no(400, 'no_vault', 'Open a project first: your message is kept in it.');
   if (input.phone && !input.phone.exposed.includes(vault.name)) return no(403, 'phone_unavailable', 'That project is not on this phone');
   const root = contextOf(vault);
@@ -733,7 +745,7 @@ export async function sayToChannel(input: ChannelSayInput, deps: SayDeps = {}): 
     entry = appendPostEntry(root, OWNER_POST_AUTHOR, {
       role: 'user', text, title,
       ...(placed.channel ? { channel: placed.channel } : {}),
-      ...(handoffs.length ? { handoffs: handoffs.map((h) => ({ id: h.id, target: h.m.target, intent: h.m.intent })) } : {}),
+      ...(handoffs.length ? { handoffs: handoffs.map(handoffEntry) } : {}),
       now,
     });
   } catch (err) { return storeError(err); }
