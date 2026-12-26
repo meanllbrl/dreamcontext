@@ -2812,7 +2812,9 @@ function watchChild(req: IncomingMessage, socket: Duplex, head: Buffer, child: s
   const hash = authFor(req) ? deviceIdHash(req) : null;
   const tag: DeviceTag | null = hash ? { store: 'mac', idHash: hash } : null;
   const lc = findLiveChat(child) ?? findLiveChat(child.toLowerCase());
-  const ownRecord = !!lc && mainRootOf(handedOverChildRoot(lc.conversationId)) === resolve(superCtx);
+  // Whose child: this project's main agent's or one of its members', never another project's.
+  const owner = lc ? handedOverChildRoot(lc.conversationId) : null;
+  const ownRecord = !!owner && resolve(owner.root) === resolve(superCtx);
   if (!tag || !lc?.watch || !ownRecord) { rejectUpgrade(socket, 403); return; }
   if (!lc.watchRoom?.(tag)) { rejectUpgrade(socket, 503); return; }
   void (async () => {

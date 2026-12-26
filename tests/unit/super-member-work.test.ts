@@ -57,8 +57,10 @@ const rota = () => readSuperState(root, 'm:rota');
 const rows = async () => runningWork(root, await rota(), Date.now() + TURN_ROW_MS + 1000)
   .map((r) => [r.title, r.step, ...(r.behind ? [r.behind] : [])]).sort((a, b) => (`${a[0]}` < `${b[0]}` ? -1 : 1));
 
-const roster = () => h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: shells.map((id) => ({ task_id: id, task_type: 'local_bash', description: `npm test ${id}` })) });
-const start = (id: string) => { shells.push(id); roster(); };
+const roster = () => h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: shells.map((id) => ({ task_id: id, task_type: 'local_bash', description: labels[id] ?? `npm test ${id}` })) });
+/** What a test runs, where an order says two of them are the same test. */
+let labels: Record<string, string>;
+const start = (id: string, label?: string) => { if (label) labels[id] = label; shells.push(id); roster(); };
 const close = (id: string) => { shells = shells.filter((x) => x !== id); roster(); };
 /** The member's own stop: its call, the CLI's answer, then the roster without the task. */
 const stop = (id: string) => {
@@ -110,6 +112,7 @@ beforeEach(async () => {
   writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: MAIN, enabled: true }));
   createAgent(root, { slug: 'rota', title: 'Rota', prompt: 'You keep the routes.' }, { approve: { now: new Date() } });
   shells = [];
+  labels = {};
   delivered = [];
   // Main's job gives the member its session; its own inbox takes it as a turn.
   await askRota(JOB);
@@ -225,12 +228,23 @@ const STEPS: Record<string, () => unknown> = {
   'S arrives': () => post(S, 'acme:rota:2026-12-26T09:05:00.000Z'),
   'third test starts': () => start('t3'),
   'third test ends': () => close('t3'),
+  'J test A starts': () => start('t1', 'npx vitest run a'),
+  'P test B starts': () => start('t2', 'npx vitest run b'),
+  'test A runs again': () => start('t3', 'npx vitest run a'),
+  'test B runs again': () => start('t4', 'npx vitest run b'),
+  'fourth test ends': () => close('t4'),
   'J handed back': () => handBack(JOB),
   'P handed back': () => handBack(P),
   'S handed back': () => handBack(S),
 };
 /** `ifOpen`: the rows when the job is still open and that differs. */
 type Order = [name: string, steps: Array<[step: keyof typeof STEPS & string, rows: string, ifOpen?: string]>];
+/** J's test and P's test run at once; P is already handed back. */
+const sideBySide = (first: string, second: string): Order[1] => [
+  [first, 'J'], ['turn ends', 'J~'], ['P arrives', 'J~ P'], [second, 'J~ P'], ['P handed back', 'J~ P'], ['turn ends', 'J~ P~'],
+];
+const SIDE_BY_SIDE = sideBySide('test starts', 'test restarts');
+const NAMED_SIDE_BY_SIDE = sideBySide('J test A starts', 'P test B starts');
 const ORDERS: Order[] = [
   // At its end an open job nobody closed is reminded of (`event=nudge`): a turn about it again.
   ['ends while idle, read in its own turn, restarted there', [
@@ -287,6 +301,25 @@ const ORDERS: Order[] = [
   ['a second job\'s test ends in its turn while the first one\'s stays open', [
     ['test starts', 'J'], ['J handed back', 'J'], ['turn ends', 'J~'], ['P arrives', 'J~ P'], ['test restarts', 'J~ P'], ['second test ends', 'J~ P'], ['P handed back', 'J~ P'], ['turn ends', 'J~'],
     ['test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
+  ['two tests side by side: J\'s starts again in its wake turn, then P\'s ends there', [
+    ...SIDE_BY_SIDE, ['test ends', 'J~ P~'], ['wake', 'J P~'], ['third test starts', 'J P~'], ['second test ends', 'J P'], ['turn ends', 'J~'],
+    ['S arrives', 'J~ S'], ['S handed back', 'J~ S'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['Q answered', 'J~ Q'], ['turn ends', 'J~'],
+    ['third test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
+  ['the same in the turn of his question', [
+    ...SIDE_BY_SIDE, ['he asks Q', 'J~ P~ Q'], ['test ends', 'J P~ Q'], ['third test starts', 'J P~ Q'], ['second test ends', 'J P Q'], ['Q answered', 'J P'], ['turn ends', 'J~'],
+    ['third test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
+  ['P\'s test ends in J\'s wake turn before J\'s starts again', [
+    ...SIDE_BY_SIDE, ['test ends', 'J~ P~'], ['wake', 'J P~'], ['second test ends', 'J P'], ['third test starts', 'J P'], ['turn ends', 'J~'],
+    ['third test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
+  ['the same, and it is P\'s test that runs again: P stays, J goes', [
+    ...NAMED_SIDE_BY_SIDE, ['test ends', 'J~ P~'], ['wake', 'J P~'], ['second test ends', 'J P'], ['test B runs again', 'J P'], ['turn ends', 'P~', 'J~ P~'],
+    ['fourth test ends', 'P~', 'J~ P~'], ['wake', 'P', 'J P'], ['turn ends', '']]],
+  ['both end while idle, one turn reads both, only J\'s runs again', [
+    ...NAMED_SIDE_BY_SIDE, ['test ends', 'J~ P~'], ['second test ends', 'J~ P~'], ['wake', 'J P'], ['test A runs again', 'J P'], ['turn ends', 'J~'],
+    ['third test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
+  ['both run again in the turn of his question, before the old ones end: each keeps its own', [
+    ...NAMED_SIDE_BY_SIDE, ['he asks Q', 'J~ P~ Q'], ['test A runs again', 'J~ P~ Q'], ['test B runs again', 'J~ P~ Q'], ['test ends', 'J P~ Q'], ['second test ends', 'J P Q'],
+    ['Q answered', 'J P'], ['turn ends', 'J~ P~'], ['third test ends', 'J~ P~'], ['wake', 'J P~'], ['turn ends', 'P~', 'J~ P~'], ['fourth test ends', 'P~', 'J~ P~'], ['wake', 'P', 'J P'], ['turn ends', '']]],
 ];
 
 describe('test ends, a question comes, the test is started again: in every order the job keeps its row', () => {

@@ -4109,8 +4109,8 @@ const translations: Record<string, Record<string, string>> = {
     'inbox.failed': 'Could not load notifications.',
     'inbox.open': 'Open where this notification points',
     // ─── Hands-free mode (laptop) + lane H's phone keys ─────────────────────
-    'handsfree.mac.handedOver': 'Handed to the Super Agent',
-    'handsfree.mac.handedOverDetail': 'You watch this chat here. The Super Agent writes to it and answers it; talk to the Super Agent.',
+    'handsfree.mac.handedOver': 'You only watch this job here',
+    'handsfree.mac.handedOverDetail': 'Its new lines come here live. To tell it something, write to the agent that gave the job.',
     'super.skippedRemote': 'Open or opening on a remote screen, not handed over: {titles}. Take it back on the Mac, then hand over.',
     'handsfree.mac.liveSection': 'Open on the Mac',
     'handsfree.push.enable': 'Turn on notifications',
@@ -10132,8 +10132,8 @@ const TR_PARTIAL: Record<string, string> = {
   'lab.chart.vsPrev': 'öncekine göre {delta}',
   // END lab boards
   // ─── Hands-free mode (laptop) + lane H's phone keys ─────────────────────
-  'handsfree.mac.handedOver': "Super Agent'a devredildi",
-  'handsfree.mac.handedOverDetail': "Bu sohbeti burada izliyorsun. Ona Super Agent yazar ve yanıt verir; Super Agent ile konuş.",
+  'handsfree.mac.handedOver': 'Bu işi burada yalnız izliyorsun',
+  'handsfree.mac.handedOverDetail': 'Yeni satırları buraya canlı gelir. Bir şey söylemek için işi veren ajana yaz.',
   'super.skippedRemote': "Uzaktaki ekranda açık ya da açılıyor, devredilmedi: {titles} — Mac'te Buraya al, sonra devret",
   'handsfree.mac.liveSection': "Mac'te açık",
   'handsfree.push.enable': 'Bildirimleri aç',
