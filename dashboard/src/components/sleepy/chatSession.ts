@@ -4228,6 +4228,15 @@ export function createChatSession(
     return { history: withOlder(above.length ? [...above, ...current] : current), historyMore: olderCursor ? true : undefined, historyBreaks: breaksNow() };
   }
 
+  /** The rows on screen above `current` while earlier conversations are still unread: they stand for
+   *  those until they are read, so a new answer never takes them away. */
+  function shownAbove(current: ChatItem[]): ChatItem[] {
+    if (!olderCursor) return [];
+    const fresh = new Set(current.map((it) => it.id));
+    const first = conv.history.findIndex((it) => fresh.has(it.id));
+    return (first < 0 ? conv.history : conv.history.slice(0, first)).map(withoutAnchor);
+  }
+
   /** Where each joined conversation after the oldest one opens (ConversationModel.historyBreaks). */
   function breaksNow(): string[] | undefined {
     if (!olderItems.length) return undefined;
@@ -4378,6 +4387,7 @@ export function createChatSession(
     // stays and says so; with nothing kept the chat says its past did not come, never that it is new.
     arm();
     for (let attempt = 0; ; attempt++) {
+      const replaysBefore = replaysDrawn;
       const page = await read();
       if (disposed) return;
       if (page === null) {
@@ -4412,14 +4422,15 @@ export function createChatSession(
       if (disposed) return;
       // A reconnect's replay saw a newer conversation while this one filled: it owns the history.
       if (page.session && chainHead !== page.session) { applyAndNotify(() => { conv = { ...conv, ...SEEDED }; }); return; }
+      // …or drew this same conversation after this read was asked: what is on screen is the newer.
+      if (replaysDrawn !== replaysBefore) {
+        applyAndNotify(() => { conv = { ...conv, ...SEEDED }; });
+        void fillOlderBehind(currentRaw.length);
+        return;
+      }
       // The earlier conversations are still on their way, and the kept copy holds them: its rows stay
       // above the new answer until they are read, so nothing is held back and nothing goes away.
-      let above: ChatItem[] = [];
-      if (keptShown && olderCursor && olderItems.length + items.length < CHAIN_FILL_MIN) {
-        const fresh = new Set(items.map((it) => it.id));
-        const first = conv.history.findIndex((it) => fresh.has(it.id));
-        above = (first < 0 ? conv.history : conv.history.slice(0, first)).map(withoutAnchor);
-      }
+      const above = keptShown && olderItems.length + items.length < CHAIN_FILL_MIN ? shownAbove(items) : [];
       currentRaw = got;
       keepJoined();
       // Settled either way: an empty or unreadable transcript is a seed too (historyPending).
@@ -4447,6 +4458,8 @@ export function createChatSession(
    * forwarder can drop or hang a request), never faster. A later reconnect supersedes it.
    */
   let replayGen = 0;
+  /** How many replays drew rows: a first read asked before one of them is the older answer. */
+  let replaysDrawn = 0;
   async function replayMissed(): Promise<void> {
     const gen = ++replayGen;
     for (let attempt = 0; ; attempt++) {
@@ -4464,12 +4477,16 @@ export function createChatSession(
       if (page) {
         // A handoff while the socket was away: the transcript is a new conversation now, and the
         // one he was reading comes back above it (it was the whole history before this fix).
-        if (noteChainHead(page)) {
+        const firstHead = chainHead === null;
+        const moved = noteChainHead(page);
+        if (moved) {
           await fillOlder(page.items.length);
           if (disposed || gen !== replayGen) return;
         }
         currentRaw = page.items.length ? page.items : currentRaw;
-        applyReplay(page.items);
+        const rows = keepRowIds(conv.history, page.items.map(toChatItem).filter((x): x is ChatItem => !!x));
+        applyReplay(page.items, undefined, moved && !firstHead ? [] : shownAbove(rows));
+        if (page.items.length) replaysDrawn += 1;
         return;
       }
       if (attempt >= RECONNECT_BACKOFF_MS.length - 1) return;

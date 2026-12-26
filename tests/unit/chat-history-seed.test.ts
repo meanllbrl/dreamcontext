@@ -306,6 +306,57 @@ describe('a history answer that comes late (brief bos-sohbet, 2026-12-26)', () =
     s.dispose();
   });
 
+  /** A kept copy of the earlier conversations, a first read out, and a socket that drops and comes
+   *  back at `dropAt`: its replay answers `replayMs` later with `replay`. */
+  async function reconnected(id: string, dropAt: number, replayMs: number, replay: unknown[]) {
+    const { keepChatTranscript } = await import('../../dashboard/src/components/sleepy/super/superKept');
+    const sockets: FakeWebSocket[] = [];
+    vi.stubGlobal('WebSocket', class extends FakeWebSocket { constructor(url: string) { super(url); sockets.push(this); } });
+    keepChatTranscript('demo', id, [{ kind: 'text', text: 'oldest', at: 1 }, { kind: 'text', text: 'middle', at: 2 }] as never);
+    let heads = 0;
+    vi.stubGlobal('fetch', vi.fn((url: string) => new Promise<Response>((resolve) => {
+      const want = /[?&]session=([0-9a-f-]+)/.exec(String(url))?.[1];
+      const again = !want && heads++ > 0;
+      const body = again ? { ...pages[HEAD], items: replay } : pages[want ?? HEAD];
+      setTimeout(() => resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })), again ? replayMs : LATE);
+    })));
+    const s = await open(true, id);
+    const up = () => { const w = sockets.at(-1)!; w.readyState = 1; w.onopen?.(); };
+    up();
+    await vi.advanceTimersByTimeAsync(dropAt);
+    sockets.at(-1)!.readyState = 3;
+    sockets.at(-1)!.onclose?.({ code: 1006 });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(sockets.length).toBeGreaterThan(1);
+    up();
+    return s;
+  }
+  const NEWEST = { kind: 'text', text: 'newest', at: 3 };
+  const SINCE = { kind: 'text', text: 'said since', at: 4 };
+
+  it('a replay that lands just after the first late answer: each row once, the newer read kept (review 6da8bdd62)', async () => {
+    // Asked at 7.5 s, answered at 9.1 s: inside the 250 ms the first answer (9 s) waits.
+    const s = await reconnected('6f1c2e9a-a001-4a5b-8c9d-0123456789d1', 6_000, 1_600, [NEWEST, SINCE]);
+    for (const ms of [1_550, 100, 300, LATE, LATE, LATE]) {
+      await vi.advanceTimersByTimeAsync(ms);
+      const now = texts(s);
+      expect(now.slice(0, 2)).toEqual(['oldest', 'middle']);
+      expect(new Set(now).size).toBe(now.length);
+    }
+    expect(texts(s)).toEqual(['oldest', 'middle', 'newest', 'said since']);
+    expect(s.getModel().historyPending).toBeUndefined();
+    s.dispose();
+  });
+
+  it('a reconnect while the earlier conversations are read again keeps the kept ones on screen', async () => {
+    const s = await reconnected('6f1c2e9a-a001-4a5b-8c9d-0123456789d2', LATE + 1_000, 100, [NEWEST, SINCE]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(texts(s)).toEqual(['oldest', 'middle', 'newest', 'said since']);
+    await vi.advanceTimersByTimeAsync(3 * LATE);
+    expect(texts(s)).toEqual(['oldest', 'middle', 'newest', 'said since']);
+    s.dispose();
+  });
+
   it('a kept copy that ends partway through an earlier conversation is completed in order', async () => {
     const { keepChatTranscript } = await import('../../dashboard/src/components/sleepy/super/superKept');
     const id = '6f1c2e9a-a001-4a5b-8c9d-0123456789c9';
