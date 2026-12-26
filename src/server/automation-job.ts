@@ -1,5 +1,7 @@
-import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
+import { createHash } from 'node:crypto';
 import { runAutomation, type RunOptions, type RunOutcome } from '../lib/automations/runner.js';
 import { enqueueFire } from '../lib/automations/queue.js';
 import {
@@ -753,8 +755,9 @@ async function runReplyJob(
 // ─── A reply that WAITS outlives the server ─────────────────────────────────
 //
 // His words behind another turn of the same conversation had reached nobody when the server stopped:
-// they are kept beside the run's own locks (machine-local, never synced) until the turn takes them,
-// and the next server starts them again under the same entry. One already being delivered is not kept:
+// they are kept on this Mac until the turn takes them, and the next server starts them again under the
+// same entry. NEVER IN THE BRAIN (automations/queue.ts says why): a file a teammate pushed there would
+// run as his own words in an approved agent's session, so nothing in `automations/cache/` is read here. One already being delivered is not kept:
 // whether it was answered is not known, so it is closed as unknown and never said twice.
 
 type WaitingReply = Parameters<typeof startAutomationReplyJob>[2];
@@ -766,16 +769,24 @@ const thisServer = (): WaitingHolder => ({ pid: process.pid, started: (ownStart 
 const heldElsewhere = (by: WaitingHolder | undefined): boolean =>
   !!by && by.pid !== process.pid && typeof by.started === 'string' && processStart(by.pid) === by.started;
 const holdsReply = (entryId: string): boolean => [...replyJobs.values()].some((j) => j.entryId === entryId && j.status === 'running');
-const waitingDir = (contextRoot: string, slug: string): string => dirname(lockPathFor(contextRoot, slug));
-const waitingPath = (contextRoot: string, slug: string, entryId: string): string =>
-  join(waitingDir(contextRoot, slug), `.${slug}.reply-${entryId}.run.json`);
+/** `~/.dreamcontext/waiting-replies/<project>/`, one folder per brain on this Mac. */
+export function waitingDir(contextRoot: string): string {
+  let real = contextRoot;
+  try { real = realpathSync(contextRoot); } catch { /* the plain path stands */ }
+  return join(homedir(), '.dreamcontext', 'waiting-replies', createHash('sha256').update(real).digest('hex').slice(0, 24));
+}
+/** Throws on an id that is no plain token: it comes from a thread file, which is synced. */
+export function waitingPath(contextRoot: string, slug: string, entryId: string): string {
+  if (!/^[A-Za-z0-9_-]+$/.test(entryId)) throw new Error('not an entry id');
+  return join(waitingDir(contextRoot), `${slug}.${entryId}.json`);
+}
 
 /** Written whole under another name, then renamed: a server that dies here leaves no half file. */
 function keepWaiting(contextRoot: string, slug: string, opts: WaitingReply): void {
-  const tmp = join(waitingDir(contextRoot, slug), `.${slug}.reply-${opts.entryId}.${process.pid}.run.json.tmp`);
+  const tmp = join(waitingDir(contextRoot), `${slug}.${process.pid}.${replyJobs.size}.tmp`);
   try {
     const { runId, text, entryId, board, override, noAnswer } = opts;
-    mkdirSync(waitingDir(contextRoot, slug), { recursive: true });
+    mkdirSync(waitingDir(contextRoot), { recursive: true, mode: 0o700 });
     writeFileSync(tmp, JSON.stringify({ runId, text, entryId, board, override, noAnswer, by: thisServer() }), { encoding: 'utf-8', mode: 0o600 });
     renameSync(tmp, waitingPath(contextRoot, slug, entryId));
   } catch {
@@ -805,11 +816,11 @@ export function resumeWaitingReplies(contextRoot: string, opts: { processStarted
   const cutoff = opts.processStartedAt ?? PROCESS_STARTED_AT;
   let n = 0;
   for (const { slug } of listAutomations(contextRoot)) {
-    const prefix = `.${slug}.reply-`;
+    const prefix = `${slug}.`;
     let names: string[] = [];
-    try { names = readdirSync(waitingDir(contextRoot, slug)).filter((f) => f.startsWith(prefix) && f.endsWith('.run.json')).sort(); } catch { continue; }
+    try { names = readdirSync(waitingDir(contextRoot)).filter((f) => f.startsWith(prefix) && f.endsWith('.json')).sort(); } catch { continue; }
     for (const name of names) {
-      const entryId = name.slice(prefix.length, -'.run.json'.length);
+      const entryId = name.slice(prefix.length, -'.json'.length);
       const at = entryIdMs(entryId);
       if (!Number.isFinite(at) || at >= cutoff || holdsReply(entryId)) continue;
       const kept = readWaiting(contextRoot, slug, entryId);

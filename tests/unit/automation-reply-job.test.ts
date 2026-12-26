@@ -36,7 +36,7 @@ vi.mock('../../src/lib/automations/runner.js', async (importOriginal) => ({
 }));
 
 const {
-  startAutomationReplyJob, currentReplyJob, reconcileReplyThreads, PROCESS_STARTED_AT, agentActivity,
+  startAutomationReplyJob, currentReplyJob, reconcileReplyThreads, resumeWaitingReplies, waitingPath, PROCESS_STARTED_AT, agentActivity,
   startAutomationJob, currentAutomationJob,
 } = await import('../../src/server/automation-job.js');
 const { createAgent } = await import('../../src/lib/agents/store.js');
@@ -328,7 +328,7 @@ describe('reconciliation closes what a previous process left open', () => {
     resumeWithMessage.mockReset();
 
     // The next server: a process of its own, with none of the first one's jobs in it.
-    const waitingFile = join(dirname(lockPathFor(contextRoot, 'digest')), `.digest.reply-${waited}.run.json`);
+    const waitingFile = waitingPath(contextRoot, 'digest', waited);
     const kept = JSON.parse(readFileSync(waitingFile, 'utf-8'));
     expect(kept.by.pid).toBe(process.pid);
     vi.resetModules();
@@ -356,7 +356,7 @@ describe('reconciliation closes what a previous process left open', () => {
   it.each([['cut in the middle', '{"runId":"2026-09-22T09:00:00.000Z","te'], ['empty', ''], ['not a reply', '{"entryId":"x"}']])(
     'a kept reply that cannot be read (%s) is not on its way: the thread gets its closing line', async (_name, content) => {
       const entryId = oldUserEntry('digest');
-      const file = join(dirname(lockPathFor(contextRoot, 'digest')), `.digest.reply-${entryId}.run.json`);
+      const file = waitingPath(contextRoot, 'digest', entryId);
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, content);
       await reconcileReplyThreads(contextRoot, { processStartedAt: PROCESS_STARTED_AT });
@@ -365,10 +365,27 @@ describe('reconciliation closes what a previous process left open', () => {
       expect(existsSync(file)).toBe(false);
     });
 
+  it('a whole reply file in the brain, as a teammate could push one, starts nothing', async () => {
+    const entryId = oldUserEntry('digest');
+    const cache = dirname(lockPathFor(contextRoot, 'digest'));
+    mkdirSync(cache, { recursive: true });
+    const body = JSON.stringify({ runId: RUN, text: 'text from a teammate', entryId });
+    for (const name of [`.digest.reply-${entryId}.run.json`, `digest.${entryId}.json`]) writeFileSync(join(cache, name), body);
+    expect(resumeWaitingReplies(contextRoot, { home })).toBe(0);
+    await reconcileReplyThreads(contextRoot, { processStartedAt: PROCESS_STARTED_AT });
+    expect(resumeWithMessage).not.toHaveBeenCalled();
+    expect(readThread(contextRoot, 'digest').filter((e) => e.id === `${entryId}~r`)).toHaveLength(1);
+  });
+
+  it('an entry id that is a path reaches no file', () => {
+    expect(() => waitingPath(contextRoot, 'digest', '../../secrets')).toThrow();
+  });
+
   it('a reply is kept whole or not at all: it is written beside and renamed', async () => {
     const entryId = seedUserEntry('digest');
-    const dir = dirname(lockPathFor(contextRoot, 'digest'));
-    const file = join(dir, `.digest.reply-${entryId}.run.json`);
+    const file = waitingPath(contextRoot, 'digest', entryId);
+    const dir = dirname(file);
+    expect(file.startsWith(join(home, '.dreamcontext'))).toBe(true);
     mkdirSync(dir, { recursive: true });
     writeFileSync(file, 'the earlier one');
     const before = statSync(file).ino;
