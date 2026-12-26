@@ -101,11 +101,12 @@ export function watchedInsights(prompt: string, slugs: readonly string[]): strin
 /**
  * The AI Team as the Super Agent can use it: every agent (`listAgentTargets`, the roster's source
  * and order) but the missing and the foreign-owned, ready first, then needs-approval, then off.
- * One unreadable member costs its line, never the list.
+ * One unreadable member costs its line, never the list; `onUnread` hears of it (a caller that keeps
+ * the list must not keep one with a line missing).
  */
-export function collectTeam(contextRoot: string, home?: string): TeamMember[] {
+export function collectTeam(contextRoot: string, home?: string, onUnread?: () => void): TeamMember[] {
   let targets: AutomationManifest[] = [];
-  try { targets = listAgentTargets(contextRoot, home); } catch { targets = []; }
+  try { targets = listAgentTargets(contextRoot, home); } catch { targets = []; onUnread?.(); }
   const slugs = insightSlugs(contextRoot);
   const out: TeamMember[] = [];
   for (const m of targets) {
@@ -117,7 +118,7 @@ export function collectTeam(contextRoot: string, home?: string): TeamMember[] {
       if (call.manifest && foreignOwner(call.manifest)) continue;
       const own = identityOnly(m);
       out.push({ slug: m.slug, title: nameOf(m), role: summaryOf(own), state: call.state, watches: watchedInsights(own.prompt, slugs) });
-    } catch { /* one unreadable member costs its line */ }
+    } catch { onUnread?.(); /* one unreadable member costs its line */ }
   }
   return out
     .map((member, i) => ({ member, i }))

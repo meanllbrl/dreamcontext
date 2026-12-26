@@ -38,6 +38,8 @@ export interface ThreadEntry {
   replyTo?: string;
   handoff?: string;
   handoffs?: ThreadHandoff[];
+  /** His message's own id, as its box made it: the row he saw as he sent it is this one. */
+  sayId?: string;
   /** Phone only: hand-offs to a project not on this phone (left out of `handoffs`). */
   handedAway?: number;
 }
@@ -109,7 +111,9 @@ export interface FeedPost {
   replies: (FeedReply | FeedHidden)[];
   handed: (FeedHanded | FeedHidden)[];
   /** His own words and a run's later agent entries under the post (counted with replies). */
-  said?: { kind: 'owner' | 'agent'; at: string; text?: string }[];
+  said?: { kind: 'owner' | 'agent'; at: string; text?: string; sayId?: string }[];
+  /** His own channel message's own id. */
+  sayId?: string;
   last: string;
   lastId: string;
   run?: { slug: string; runId: string };
@@ -948,7 +952,7 @@ export function threadsLines(detail: ThreadDetail): ThreadsLine[] {
         : detail.post.source === 'run'
           ? { to: 'run', answered: detail.entries.some((x) => x.kind === 'agent' && x.id > e.id) }
           : { to: 'nowhere' };
-      timed.push({ kind: 'owner', key: e.id, at: e.at, text: e.text, ...(went ? { went } : {}) });
+      timed.push({ kind: 'owner', key: e.sayId ?? e.id, at: e.at, text: e.text, ...(went ? { went } : {}) });
     }
     else if (e.kind === 'agent' && e !== firstAgent && detail.post.source === 'run') timed.push({ kind: 'agent', key: e.id, at: e.at, text: e.text, ...(e.files ? { files: e.files } : {}) });
   }

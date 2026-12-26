@@ -104,7 +104,9 @@ describe('a send from the channel box', () => {
   });
 
   it('brings the feed to the bottom, wherever he was reading', () => {
-    expect(src('components/threads/ThreadsFeed.tsx')).toContain('const sent = justSentRef(sentRef, sentBefore.current, posts);');
+    expect(src('components/threads/ThreadsFeed.tsx')).toContain('const sentNow = justSentRef(sentRef, sentBefore.current, posts);');
+    // The row he saw as he pressed send brought it there; the server's copy of that message moves nothing.
+    expect(src('components/threads/ThreadsFeed.tsx')).toContain('const sent = goingLast ?? (sentId && drawnGoing.current.has(sentId) ? null : sentNow);');
     expect(src('components/threads/ThreadsInstance.tsx')).toContain('onSent={setSentRef}');
     const hook = src('hooks/useChatScroller.ts');
     expect(hook).toContain('const justSent = sent !== null && sent !== sentRef.current;');

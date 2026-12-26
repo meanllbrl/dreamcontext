@@ -401,6 +401,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
         resumed={resumed}
         ownsComposer={!phone}
         sentRef={sentRef}
+        place={{ channel: channel?.id ?? null }}
         onComment={(ref, who, at, selected) => { open(ref); quoteIntoThread(ref, who, at, selected); }}
         empty={effective.unreadOnly ? t('threads.feed.noUnread') : t('threads.feed.empty')}
         composer={channel?.archived ? undefined : <ChannelComposer key={channel?.id ?? 'all'} channel={channel} short={phone} project={project} onSent={setSentRef} />}
@@ -447,6 +448,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
           resumed={resumed}
           empty={t(at.kind === 'unreads' ? 'threads.feed.noUnread' : at.kind === 'sent' ? 'threads.home.sentEmpty' : 'threads.feed.empty')}
           composer={box}
+          place={box ? { channel: ch?.id ?? null } : undefined}
           actionsOf={(p) => actionsOf({ ref: p.ref, author: p.author, project: p.project, text: postText(p) })}
         />
       </section>

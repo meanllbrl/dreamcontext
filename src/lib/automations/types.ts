@@ -794,6 +794,9 @@ export interface ThreadEntry {
   handoff?: string;
   /** A `user` entry under a post: the hand-offs the owner made with it. */
   handoffs?: ThreadHandoff[];
+  /** A `user` entry he sent from a Threads box: that message's own id (`say-once.ts`). The window that
+   *  drew the message as he sent it knows this copy by it. */
+  sayId?: string;
   /** Phone view only, never stored: how many of this entry's hand-offs went to a project not on the
    *  phone (left out of `handoffs`). They reached their target; the phone just cannot show where. */
   handedAway?: number;

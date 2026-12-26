@@ -259,6 +259,10 @@ export function plainTitle(raw: string): string {
 
 /** Threads (C1): the post fields, read back with the writer's caps. A teammate's or a hand-edited
  *  entry never passed the writer here, so every field is checked again and a bad one is dropped. */
+/** A message's own id, as its window made it. */
+const SAY_ID_SHAPE = /^[A-Za-z0-9-]{16,64}$/;
+const sayIdField = (role: string, id: string | undefined): { sayId?: string } => (role === 'user' && id && SAY_ID_SHAPE.test(id) ? { sayId: id } : {});
+
 function parsePostFields(r: Record<string, unknown>): Partial<ThreadEntry> {
   const out: Partial<ThreadEntry> = {};
   if (typeof r.title === 'string') {
@@ -270,6 +274,7 @@ function parsePostFields(r: Record<string, unknown>): Partial<ThreadEntry> {
   if (typeof r.channel === 'string' && POST_TOKEN.test(r.channel)) out.channel = r.channel;
   if (typeof r.replyTo === 'string' && POST_REF_SHAPE.test(r.replyTo)) out.replyTo = r.replyTo;
   if (typeof r.handoff === 'string' && POST_TOKEN.test(r.handoff)) out.handoff = r.handoff;
+  if (r.kind === 'user' && typeof r.sayId === 'string' && SAY_ID_SHAPE.test(r.sayId)) out.sayId = r.sayId;
   if (r.kind === 'user' && Array.isArray(r.handoffs)) {
     const list: ThreadHandoff[] = [];
     for (const h of r.handoffs.slice(0, HANDOFFS_MAX)) {
@@ -455,6 +460,8 @@ export interface AppendThreadEntryInput {
   /** A system entry only: the published document's opening line. Refused over the cap. */
   result?: string;
   via: ThreadVia;
+  /** A user entry from a Threads box: the message's own id. */
+  sayId?: string;
   /** `via: 'app'`: the app's slug. */
   app?: string;
   /** Injected for tests and for a catch-up write that answers for an earlier
@@ -684,6 +691,7 @@ export function appendThreadEntry(contextRoot: string, slug: string, input: Appe
     ...(result ? { result } : {}),
     ...(input.app ? { app: input.app } : {}),
     via: input.via,
+    ...sayIdField(input.kind, input.sayId),
     ...runPost,
   };
   if (input.runStamp) {
@@ -816,6 +824,8 @@ export interface PostEntryInput {
   handoff?: string;
   /** `role: 'user'` only. */
   handoffs?: ThreadHandoff[];
+  /** `role: 'user'` only: the message's own id. */
+  sayId?: string;
   /** `role: 'system'` only. */
   event?: ThreadHandoffEvent;
   /** Default: `super` for an agent entry, `dashboard` for the owner's and the server's. */
@@ -951,6 +961,7 @@ export function appendPostEntry(root: string, author: string, input: PostEntryIn
     text: text.slice(0, THREAD_TEXT_MAX_CHARS),
     ...(files.length > 0 ? { files } : {}),
     via: input.via ?? (role === 'agent' ? 'super' : 'dashboard'),
+    ...sayIdField(role, input.sayId),
     ...fields,
   };
   const block = `${THREAD_ENTRY_MARKER}\n\`\`\`json\n${JSON.stringify(entry)}\n\`\`\`\n\n`;

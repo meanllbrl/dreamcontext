@@ -202,6 +202,7 @@ export const THREADS_HANDLERS = {
         channel: body.channel,
         vault: typeof header === 'string' && header ? header : null,
         text: typeof body.text === 'string' ? body.text : '',
+        ...(typeof body.sayId === 'string' ? { sayId: body.sayId } : {}),
         mentions: body.mentions,
         intent: body.intent,
         via: p.phone ? 'phone' : 'composer',
@@ -213,6 +214,7 @@ export const THREADS_HANDLERS = {
     const out = await sayOnce(body.sayId, () => sayToThread({
       ref: typeof body.ref === 'string' ? body.ref : '',
       text: typeof body.text === 'string' ? body.text : '',
+      ...(typeof body.sayId === 'string' ? { sayId: body.sayId } : {}),
       files: body.files,
       mentions: body.mentions,
       intent: body.intent,

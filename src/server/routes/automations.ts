@@ -2521,6 +2521,8 @@ export function replyToAgent(
   input: {
     slug: string; runId: string; text: string; via: SayVia; board?: string | null;
     override?: SpawnModelOverride | null;
+    /** From a Threads box: the message's own id, kept with its entry. */
+    sayId?: string;
   },
 ): SayResult {
   const slug = input.slug;
@@ -2580,7 +2582,7 @@ export function replyToAgent(
   const answers = !superWords && pendingQuestionOfRun(contextRoot, slug, runId) !== null;
   // ── synchronous from here to the job start ──
   // The thread stores what a human reads; the resume re-expands the raw text fresh.
-  const entry = appendThreadEntry(contextRoot, slug, { runId, kind: 'user', text: displayText(contextRoot, text), via: input.via });
+  const entry = appendThreadEntry(contextRoot, slug, { runId, kind: 'user', text: displayText(contextRoot, text), via: input.via, ...(input.sayId ? { sayId: input.sayId } : {}) });
   const job = startAutomationReplyJob(contextRoot, slug, {
     runId, text, entryId: entry.id, ...(input.board ? { board: input.board } : {}),
     ...(input.override ? { override: input.override } : {}),

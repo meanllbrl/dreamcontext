@@ -213,6 +213,14 @@ describe('thumb=<px> serves a downscaled copy', () => {
     const st = statSync(abs);
     const heavy = async (_c: string, a: string[]) => { writeFileSync(a[a.length - 1]!, Buffer.alloc(st.size + 1)); };
     expect(await imagePreview(abs, st, 512, { home, exec: heavy })).toBeNull();
+    // Remembered past a restart: the converter never runs for it again, a changed file starts over.
+    resetPreviewStateForTests();
+    let again = 0;
+    const count = async (c: string, x: string[]) => { again += 1; await heavy(c, x); };
+    expect(await imagePreview(abs, st, 512, { home, exec: count })).toBeNull();
+    expect(again).toBe(0);
+    expect(await imagePreview(abs, { ...st, mtimeMs: st.mtimeMs + 1000 }, 512, { home, exec: count })).toBeNull();
+    expect(again).toBe(1);
 
     // An APNG: an acTL chunk before the first IDAT.
     const still = png(1800, 1169, true);

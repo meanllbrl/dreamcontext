@@ -6,10 +6,11 @@ import { pendingQuestionOfRun } from '../automations/hitl.js';
 import { AutomationError, postKindOf, THREAD_POST_KINDS, type ThreadHandoff } from '../automations/types.js';
 import { formatRef, parseRef, resolvePostRef } from './ref.js';
 import { channelById, channelMemberOf, ChannelError, ownChannelOf, resolvePostChannel, writeChannel, type ChannelMember } from './channels.js';
+import { fileStamp, keptFor, machineStamp, teamStamp, type Built } from './kept-rows.js';
 import { noteOwnerSaid, notifyPriorityPost, notifyThreadAnswer } from './notify.js';
 import { appFaceOf, channelTargetOf, PHONE_HIDDEN_LINE, readThreadDetail, titleOfUntitled, type AppFace, type FeedReply } from './feed.js';
 import { answerThreadJob, enqueueThreadJob, openThreadJob, pumpSuper, superSanitizeOpts } from '../super/inbox.js';
-import { memberOfSuperId, readSuperState, superIdOfMember } from '../super/store.js';
+import { memberOfSuperId, readSuperState, SUPER_STATE_REL, superIdOfMember } from '../super/store.js';
 import type { SuperId, SuperState } from '../super/types.js';
 import { collectTeam, memberCallState } from '../agents/team-roster.js';
 import { ensureMemberSuper } from '../super/member-birth.js';
@@ -278,11 +279,12 @@ function vaultNamed(name: string, home?: string): Vault | null {
 /** A planned hand-off: where its Super record is, or why it is refused (no side effect yet). */
 export type TargetPlan =
   | { ok: true; target: string; vault: string; contextRoot: string; superId: SuperId; slug: string | null; name: string }
-  | { ok: false; target: string; vault: string | null; line: string };
+  /** `unread`: its files could not be read now, so this answer is for this ask alone. */
+  | { ok: false; target: string; vault: string | null; line: string; unread?: boolean };
 
-function memberGate(contextRoot: string, slug: string, vault: string, home?: string): { ok: true; name: string } | { ok: false; line: string } {
+function memberGate(contextRoot: string, slug: string, vault: string, home?: string): { ok: true; name: string } | { ok: false; line: string; unread?: boolean } {
   let call: ReturnType<typeof memberCallState>;
-  try { call = memberCallState(contextRoot, slug, home); } catch { return { ok: false, line: `${slug} cannot be read in ${vault}` }; }
+  try { call = memberCallState(contextRoot, slug, home); } catch { return { ok: false, line: `${slug} cannot be read in ${vault}`, unread: true }; }
   const m = call.manifest as { agentTitle?: string; title?: string } | null;
   const name = m?.agentTitle || m?.title || slug;
   if (call.state === 'missing') return { ok: false, line: `No AI Team member "${slug}" in ${vault}` };
@@ -310,8 +312,9 @@ export async function planTarget(target: string, postVault: string | null, home?
     if (!v) return { ok: false, target: t, vault: null, line: `No project "${name}" on this Mac` };
     // The record itself, never the in-memory index (cold until the inbox has read that vault).
     let on = false;
-    try { const st = await readSuperState(contextOf(v), 'main', superSanitizeOpts()); on = !!st.enabled && !!st.session; } catch { on = false; }
-    if (!on) return { ok: false, target: t, vault: v.name, line: `${v.name}'s Super Agent is off` };
+    let unread = false;
+    try { const st = await readSuperState(contextOf(v), 'main', superSanitizeOpts()); on = !!st.enabled && !!st.session; } catch { unread = true; }
+    if (!on) return { ok: false, target: t, vault: v.name, line: `${v.name}'s Super Agent is off`, ...(unread ? { unread } : {}) };
     return { ok: true, target: t, vault: v.name, contextRoot: contextOf(v), superId: 'main', slug: null, name: `${v.name}'s Super Agent` };
   }
   if (t.startsWith('member:')) {
@@ -322,7 +325,7 @@ export async function planTarget(target: string, postVault: string | null, home?
     const v = vaultName ? vaultNamed(vaultName, home) : null;
     if (!v || !slug) return { ok: false, target: t, vault: v?.name ?? null, line: `No AI Team member "${rest}" on this Mac` };
     const gate = memberGate(contextOf(v), slug, v.name, home);
-    if (!gate.ok) return { ok: false, target: t, vault: v.name, line: gate.line };
+    if (!gate.ok) return { ok: false, target: t, vault: v.name, line: gate.line, ...(gate.unread ? { unread: true } : {}) };
     return { ok: true, target: t, vault: v.name, contextRoot: contextOf(v), superId: superIdOfMember(slug), slug, name: gate.name };
   }
   if (t.startsWith('global:')) {
@@ -337,6 +340,25 @@ export async function planTarget(target: string, postVault: string | null, home?
   return { ok: false, target: t, vault: null, line: `Unknown target "${t}"` };
 }
 
+/** One project's member rows, read from its files: only when one of them changed (`kept-rows.ts`). */
+async function teamRowsOf(v: Vault, home?: string): Promise<Built<ThreadTarget[]>> {
+  const root = contextOf(v);
+  // Each project's build is its own turn, so a first build of them all never holds the server's one
+  // thread from end to end.
+  await new Promise<void>((next) => { setImmediate(next); });
+  let team: ReturnType<typeof collectTeam> = [];
+  let whole = true;
+  try { team = collectTeam(root, home, () => { whole = false; }); } catch { whole = false; }
+  const out: ThreadTarget[] = [];
+  for (const m of team) {
+    if (isGlobalAgentHere(root, m.slug, home)) continue;
+    const plan = await planTarget(`member:${v.name}/${m.slug}`, null, home);
+    if (!plan.ok && plan.unread) whole = false;
+    out.push({ target: `member:${v.name}/${m.slug}`, kind: 'member', name: m.title || m.slug, project: v.name, group: 'team', available: plan.ok, ...(plan.ok ? {} : { reason: plan.line }), ...appFaceOf(root, m.slug, 'member', home) });
+  }
+  return { value: out, whole };
+}
+
 /** The mention picker's rows (`GET /api/threads/targets`). A phone sees exposed projects only and
  *  no global agent. `postRef` puts the post's own author in the "This thread" group, `inThread`
  *  the agents he handed something to under it (`replyTargetsOf`). */
@@ -348,17 +370,15 @@ export async function listThreadTargets(opts: { phone?: { exposed: readonly stri
   const authorTarget = post && postVault ? authorTargetOf(contextOf(postVault), post.vault, post.author, home) : null;
   const out: ThreadTarget[] = [];
   const vaults = listVaults(home).filter((v) => !exposed || exposed.has(v.name));
+  const machine = machineStamp(home);
   for (const v of vaults) {
     const root = contextOf(v);
-    const sup = await planTarget(`super:${v.name}`, post?.vault ?? null, home);
+    const key = `${home ?? ''}\0${root}\0${v.name}`;
+    const sup = await keptFor(`super\0${key}`, fileStamp(join(root, SUPER_STATE_REL)), async () => { const value = await planTarget(`super:${v.name}`, null, home); return { value, whole: value.ok || !value.unread }; });
     out.push({ target: `super:${v.name}`, kind: 'super', name: 'Super Agent', project: v.name, group: 'super', available: sup.ok, ...(sup.ok ? {} : { reason: sup.line }), ...appFaceOf(root, '_super', 'super', home) });
-    let team: ReturnType<typeof collectTeam> = [];
-    try { team = collectTeam(root, home); } catch { team = []; }
-    for (const m of team) {
-      if (isGlobalAgentHere(root, m.slug, home)) continue;
-      const plan = await planTarget(`member:${v.name}/${m.slug}`, post?.vault ?? null, home);
-      out.push({ target: `member:${v.name}/${m.slug}`, kind: 'member', name: m.title || m.slug, project: v.name, group: 'team', available: plan.ok, ...(plan.ok ? {} : { reason: plan.line }), ...appFaceOf(root, m.slug, 'member', home) });
-    }
+    const team = await keptFor(`team\0${key}`, `${machine}\0${teamStamp(root)}`, () => teamRowsOf(v, home));
+    // Copies: the kept rows are shared, and this ask groups its own.
+    for (const row of team) out.push({ ...row });
   }
   if (!exposed) {
     for (const slug of listGlobalAgentSlugs(home)) {
@@ -434,6 +454,8 @@ export interface SayMention { target: string; intent: HandoffIntent }
 export interface SayInput {
   ref: string;
   text: string;
+  /** The message's own id, kept with its entry (its window knows its copy by it). */
+  sayId?: string;
   files?: unknown;
   mentions?: unknown;
   /** The chosen intent (`job` default, `fyi`): the plain reply's hand-off to a session post's author,
@@ -448,7 +470,7 @@ export interface SayDeps {
   /** `stopMemberSuper` (routes/super.ts), handed to `ensureMemberSuper`. */
   stopSuper?: (root: string, slug: string) => Promise<unknown>;
   /** The existing run reply (`replyToAgent`, routes/automations.ts). */
-  replyToRun?: (contextRoot: string, input: { slug: string; runId: string; text: string }) =>
+  replyToRun?: (contextRoot: string, input: { slug: string; runId: string; text: string; sayId?: string }) =>
     { ok: true; status: number; body: Record<string, unknown> } | { ok: false; status: number; code: string; message: string };
   home?: string;
   now?: () => Date;
@@ -606,7 +628,7 @@ export async function sayToThread(input: SayInput, deps: SayDeps = {}): Promise<
   };
 
   if (isRun && !mentions.length && !wanted.length) {
-    const reply = deps.replyToRun?.(where.root, { slug: parsed.author, runId: parsed.postId, text });
+    const reply = deps.replyToRun?.(where.root, { slug: parsed.author, runId: parsed.postId, text, ...(input.sayId ? { sayId: input.sayId } : {}) });
     if (!reply) return no(409, 'reply_unavailable', 'this run cannot take a reply here');
     if (!reply.ok) return no(reply.status, reply.code, reply.message);
     writeLedger();
@@ -617,7 +639,7 @@ export async function sayToThread(input: SayInput, deps: SayDeps = {}): Promise<
   const handoffs = plans.map(({ m, plan }) => ({ id: newHandoffId(), m, plan }));
   try {
     appendPostEntry(where.root, where.author, {
-      role: 'user', text, postId: where.postId,
+      role: 'user', text, postId: where.postId, sayId: input.sayId,
       handoffs: handoffs.map(handoffEntry),
       ...(files.files.length ? { files: files.files } : {}),
     });
@@ -681,6 +703,8 @@ export interface ChannelSayInput {
   /** The project the request named (its `x-dreamcontext-vault`), or null: see channelHomeVault. */
   vault: string | null;
   text: string;
+  /** The message's own id ({@link SayInput.sayId}). */
+  sayId?: string;
   mentions?: unknown;
   intent?: unknown;
   via: Extract<OwnerTurnVia, 'composer' | 'phone'>;
@@ -754,7 +778,7 @@ export async function sayToChannel(input: ChannelSayInput, deps: SayDeps = {}): 
   let entry: { runId: string };
   try {
     entry = appendPostEntry(root, OWNER_POST_AUTHOR, {
-      role: 'user', text, title,
+      role: 'user', text, title, sayId: input.sayId,
       ...(placed.channel ? { channel: placed.channel } : {}),
       ...(handoffs.length ? { handoffs: handoffs.map(handoffEntry) } : {}),
       now,

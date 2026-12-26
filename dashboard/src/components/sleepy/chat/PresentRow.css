@@ -96,6 +96,11 @@ body:not([data-phone-glass]) .pg-present-preview-cell:focus-visible { outline: 2
 /* A tall page shows its top (its title, its first lines), never a slice of its middle. */
 body:not([data-phone-glass]) .pg-present-preview-cell :is(img, video) { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
 body:not([data-phone-glass]) .pg-present-preview-cell img[data-state='loading'] { position: absolute; inset: 0; opacity: 0; }
+/* A picture on its way is SEEN to be on its way, as on the phone: with no block of its own the cell
+   was an empty dark box (owner 2026-12-26). */
+body:not([data-phone-glass]) .pg-present-preview-skeleton { display: block; width: 100%; aspect-ratio: 4 / 3; background: var(--color-bg-tertiary); animation: var(--dc-motion-status-name, present-preview-breathe) 1.4s ease-in-out infinite; animation-play-state: var(--dc-motion-play, running); }
+@keyframes present-preview-breathe { 50% { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { body:not([data-phone-glass]) .pg-present-preview-skeleton { animation: none; } }
 body:not([data-phone-glass]) .pg-present-preview-glyph { display: grid; place-items: center; width: 100%; height: 100%; font-weight: var(--font-weight-bold); }
 body:not([data-phone-glass]) .pg-present-more {
   position: absolute; inset: 0; display: grid; place-items: center;

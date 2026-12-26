@@ -95,6 +95,9 @@ export async function imagePreview(
   } catch { /* not made yet */ }
 
   if (failed.has(out)) return null;
+  // Known to come out no smaller (kept across restarts): the original at once, never a wait on sips.
+  const asIs = join(dir, `${key}.asis`);
+  if (await fsp.stat(asIs).then(() => true, () => false)) return null;
   const running = inflight.get(out);
   if (running) return running;
   const job = (async (): Promise<Preview | null> => {
@@ -106,7 +109,10 @@ export async function imagePreview(
       await exec(sips, ['-s', 'format', outExt === 'png' ? 'png' : 'jpeg', ...(outExt === 'jpg' ? ['-s', 'formatOptions', '82'] : []), '-Z', String(longest), abs, '--out', tmp]);
       const made = await fsp.stat(tmp);
       // A copy no smaller than the original (a lossy WEBP written as PNG) saves nothing.
-      if (made.size >= st.size) throw new Error('preview not smaller');
+      if (made.size >= st.size) {
+        await fsp.writeFile(asIs, '', { mode: 0o600 }).catch(() => { /* asked again after a restart */ });
+        throw new Error('preview not smaller');
+      }
       await fsp.rename(tmp, out);
       const s = await fsp.stat(out);
       if (!pruned) { pruned = true; void prune(dir); }
