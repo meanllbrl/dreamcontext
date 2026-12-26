@@ -16,6 +16,15 @@ const rows = (page, list) => page.evaluate((l) => {
   return { view: s.clientHeight, end: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop),
     rows: [...s.querySelectorAll('.th-msg')].map((e) => { const r = e.getBoundingClientRect(); return { h: Math.round(r.height), top: Math.round(r.top - b.top), long: !!e.querySelector('.th-long[data-long]'), own: e.dataset.testid }; }) };
 }, list);
+/** The same screen as it was before the fold, for the before/after pictures. */
+async function before(page, name) {
+  const style = await page.addStyleTag({ content: '.th-long-clip { max-height: none !important; mask-image: none !important; -webkit-mask-image: none !important; } .th-long-btn { display: none !important; }' });
+  await page.evaluate(() => { for (const s of document.querySelectorAll('.th-stream, .th-tbody')) s.scrollTop = s.scrollHeight; });
+  await sleep(300);
+  await app.shot(page, name);
+  await style.evaluate((e) => e.remove());
+  await sleep(300);
+}
 const LONG_WORDS = Array.from({ length: 14 }, (_, i) => `${i + 1}. Bu benim yazdığım uzun mesajın bir maddesi, telefonda iki satır tutacak kadar uzun.`).join('\n');
 
 async function channel(scheme) {
@@ -44,8 +53,9 @@ async function channel(scheme) {
   await sleep(300);
   await btn.tap();
   await sleep(400);
-  const shut = (await rows(page, feed)).rows.find((r, i) => at.rows[i].h && Math.abs(r.top) < 3);
-  check(`${scheme}: Show less brings its start back into view`, !!shut && shut.long);
+  // At the list's own end the start may rest lower than the top; it is in view either way.
+  const shut = await tall.evaluate((e) => { const l = e.closest('.th-stream').getBoundingClientRect(); const r = e.getBoundingClientRect(); return { top: Math.round(r.top - l.top), h: Math.round(r.height), view: Math.round(l.height) }; });
+  check(`${scheme}: Show less folds it and brings its start back into view`, shut.h < shut.view * 0.6 && shut.top >= -2 && shut.top < shut.view - 60, JSON.stringify(shut));
   await page.context().close();
 }
 
@@ -71,6 +81,9 @@ async function thread(scheme) {
   const inView = at.rows.filter((r) => r.top >= -2 && r.top + r.h <= at.view + 2).length;
   check(`${scheme}: the whole thread is on one screen`, inView === at.rows.length, `${inView} of ${at.rows.length}`);
   await app.shot(page, `thread-${scheme}`);
+  await before(page, `thread-before-${scheme}`);
+  await page.evaluate((l) => { const s = document.querySelector(l); s.scrollTop = s.scrollHeight; }, body);
+  await sleep(300);
   // At the end of the thread: opening must not throw him to the bottom, now or on the next refresh.
   const mine = page.locator(id('threads-thread-owner')).nth(1);
   const y = (await mine.boundingBox()).y;
