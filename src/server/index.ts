@@ -24,7 +24,7 @@ import { handleProjectLogo } from './routes/project-logo.js';
 import { carriesCloudflareHeaders, isPhoneSocket, macExposedVaults, markPhoneSocket } from './phone-origin.js';
 import { checkNetworkAuth, generateNetworkToken } from './network-auth.js';
 import { remoteAccessEnabled } from './remote-access.js';
-import { isDesktop, ownsPhoneConnection } from './desktop.js';
+import { isAppServer, isDesktop } from './desktop.js';
 import { wireSuperWake } from './headless-super.js';
 import { isLoopback } from './routes/agent-spawn-shared.js';
 import { assistantContextRoot, assistantExists, isAssistantVault } from '../lib/assistant/home.js';
@@ -1965,13 +1965,15 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
           });
           // App hosts (app-sabit-pwa): the desktop server on macOS. The widget service starts once the
           // first App host set is decided, so a widget App already on its permanent host opens no quick tunnel (W-ADDR).
-          // A second server of this Mac (an agent's `dashboard`) leaves the app's address and widgets alone.
-          if (isDesktop() && process.platform === 'darwin') {
-            if (!ownsPhoneConnection()) console.log('  [phone] left to the app: this server was not started by it');
-            else void bootAppHosts(dashboardDir)
+          // A second server of this Mac (an agent's `dashboard`) leaves all of it to the app, and the
+          // app's timed jobs, wakes and bots too (every `isAppServer()` below).
+          if (!isAppServer()) {
+            if (isDesktop()) console.log('  [app] the phone, timed jobs, Telegram and Slack are left to the app: this server was not started by it');
+          } else if (process.platform === 'darwin') {
+            void bootAppHosts(dashboardDir)
               .catch((err) => console.warn(`[app-hosts] boot failed: ${(err as Error).message}`))
               .finally(startWidgets);
-          } else if (isDesktop()) startWidgets();
+          } else startWidgets();
           // A team pull of app data this Mac left half done is finished first (K5, under the brain lock).
           recoverAppPullsAtStart();
         }
@@ -2067,13 +2069,13 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
       pruneTakes();
       // The retired per-routine Telegram channel's token files: deleted once, here.
       try { removeLegacyTelegramFiles(); } catch { /* best-effort */ }
-      // The Telegram hub: one poll per bound bot. Desktop only; never on a CLI server.
-      if (isDesktop()) void startTelegramHub().catch((err) => console.warn(`[telegram] hub failed to start: ${(err as Error).message}`));
+      // The Telegram hub (and Slack behind it): one poll per bound bot. The app's own server only.
+      if (isAppServer()) void startTelegramHub().catch((err) => console.warn(`[telegram] hub failed to start: ${(err as Error).message}`));
       // Task jobs: settle what died and start what is due, now and every minute (C1-3).
       startTaskJobLoop();
       // Mac mode lives in the desktop server: the CLI finds it through this hint, and a state
       // left `on` by a crashed server is repaired now (orphan tunnel, sleep, LPM, devices).
-      if (ownsPhoneConnection() && process.platform === 'darwin') {
+      if (isAppServer() && process.platform === 'darwin') {
         const a = server.address();
         if (a && typeof a === 'object') writeMacServerHint(a.port);
         void macSession().recoverOnBoot().catch((err) => console.warn(`[handsfree-mac] boot recovery failed: ${(err as Error).message}`));
@@ -2108,9 +2110,9 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
     // kept out of the notch, and children the window restores get their re-adoption grace.
     // A parked child is not coming back on its own: it gets no re-adoption grace.
     // A stopped Super holding team mail is started by the server with no window (owner
-    // 2026-11-22): the desktop server only, the same server the Telegram wake runs in.
+    // 2026-11-22): the app's own server only, the same server the Telegram wake runs in.
     // Wired before the inbox boots, so team mail held from before a restart is woken by its first pump.
-    wireSuperWake({ wake: isDesktop() });
+    wireSuperWake({ wake: isAppServer() });
     // Recall's models, sharp and the warm recall data run in the recall worker, which exits when
     // idle (plan hafiza-sureci C6); the server's own recall memos go on one release clock (C5).
     setModelHost(recallWorkerHost, recallWorkerModelError);
@@ -2120,11 +2122,15 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
     startTranscriptIndex();
     // The panel browser's lazy door (super-sag-panel C3): up before any Super spawn writes its argv.
     void startPanelEndpoint().catch(() => { /* the Super then spawns without the panel attach */ });
-    void startSuperInbox(listVaults().map((v) => join(v.path, '_dream_context')), { parked: (sid) => parkedSince(sid) !== null })
+    void startSuperInbox(listVaults().map((v) => join(v.path, '_dream_context')), { parked: (sid) => parkedSince(sid) !== null, repair: isAppServer() })
       .catch((err) => console.warn(`[super] boot failed: ${(err as Error).message}`))
-      // Queued super sends a relaunch must not lose (lib/super/outbox.ts).
       .then(() => {
-        armSuperOutbox(); armSuperSuccession();
+        armSuperSuccession();
+        // The rest is once per Mac: another server knows none of the app's live chats, so it would
+        // run their timed jobs again, drop their waiting messages and take their worktrees for unused.
+        if (!isAppServer()) return;
+        // Queued super sends a relaunch must not lose (lib/super/outbox.ts).
+        armSuperOutbox();
         // Leftovers clean themselves (auto-clean.ts): hourly, at once on low space, no button.
         startSuperAutoClean();
         // D14: one ended-child janitor round per vault at start (then hourly from the tidy clock),
@@ -2133,10 +2139,10 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
         void (async () => {
           for (const v of listVaults()) await sweepEnded({ root: superWorktreeRoot(), contextRoot: join(v.path, '_dream_context'), trigger: 'start' });
         })().catch((err) => console.warn(`[super] start-up worktree janitor failed: ${(err as Error).message}`));
-        // The Super automations' fires (super-rutin): the desktop server only, one deliverer per Mac.
-        if (isDesktop()) startSuperSchedule({ log: (l) => console.warn(l) });
+        // The Super automations' fires (super-rutin): one deliverer per Mac.
+        startSuperSchedule({ log: (l) => console.warn(l) });
         // Limit-stopped Super work goes on at its reset, after a restart too (resume-waker.ts).
-        if (isDesktop()) startResumeWaker({ log: (l) => console.warn(l) });
+        startResumeWaker({ log: (l) => console.warn(l) });
       })
       .finally(() => {
         // The terminal's native part loads now, before any request: the first page's capabilities
