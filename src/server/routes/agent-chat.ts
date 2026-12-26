@@ -198,9 +198,9 @@ import { ownerLanguageBlock, withOwnerLanguage } from '../../lib/super/owner-lan
 import { OWNER_VOICE_TEXT, SUPER_FRAME_EVENT, SUPER_NOTE_TEXT, aboutHeads, msgRef, ownerMsgBlock, partRefs } from '../../lib/super/types.js';
 import { noteOwnerWords, waitingCards } from '../../lib/super/owner-consent.js';
 import { ChatPeers, drivingFrameType, quietErrors } from '../../lib/handsfree/mac/peers.js';
-import { childDigestName, MIRROR_CLOSE_ENDED, mirrorCarriesLine, MirrorSet, mirrorOwnerText, ownerEchoFrame, phoneLiveChats, type PhoneMemberSuper, type PhoneSuperRecord, opensSession, phoneSuperOpen, stageImageItems, stageMediaFrame, superDigestFor, superDigestFrame } from '../../lib/super/phone-mirror.js';
+import { childDigestName, digestSentKey, MIRROR_CLOSE_ENDED, mirrorCarriesLine, MirrorSet, mirrorOwnerText, ownerEchoFrame, phoneLiveChats, type PhoneMemberSuper, type PhoneSuperRecord, opensSession, phoneSuperOpen, stageImageItems, stageMediaFrame, superDigestFor, superDigestFrame } from '../../lib/super/phone-mirror.js';
 import {
-  attachSuperInbox, isOwnerProse, markSuperEventTurn, recallOthersTurn, superOthersTurn, noteNoticeDelivery, noteChatStarted, noteChildMcpGrant, noteChildModel, noteChildStartFailed, noteSuperOwnerMsg, superTurnWho, superAskOthers, superOwnerMsgEntry, setSuperDigestSink, ownerAbouts, superAnswerDigest, superAskStillOpen, superAsksBeside, superStepTargets, superKnownLanguage, superOwedBlock, superOwnerMarksBlock, superOwnerMarksCarried, superOwnerMarksReturned, superOwnerLanguage, superOwnerOwes, superOwnerSpoke, superSaid, superSanitizeOpts, superSocketAttached, superTurnEnded, superTurnMark, superTurnQuiet, superVaultName, chatVaultName,
+  attachSuperInbox, isOwnerProse, markSuperEventTurn, recallOthersTurn, superOthersTurn, noteNoticeDelivery, noteChatStarted, noteChildMcpGrant, noteChildModel, noteChildStartFailed, noteSuperOwnerMsg, superTurnWho, superAskOthers, superOwnerMsgEntry, setMirrorProbe, setSuperDigestSink, ownerAbouts, superAnswerDigest, superAskStillOpen, superAsksBeside, superStepTargets, superKnownLanguage, superOwedBlock, superOwnerMarksBlock, superOwnerMarksCarried, superOwnerMarksReturned, superOwnerLanguage, superOwnerOwes, superOwnerSpoke, superSaid, superSanitizeOpts, superSocketAttached, superTurnEnded, superTurnMark, superTurnQuiet, superVaultName, chatVaultName,
   childHasOpenCard, deliverHeldOwnerReceipts, lookupOwnerCard, noteChildEnding, noteChildParking, ownerCardLiveEdge, ownerItemRecord, retryHeldOwnerCards,
 } from '../../lib/super/inbox.js';
 import { SUPER_ANSWER_PREFIX, answerOwnerItem } from '../../lib/super/answer.js';
@@ -1722,12 +1722,14 @@ setSuperDigestSink((contextRoot, state) => {
   }
   // Titles of the member and routine rows resolved from that vault's disk (phone-mirror.ts).
   const d = superDigestFor(contextRoot, state);
-  if (digestKeys.get(sid) === d.key) return;
+  const sent = digestSentKey(d);
+  if (digestKeys.get(sid) === sent) return;
   digestSeq.set(sid, ++digestClock);
   entry.mirrorFrame(superDigestFrame(d));
   // Marked sent only once it went: a send that threw is tried again by the next push.
-  digestKeys.set(sid, d.key);
+  digestKeys.set(sid, sent);
 });
+setMirrorProbe((sid) => (findLiveChat(sid)?.mirrorCount?.() ?? 0) > 0);
 /** The remote stage frame each Super Agent's mirrors were last sent, by session. */
 const stageKeys = new Map<string, string>();
 

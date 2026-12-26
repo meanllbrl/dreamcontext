@@ -2575,10 +2575,11 @@ export function ChatPane({
   const openPhoneJob = useCallback((conversationId: string) => {
     setPhonePage(null);
     const job = phoneJobs.find((j) => j.conversationId === conversationId);
-    if (!job || !jobRuns(job)) return;
-    const title = job.title;
+    const row = phoneDigest?.running?.find((r) => r.kind === 'child' && r.key === conversationId);
+    if (!row && (!job || !jobRuns(job))) return;
+    const title = row?.title || job?.title;
     emitInstance<OpenSessionDetail>(projectBus, OPEN_SESSION_EVENT, { claudeId: conversationId, ...(title ? { title } : {}) });
-  }, [projectBus, phoneJobs]);
+  }, [projectBus, phoneJobs, phoneDigest?.running]);
   const phoneWaiting = useMemo(() => agendaWaiting(phoneDigest, t('super.centre.name')), [phoneDigest, t]);
   // The header's button reads this; a pane that is not a Super on the phone withdraws it.
   useEffect(() => { publishSuperDoor(session.id, phoneSuper ? phoneWaiting : null); }, [session.id, phoneSuper, phoneWaiting]);

@@ -13,8 +13,7 @@ vi.mock('../../dashboard/src/context/I18nContext.js', () => ({
 }));
 
 const { digestToNotepadInput } = await import('../../dashboard/src/components/sleepy/super/phoneDigest.js');
-const { superNotepad, superUnanswered } = await import('../../dashboard/src/components/sleepy/super/superHandover.js');
-const { todayGroups } = await import('../../dashboard/src/components/sleepy/super/agendaGroups.js');
+const { superNotepad } = await import('../../dashboard/src/components/sleepy/super/superHandover.js');
 const { agendaWaiting } = await import('../../dashboard/src/components/phone/PhoneSuperDoors.js');
 const { readSuperDigest } = await import('../../dashboard/src/lib/superTypes.js');
 const { superDigest, superDigestFor, superDigestFrame } = await import('../../src/lib/super/phone-mirror.js');
@@ -46,13 +45,12 @@ function record(over: Partial<SuperState> = {}): SuperState {
 /** The digest as the phone holds it: through the frame and its reader. */
 const wire = (s: SuperState) => readSuperDigest(JSON.parse(superDigestFrame(superDigest(s))))!;
 
-/** The dashboard's own rows: what the Agenda counts, in its order (unanswered, then Waiting on you without Later). */
+/** The dashboard's own rows: what the Agenda counts, in its order (Waiting on you without Later). */
 function dashboardRows(s: SuperState): { labels: string[]; count: number; now: string[] } {
   const d = wire(s);
   const { state, look } = digestToNotepadInput(d, TITLE);
   const pad = superNotepad(state, look, NOW);
   const rows = [
-    ...todayGroups({ notepad: pad, unanswered: superUnanswered(state, NOW), pad: [], now: NOW }).waiting.filter((e) => e.kind === 'owed').map((e) => e.row!).sort((a, b) => a.at - b.at).map((r) => ({ text: r.text, line: '' })),
     ...pad.waiting.filter((r) => r.laterUntil === undefined).map((r) => ({ text: r.text, line: r.line ?? '' })),
   ];
   const label = (r: { text: string; line: string }) => agendaRowLabel({ key: '', ...r }, TITLE);

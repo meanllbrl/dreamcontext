@@ -244,8 +244,9 @@ describe('what the column shows', () => {
     expect(column(s).open).toEqual(['Line n1 | A job is on the last step now']);
     expect(agendaWaitingCount(s as never, look, NOW)).toBe(0);
     s.children.c2.row = 'done';
+    // The Super owes the next move (Still open): never in the number of what waits on him.
     expect(groupsOf(s).waiting).toHaveLength(1);
-    expect(agendaWaitingCount(s as never, look, NOW)).toBe(1);
+    expect(agendaWaitingCount(s as never, look, NOW)).toBe(0);
     s.children.c2.row = 'working';
     // The phone has no children: its digest names the job.
     const wire = readSuperDigest(JSON.parse(JSON.stringify(superDigest(s as never))))!;
@@ -259,7 +260,7 @@ describe('what the column shows', () => {
     s.children.c2 = child('c2', { row: 'working', step: d.id });
     settlePad(s, NOW);
     const g = groupsOf(s);
-    expect([g.waiting.length, g.super.length, g.earlier.length, agendaWaitingCount(s as never, look, NOW)]).toEqual([1, 0, 0, 1]);
+    expect([g.waiting.length, g.super.length, g.earlier.length, agendaWaitingCount(s as never, look, NOW)]).toEqual([1, 0, 0, 0]);
   });
 
   it('the sizes with no earlier days keep a resting row under On it', () => {
@@ -286,6 +287,6 @@ describe('what the column shows', () => {
     const col = column(s);
     expect(col.open).toEqual(['b | On test · not live yet', 'Line n1 | ']);
     expect(col.earlier).toEqual(['a | Finished, but where the result is was not said']);
-    expect(agendaWaitingCount(s as never, look, NOW)).toBe(1);
+    expect(agendaWaitingCount(s as never, look, NOW)).toBe(0);
   });
 });

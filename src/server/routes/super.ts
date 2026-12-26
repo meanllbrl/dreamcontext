@@ -20,6 +20,7 @@ import { JOB_RISKS, MAIN_MEMBER_CARD_REF, poolWakeFailed, type JobContext, type 
 import { askedWords, asksForEffort, childPolicy, quoteWithin, FABLE_WORD_RE, type PolicyAllowedBy, type PolicyVerdict } from '../../lib/model-facts.js';
 import { ownerPictureOk } from '../../lib/t3-bridge/pictures.js';
 import { forgetChildParking, isResuming, noteChildParking, ownerCardLiveEdge, setBootChildReopener, setCutChildResumer, setSuperToolResolver } from '../../lib/super/inbox.js';
+import { itemWork, madeFor, msgWork, noteMadeFor, turnWorkOf } from '../../lib/super/member-work.js';
 import { ownerBrief } from '../../lib/super/owner-brief.js';
 import { batchHasFirstReadDone, closeMemberRequestDraft, isCardItem, moveCardReceipts, ownerCardItemsLeft } from '../../lib/super/inbox.js';
 import { firstReadLockHeld, mintCrewTicket, mintFirstReadTicket, noteDelegating, releaseFirstReadLock, takeFirstReadLock, vaultDelegating } from '../../lib/super/delegating.js';
@@ -185,6 +186,7 @@ import { titleFromBrief } from '../../lib/super/remote-view.js';
 import { ledgerPath, readLedger, testMinutesToday, type LedgerRow, type TestMinutes } from '../../lib/run-ledger.js';
 import { noteStageVerb, STAGE_VERBS, type StageVerbEvent } from '../../lib/super/stage-events.js';
 import { padMove } from '../../lib/super/pad-move.js';
+import { wireMemberRuns } from '../member-runs.js';
 import { realPath } from '../../lib/real-path.js';
 import { briefText, briefingBlock } from '../../lib/rules-delivery.js';
 import { threadChannelVerb, threadPostVerb, threadReplyVerb } from '../../lib/threads/handoff.js';
@@ -1381,7 +1383,7 @@ const newPoolId = () => `p-${Date.now().toString(36)}-${randomBytes(4).toString(
  * Keep a job in the pool (plan r4 D9): the same prompt is pooled once (the row is reused), a
  * full pool (MAX_POOL rows or MAX_POOL_BYTES) keeps nothing. Returns the row's id, or why not.
  */
-async function keepInPool(root: string, job: Job, extra: { held?: boolean; note?: string; outward?: OutwardGrant; others?: boolean; workOrigin?: SuperWorkOrigin; context: JobContext | undefined }, id: SuperId = 'main'): Promise<{ id: string; reused: boolean } | { error: 'pool_full' | 'too_large' }> {
+async function keepInPool(root: string, job: Job, extra: { held?: boolean; note?: string; outward?: OutwardGrant; others?: boolean; workOrigin?: SuperWorkOrigin; context: JobContext | undefined; works?: readonly string[] }, id: SuperId = 'main'): Promise<{ id: string; reused: boolean } | { error: 'pool_full' | 'too_large' }> {
   if (Buffer.byteLength(job.prompt, 'utf-8') > MAX_POOL_PROMPT) return { error: 'too_large' };
   const hash = promptHash(job.prompt);
   let out: { id: string; reused: boolean } | { error: 'pool_full' | 'too_large' } = { error: 'pool_full' };
@@ -1421,6 +1423,7 @@ async function keepInPool(root: string, job: Job, extra: { held?: boolean; note?
   });
   // What the store kept is the truth: a row its caps dropped was not kept.
   if ('id' in out && !state.pool.some((p) => p.id === (out as { id: string }).id)) return { error: 'pool_full' };
+  if ('id' in out) noteMadeFor((out as { id: string }).id, extra.works ?? []);
   return out;
 }
 
@@ -1496,6 +1499,8 @@ interface DelegateExtra {
   onLateEmpty?: () => void;
   /** C11: what the job was accepted with (origin, pictures, policy). */
   context?: JobContext;
+  /** What it is for (`callWorks`), read when the call came in: its child may start turns later. */
+  works?: readonly string[];
 }
 
 /** C10: `--risk <kind>`, the closed set; absent = none. */
@@ -1713,7 +1718,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
       return;
     }
     // Capacity keeps the job (D9), bounded: the same prompt once, a full pool keeps nothing.
-    const kept = await keepInPool(root, extra.poolForm ?? job, { held: true, ...(outward ? { outward } : {}), others, ...(workOrigin ? { workOrigin } : {}), context: extra.context }, c.superId);
+    const kept = await keepInPool(root, extra.poolForm ?? job, { held: true, ...(outward ? { outward } : {}), others, ...(workOrigin ? { workOrigin } : {}), context: extra.context, works: extra.works }, c.superId);
     if ('error' in kept) {
       refuse(res, 409, kept.error === 'too_large' ? 'not_kept' : 'pool_full', `${running}; the job did NOT start and was NOT kept (${kept.error === 'too_large' ? 'its prompt is over 16 KB' : 'the pool is full'}): delegate it again when a slot frees, or ask the owner`, notKept);
       return;
@@ -1851,7 +1856,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
         refuse(res, 409, 'not_started', `NOT STARTED: ${why}`, { from: fromRow.id });
         return;
       }
-      const kept = await keepInPool(root, extra.poolForm ?? job, { note: why, ...(outward ? { outward } : {}), others, ...(workOrigin ? { workOrigin } : {}), context: extra.context }, c.superId);
+      const kept = await keepInPool(root, extra.poolForm ?? job, { note: why, ...(outward ? { outward } : {}), others, ...(workOrigin ? { workOrigin } : {}), context: extra.context, works: extra.works }, c.superId);
       refuse(res, 409, 'not_started', `NOT STARTED: ${why}${'error' in kept ? ' It was NOT kept (the pool is full or the prompt is over 16 KB): delegate it again.' : ` It waits in the pool as ${kept.id}.`}`, 'error' in kept ? {} : { pooled: kept.id });
       return;
     }
@@ -1965,6 +1970,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     // The window opened a child that was told about the worktree: it is that child's now, even if
     // the record below fails (a store error never takes a running child's folder away).
     handedOver = true;
+    noteMadeFor(sid, extra.works ?? turnWorkOf(c.state.session));
     const after = await writeSuper(root, c.superId, (s) => {
       const now = Date.now();
       s.children[sid] = {
@@ -2109,7 +2115,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
           else if (keptWt) { row.maybeStarted = true; row.startedIn = keptWt.path; row.startedBranch = keptWt.branch; }
         });
       } else {
-        const kept = await keepInPool(root, extra.poolForm ?? job, { note: why, ...(outward ? { outward } : {}), others, ...(workOrigin ? { workOrigin } : {}), context: extra.context }, c.superId);
+        const kept = await keepInPool(root, extra.poolForm ?? job, { note: why, ...(outward ? { outward } : {}), others, ...(workOrigin ? { workOrigin } : {}), context: extra.context, works: extra.works }, c.superId);
         // Not kept (a prompt over 16 KB, a full pool): the agent was told to delegate it again.
         if ('error' in kept) appendOpenLog('delegate_late_lost', { superId: c.superId, why: kept.error, error: lr.ok ? 'no_session_id' : lr.error });
       }
@@ -2366,15 +2372,26 @@ function ownerPair(c: SuperCaller, ref: string | undefined): PadRef | undefined 
  *  answers the message he wrote in this turn. */
 /** The owner-turn facts a job is tied to, read when the call came in (plan delegate-hiz: a resume
  *  that goes on in the background ends after the Super's turn, maybe in his NEXT message's turn). */
-interface CallTurn { owners: boolean; ref?: string; named?: string }
+interface CallTurn { owners: boolean; works: readonly string[]; ref?: string; named?: string }
 function callTurn(c: SuperCaller, b: Record<string, unknown> = {}): CallTurn {
   const named = b.origin !== undefined ? jobOrigin(c, b).ref : undefined;
   const owners = ownersTurn(c);
   const ref = c.state.session ? superOwnerMsgRef(c.state.session) : undefined;
-  return { owners, ...(ref ? { ref } : {}), ...(named ? { named } : {}) };
+  return { owners, works: callWorks(c, b), ...(ref ? { ref } : {}), ...(named ? { named } : {}) };
+}
+
+/** The works a job or a question made by this call is for (member-work.ts): the one the call names
+ *  (`--for`, `--origin`), else what the row or the child it comes from was for, else the turn's. */
+function callWorks(c: SuperCaller, b: Record<string, unknown>, from?: string): readonly string[] {
+  const request = str(b.for);
+  if (request && c.state.queue.some((q) => q.id === request && q.kind === 'request')) return [itemWork(request)];
+  if (typeof b.origin === 'string' && MSG_REF_RE.test(b.origin)) return [msgWork(b.origin)];
+  const kept = madeFor(from);
+  return kept.length ? kept : turnWorkOf(c.state.session);
 }
 
 async function markOwnersJob(c: SuperCaller, child: string, b: Record<string, unknown> = {}, at: CallTurn = callTurn(c, b)): Promise<void> {
+  noteMadeFor(child, at.works);
   // `--origin <ref>` names his message even outside his turn (work sent from an event turn).
   const named = at.named;
   if (!named && !at.owners) return;
@@ -3076,6 +3093,7 @@ async function askMainSuper(c: SuperCaller, res: ServerResponse, spec: SuperAskS
   if (!main.enabled || !main.session || !job) { refuse(res, 409, 'no_super', 'the Super Agent that gave this job is not running; ask the owner (`--for owner`)'); return; }
   const session = c.state.session as string;
   const askId = newQueueId();
+  noteMadeFor(askId, [itemWork(requestId)]);
   await writeSuper(root, c.superId, (s) => {
     s.queue.push({ id: askId, sessionId: session, kind: 'ask', state: 'pending', createdAt: Date.now(), ownerText: text, ask: spec, workOrigin: audience, ...(othersTurn(c) ? { others: true as const } : {}) });
   });
@@ -3456,9 +3474,9 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     // `teamLive` is the owner window's (member text, unfenced): the agent reads each team job's
     // status and last line from `team` below, fenced (D10).
     // His hand marks are heard only in the fenced block on his next message (owner-marks.ts).
-    // `teamToday` is the owner window's too (member text). `later` stays (filtered by the clock): a
+    // `teamToday` and `runningNow` are the owner window's too (member text, his words). `later` stays (filtered by the clock): a
     // line he put off is not chased.
-    const { teamLive: _ownerOnly, teamToday: _ownerToday, ownerMarks: _marks, ownerMarkSeq: _markSeq, ...view } = superStateView(root, settled) as ReturnType<typeof superStateView> & Pick<SuperState, 'ownerMarks' | 'ownerMarkSeq'>;
+    const { teamLive: _ownerOnly, teamToday: _ownerToday, runningNow: _runningNow, ownerMarks: _marks, ownerMarkSeq: _markSeq, ...view } = superStateView(root, settled) as ReturnType<typeof superStateView> & Pick<SuperState, 'ownerMarks' | 'ownerMarkSeq'>;
     // A line no job keeps true, unchanged for PAD_STALE_MS (pad.ts): keep it or close it. An
     // earlier day's Done line is gone even before the next write drops it.
     const pad = (view.pad ?? []).filter((p) => !padRolledOff(p, now)).map((p) => (padStale(p, now) ? { ...p, stale: true, staleMin: Math.floor((now - p.at) / 60_000) } : p));
@@ -3581,6 +3599,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
           return;
         }
       }
+      const works = callWorks(c, b, fromRow?.id ?? succeeds);
       // A member's child does the work of the turn that started it unless `--for` names another.
       const childOrigin = startOrigin(workFor.origin, fromRow, c.superId !== 'main' && c.state.session ? superTurnOrigin(c.state.session) : undefined);
       // C11: an explicit --origin resolves anew; else the row's or the predecessor's; else this turn's.
@@ -3658,7 +3677,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       const claim = named.grant ? named.claim : undefined;
       const stamp = await takeClaim(root, c.superId, claim);
       if (stamp === null) { refuse(res, 409, 'outward_needs_owner', CLAIM_TAKEN); return; }
-      await delegateJob(c, res, root, job, fromRow, succeeds, note, origin.ref, childOrigin, outward, { context, ...(poolForm ? { poolForm } : {}) });
+      await delegateJob(c, res, root, job, fromRow, succeeds, note, origin.ref, childOrigin, outward, { context, works, ...(poolForm ? { poolForm } : {}) });
       if (res.statusCode >= 400) await giveBackClaim(root, c.superId, claim, stamp);
     } finally {
       // Released whatever happened (r2-E5): a refusal leaves the row for the next try.
@@ -4408,7 +4427,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (!v.skipped) { job.model = v.model; job.effort = v.effort; context = withPolicy(context, v, ow.grant ?? (context?.origin ? { ref: context.origin.ref, words: context.origin.words, at: context.origin.at } : null)); }
     const stamp = await takeClaim(root, c.superId, named.claim);
     if (stamp === null) { refuse(res, 409, 'outward_needs_owner', CLAIM_TAKEN); return; }
-    const kept = await keepInPool(root, job, { note, ...(named.grant ? { outward: named.grant } : {}), others: othersTurn(c), context }, c.superId);
+    const kept = await keepInPool(root, job, { note, ...(named.grant ? { outward: named.grant } : {}), others: othersTurn(c), context, works: callWorks(c, b) }, c.superId);
     if ('error' in kept) await giveBackClaim(root, c.superId, named.claim, stamp);
     if ('error' in kept) { refuse(res, 409, 'pool_full', `the pool is full (at most ${MAX_POOL} jobs, ${MAX_POOL_BYTES / 1024} KB); the job was NOT kept`); return; }
     ok(res, { pooled: kept.id, reused: kept.reused });
@@ -5709,6 +5728,7 @@ async function settleApprovals(root: string, state: SuperState): Promise<SuperSt
 // The window's view reads each team card's status through the same live jobs (team.ts imports no
 // server code).
 setTeamLiveSource(liveSayJob);
+wireMemberRuns();
 setTeamJobWatcher(watchTeamJob);
 setTeamFollowUpNote(noteFollowUp);
 
@@ -6158,6 +6178,7 @@ async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerR
   }
   const batch = superOpenBatch(session);
   const id = newQueueId();
+  noteMadeFor(id, callWorks(c, b));
   const now = Date.now();
   let pushed = false;
   let repeated: string | null = null;
@@ -6316,7 +6337,7 @@ async function recordEnded(contextRoot: string, sid: string, guard?: (s: SuperSt
     // A result it owed a member (`team answer --after`) is kept now: no done of it will come.
     if (x.reportTo) {
       const e = getChat(sid);
-      promised = { member: x.reportTo.member, request: x.reportTo.request, child: sid, event: x.row === 'done' ? 'done' : 'gone', text: (e?.lastAssistantText[e.lastAssistantText.length - 1] ?? '').trim() };
+      promised = { member: x.reportTo.member, request: x.reportTo.request, child: sid, event: x.row === 'done' || x.toldEnd !== undefined ? 'done' : 'gone', text: (e?.lastAssistantText[e.lastAssistantText.length - 1] ?? '').trim() };
       delete x.reportTo;
     }
     x.endedAt = now;

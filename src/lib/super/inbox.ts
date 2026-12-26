@@ -42,6 +42,8 @@ import { superRestoreHold } from './restore.js';
 import { sanitizeModel } from '../claude-args.js';
 import { makeRoom } from './room.js';
 import { bringLiveCard, floatLiveChildren } from './live.js';
+import { itemWork, madeFor, memberWorkOf, msgWork, resetMemberWork, resumeTurnWork, setTurnWork, wireMemberWork } from './member-work.js';
+import { runningShape, runningWork, setRunningTurnSource } from './running-work.js';
 import { _resetResuming, isResuming, noteResuming } from './resuming.js';
 import { BACKGROUND_CUT_TEXT, REASK_TEXT, STEP_LEFT_TEXT, addToOutbox, firstPromptsLost, keepQuestionsAcrossRelaunch, keepWorkAcrossRelaunch } from './outbox.js';
 import { liveTranscriptPath } from '../transcript-locate.js';
@@ -203,10 +205,12 @@ export function superView(contextRoot: string, state: SuperState): SuperStateVie
   const later = state.later?.filter((e) => e.until > now);
   const { later: _raw, ...rest } = state;
   const teamToday = state.member ? [] : teamTodayRows(rootOf(contextRoot), state, now);
+  const runningNow = runningWork(rootOf(contextRoot), state, now);
   return {
     ...rest, vault: superVaultName(contextRoot), ...(teamLive ? { teamLive } : {}), ...(bannered.length ? { bannered } : {}),
     ...(later?.length ? { later } : {}),
     ...(teamToday.length ? { teamToday } : {}),
+    ...(runningNow.length ? { runningNow } : {}),
     ...(rotating ? { rotating: true } : {}),
     ...(blocked ? { blocked } : {}),
     ...(tool !== null ? { tool } : {}),
@@ -405,7 +409,7 @@ export function setRow(ch: SuperChild, row: ChildRow, reason?: StuckReason, now 
   ch.rowAt = now;
   if (row === 'stuck' && reason) ch.stuckReason = reason; else delete ch.stuckReason;
   if (reason !== 'no_start') delete ch.startError;
-  if (row !== 'working') delete ch.settling;
+  if (row !== 'working') { delete ch.settling; delete ch.toldEnd; }
   // Finished, stopped or gone: a relaunch's resume is no longer awaited.
   if (row === 'done' || row === 'gone' || row === 'stuck') delete ch.resuming;
   return true;
@@ -784,6 +788,32 @@ export function superWork(now = Date.now()): SuperWorkRow[] {
  *  a server route). Handed every pushed state; it decides whether a mirror is there to tell. */
 let superDigestSink: ((contextRoot: string, state: SuperState) => void) | null = null;
 export function setSuperDigestSink(fn: ((contextRoot: string, state: SuperState) => void) | null): void { superDigestSink = fn; }
+/** Does a phone or a tablet mirror this session now? The chat bridge says (agent-chat.ts). */
+let mirrored: (session: string) => boolean = () => false;
+export function setMirrorProbe(fn: (session: string) => boolean): void { mirrored = fn; }
+
+// ─── What a Super works on moves without a write of its record ─────────────────
+// A thread run starts and ends, a check gets its turn, a background job closes: nothing of that
+// writes the record, so a screen that shows the list is told by this look, and only when it changed.
+
+export const RUNNING_LOOK_MS = 5_000;
+/** The list each Super's windows were last told, by super key. */
+const runningTold = new Map<string, string>();
+let runningTimer: ReturnType<typeof setInterval> | null = null;
+
+/** One look at every Super somebody has on screen. Exported for tests. */
+export function lookAtRunning(now = Date.now()): void {
+  for (const [key, s] of lastStates) {
+    if (!s.enabled || !s.session) continue;
+    const phone = mirrored(s.session);
+    if (!phone && !tokensOfSession(s.session).length) continue;
+    try {
+      if (runningShape(runningWork(rootOf(key), s, now)) !== runningTold.get(key)) pushSuperState(key, s);
+      // The rows' own lines: the phone's sink sends a digest only when something in it moved.
+      else if (phone) superDigestSink?.(rootOf(key), s);
+    } catch (err) { console.warn(`[super] the running work of ${key} was not read: ${(err as Error).message}`); }
+  }
+}
 
 /** Every state push, numbered, and the last one per Super session: did it reach a window socket?
  *  A stage verb reads it to say so in its reply (`super present` with no window that got it is
@@ -813,7 +843,9 @@ export function pushSuperState(contextRoot: string, state: SuperState): boolean 
   const tokens = tokensOfSession(state.session);
   let sent = false;
   if (tokens.length) {
-    const frame = { subtype: SUPER_FRAME_STATE, state: superView(contextRoot, state) };
+    const view = superView(contextRoot, state);
+    const frame = { subtype: SUPER_FRAME_STATE, state: view };
+    runningTold.set(keyOf(contextRoot), runningShape(view.runningNow ?? []));
     sent = tokens.map((token) => pushFrame(token, frame)).some(Boolean);
   }
   pushSeq += 1;
@@ -1828,6 +1860,13 @@ export function superOwnerSpoke(sessionId: string, now = Date.now(), told: reado
   leases.set(key, now);
   // A turn an owner message is in (or steered into) is the owner's from now on (plan-r10 1).
   turnOrigins.set(sessionId, 'owner');
+  // What the turn works on (member-work.ts): his answer on a card goes on with what was asked about,
+  // a server's continue or a receipt with what the turn before it was on, his words with themselves.
+  const asked = ownWords ? /^\s*\[super answer\] item=([A-Za-z0-9_-]{1,64})/.exec(text)?.[1] : undefined;
+  const ref = superOwnerMsgRef(sessionId);
+  if (madeFor(asked).length) setTurnWork(sessionId, madeFor(asked), midTurn);
+  else if (ownWords && !ownerCardNote(text)) setTurnWork(sessionId, ref ? [msgWork(ref)] : [], midTurn);
+  else if (!midTurn) resumeTurnWork(sessionId);
   // Written while the super was idle (`midTurn` false: the bridge had no turn in flight): the
   // turn it starts is his, and its end ends the lease. Written into a running turn, it may be
   // folded in or race that turn's `result` and run as its own turn after it: no registry edge
@@ -2524,7 +2563,7 @@ export function owedTurnText(contextRoot: string, debts: readonly SuperOwed[], f
 }
 
 /** Beside a `done` whose child still has background shells open (owner 2026-12-03). */
-export const BACKGROUND_DONE_LINE = 'background=N on event=done: its turn ended with its last reply and N background shells it started are still open (listed under it). The done is real (it handed back a result, or that work ran past half an hour; a turn that only waited on that work never comes as a done): act on its reply now. Whatever those shells still produce is NOT in that reply; if it wakes the child, you get a new event when that turn ends. Ending it with `dreamcontext super end` closes them.';
+export const BACKGROUND_DONE_LINE = 'background=N on event=done: its turn ended with its last reply and N background shells it started are still open (listed under it). The done is real (it handed back a result, or that work ran past half an hour; a turn that only waited on that work never comes as a done): act on its reply now. Whatever those shells still produce is NOT in that reply; if it wakes the child, you get a new event when that turn ends. Its row keeps working until they end. Ending it with `dreamcontext super end` closes them.';
 /** Added to a batch that carries a team job's item (`super team ask`): no child, no row. */
 /** A result promised to a member is kept by the server, never by memory (uye-bekleme-haber, owner
  *  2026-12-05: Micheal waited 1-2 h for "bitince deploy sonucunu bu işe yeni mesajla vereceğim"). */
@@ -2627,8 +2666,8 @@ export function batchHasFirstReadDone(s: Pick<SuperState, 'children' | 'queue'>,
  *  row? Then its exit only closes a job already reported. */
 export function goneAfterDone(s: SuperState, sid: string): boolean {
   const ch = s.children[sid];
-  if (!ch || ch.row !== 'done') return false;
-  const since = ch.rowAt ?? 0;
+  if (!ch || (ch.row !== 'done' && ch.toldEnd === undefined)) return false;
+  const since = ch.toldEnd ?? ch.rowAt ?? 0;
   return s.queue.some((q) => q.sessionId === sid && !q.team && q.kind === 'done' && (q.state === 'pending' || q.createdAt >= since));
 }
 
@@ -3593,7 +3632,8 @@ function staleItem(state: SuperState, q: SuperQueueItem, root?: string): boolean
     // A finished child whose process then closed (done -> gone) is still finished: its done is news
     // until told (2026-11-21, Doc: the member's Super was not running when its children finished,
     // their done was dropped when their chats closed, and the job's answer never reached main).
-    || (q.kind === 'done' && row !== 'done' && row !== 'gone')
+    // A result told while its background work still runs (`toldEnd`) is news though the row works.
+    || (q.kind === 'done' && row !== 'done' && row !== 'gone' && state.children[q.sessionId]?.toldEnd === undefined)
     || (q.kind === 'stuck' && row !== 'stuck')
     || (q.kind === 'gone' && isLive(getChat(q.sessionId)))
     // A restart notice is news until its child is gone or ended (it may resume and finish first).
@@ -4487,8 +4527,16 @@ export function syncOwnDraft(s: SuperState, superId: SuperId, sid: string, e: Ch
       added = true;
     }
   }
-  // A stall closes when its request closes, when it waits on something recorded, or when it works again (K6).
-  const working = e.status === 'working' || e.status === 'asking';
+  if (closeStalls(s, sid, e.status === 'working' || e.status === 'asking')) changed = true;
+  return { changed, added };
+}
+
+/** A stall closes when its request closes, when it waits on something recorded, or when the member
+ *  works again (K6): its own turn, or a child of its own still at work. */
+function closeStalls(s: SuperState, sid: string, ownTurn: boolean): boolean {
+  if (!s.queue.some((q) => q.own && q.kind === 'owner' && q.wait?.kind === 'stalled' && q.state !== 'done' && q.sessionId === sid)) return false;
+  let changed = false;
+  const working = ownTurn || anyChildRuns(s);
   const recorded = s.queue.some((q) => q.own && q.state !== 'done' && !(q.kind === 'owner' && q.wait?.kind === 'stalled'))
     || s.queue.some((q) => q.kind === 'ask' && q.state !== 'done');
   for (const q of s.queue) {
@@ -4500,7 +4548,7 @@ export function syncOwnDraft(s: SuperState, superId: SuperId, sid: string, e: Ch
       changed = true;
     }
   }
-  return { changed, added };
+  return changed;
 }
 
 /** The registry moved a Super's own session (a request, a wait): write its own items. */
@@ -4729,7 +4777,7 @@ export function notStalledReason(s: SuperState, e: ChatEntry | null, now = Date.
   if (!e || e.status !== 'idle') return 'its turn has not ended';
   if (e.lastTurn?.interrupted) return 'interrupted';
   if (e.lastTurn?.limited) return 'a usage limit switch';
-  if (Object.keys(s.children).some((sid) => childStillRuns(s.children[sid], getChat(sid)))) return 'a child still runs';
+  if (anyChildRuns(s)) return 'a child still runs';
   if (backgroundBusy(e, now)) return 'a background job still runs';
   // Its child finished for main's job and the member has not heard it yet: it hears first (D4).
   if (s.queue.some((q) => (q.kind === 'done' || q.kind === 'stuck' || q.kind === 'gone') && q.state === 'pending' && isMainWork(s.children[q.sessionId]?.workOrigin))) return "a child's result is still on its way";
@@ -4779,6 +4827,11 @@ function childStillRuns(ch: SuperChild, e: ChatEntry | null): boolean {
   return ch.row === 'stuck' && ch.stuckReason === 'stale' && !!e && e.status === 'working';
 }
 
+/** Does any child of this record still run (`childStillRuns`)? */
+function anyChildRuns(s: Pick<SuperState, 'children'>): boolean {
+  return Object.keys(s.children).some((sid) => childStillRuns(s.children[sid], getChat(sid)));
+}
+
 /** A member Super's turn ended: nudge it once, then hand the stall to the owner (K6). */
 async function checkStalled(key: string, sid: string): Promise<void> {
   // The turn's own writes (its refusals, an ask) land first.
@@ -4801,6 +4854,15 @@ function lastSentence(e: ChatEntry | null): string {
   const last = (e?.lastAssistantText[e.lastAssistantText.length - 1] ?? '').trim();
   const parts = last.split(/(?<=[.!?])\s+/).filter(Boolean);
   return (parts[parts.length - 1] ?? last).slice(0, 300);
+}
+
+/** Members whose last working child came to rest with no event: their own turn ended while it ran,
+ *  so nothing else asks whether they stopped. */
+const restedQuietly = new Set<string>();
+/** After the write that rested it: is the member stopped now? */
+function stallAfterRest(key: string): void {
+  const session = lastStates.get(keyOf(key))?.session;
+  if (session && restedQuietly.delete(session)) void track(checkStalled(key, session));
 }
 
 /** Wait for this module's writes already under way (never this call itself). */
@@ -4846,6 +4908,8 @@ async function raiseStalled(key: string, requestId: string, last: string): Promi
     if (!s.enabled || !s.session) return;
     const req = s.queue.find((q) => q.id === requestId && q.kind === 'request');
     if (!req || req.state === 'done') return;
+    // Read again inside the write: a child that works by now is no stop.
+    if (anyChildRuns(s)) return;
     const before = s.queue.find((q) => q.kind === 'owner' && q.wait?.kind === 'stalled' && q.wait.id === w.id);
     if (before && (before.state !== 'done' || before.ownerText === w.line)) return;
     s.queue.push({ id: newQueueId(), sessionId: s.session, kind: 'owner', own: true, state: 'escalated', createdAt: Date.now(), wait: { kind: 'stalled', id: w.id }, ofTurn: true, ownerText: w.line });
@@ -5242,6 +5306,7 @@ async function pumpOnce(key: string): Promise<void> {
     // A member's own question rides this turn: its ring waits for the turn's end (K9).
     for (const q of items) { const f = superFirst.get(q.id); if (f) f.batch = batch; }
     turnOrigins.set(session, turnOrigin);
+    setTurnWork(session, deliveredWork(state, items, owedNow));
     openBatch.set(session, { batch, inboxId: inbox.id, root: key, ...(solo && items[0].kind === 'recap' ? { recap: true as const } : {}) });
     // Where this turn comes from, for its unread verdict (okunmadi-sayisi C2): an owed turn answers
     // his messages it names; a recap, hand-over or fresh session is never news; the rest is an event.
@@ -5409,6 +5474,39 @@ export function memberTurnOrigin(sessionId: string): SuperWorkOrigin {
   if (ref && ref.superId !== 'main' && superHasOpenMainRequest(ref.root, ref.superId)) return 'main:restart';
   return 'owner';
 }
+
+/** What a member's session works on when this process did not see it start (a restart): main's open
+ *  request, else his newest post message it holds, else his newest message still unanswered. */
+function unseenWork(s: Pick<SuperState, 'queue' | 'owed'>, session: string): string[] {
+  const origin = memberTurnOrigin(session);
+  if (isMainWork(origin)) { const q = jobOfTurn(s, origin); return q ? [itemWork(q.id)] : []; }
+  const post = s.queue.filter((q) => q.kind === 'thread-job' && q.state === 'delivered').sort((x, y) => y.createdAt - x.createdAt)[0];
+  if (post) return [itemWork(post.id)];
+  const msg = openDebts(s).filter((d) => d.kind === 'msg' && !d.others).sort((x, y) => y.at - x.at)[0];
+  return msg ? [msgWork(msg.ref)] : [];
+}
+
+/** The works a delivered turn is about: every item's own, never the first one's alone. */
+function deliveredWork(s: SuperState, items: readonly SuperQueueItem[], owed: readonly SuperOwed[]): string[] {
+  const of = (q: SuperQueueItem): readonly string[] => {
+    if (q.kind === 'request' || q.kind === 'thread-job') return [itemWork(q.id)];
+    // A child's event goes back to what the child was given for, an answer to what its question was about.
+    const known = [...madeFor(q.sessionId), ...madeFor(q.kind === 'reply' ? q.answers : undefined)];
+    if (known.length) return known;
+    const origin = turnOriginOf(s, [q]);
+    if (isMainWork(origin)) {
+      const id = origin.slice('main:'.length);
+      const job = s.queue.some((x) => x.id === id) ? id : jobOfTurn(s, origin)?.id;
+      return job ? [itemWork(job)] : [];
+    }
+    const ref = q.origin ?? s.children[q.sessionId]?.origin;
+    return ref ? [msgWork(ref)] : [];
+  };
+  return [...items.flatMap(of), ...owed.filter((d) => d.kind !== 'room').map((d) => msgWork(d.ref))];
+}
+
+// The member's Agenda says what it works on (running-work.ts).
+setRunningTurnSource((session, s) => memberWorkOf(session, () => unseenWork(s, session)));
 
 /** Which session the owner is looking at right now (the notch's presence; set at its load). */
 let watchedSession: () => string | null = () => null;
@@ -6115,10 +6213,12 @@ export const BACKGROUND_WAKE_MS = 60_000;
 /**
  * Background work the child still runs and waits on (`openBackground`: the roster minus what it
  * stopped itself, a server or a follow, and a shell silent for BACKGROUND_SILENT_MS). It shows on
- * the child's line (`super state` status `background` until the row is done, the count on every
- * event), and it never holds the child's `done` (owner 2026-12-03, Acme e387893b: a finished
- * child whose shells were still open was `background` for good, no `done` came and `super end`
- * refused it). A turn that work wakes later is a new turn, and its end a new `done`.
+ * the child's line (`super state` status `background`, the count on every event). It never holds
+ * a result: the `done` event goes at once (owner 2026-12-03, Acme e387893b: a finished child whose
+ * shells were still open gave no `done` and `super end` refused it). The ROW is another question:
+ * telling a result is not the end of the job, so it keeps working until that work closes
+ * (`toldEnd`, owner 2026-12-26: a job whose test waited in the shared queue left the Agenda, and
+ * its member read as stalled). A turn that work wakes later is a new turn, and its end a new `done`.
  */
 export function backgroundBusy(e: ChatEntry | null, now = Date.now()): boolean {
   return !!e && openBackground(e, now).length > 0;
@@ -6247,6 +6347,18 @@ function settleDraft(s: SuperState, sid: string, now: number, root?: string, gat
   // A turn that ended only to wait on its own background work, handing back nothing new: no
   // `done`, no result owed (owner 2026-12-12). Its row keeps working; the sweep reads it again.
   const ended = turnEndOf(e, turnEndedAt);
+  // This end's result already went to the Super while its background work ran on: the row works as
+  // long as that work does, then rests in `done` with nothing told twice. One promised to a
+  // member's job (`reportTo`) says its final end aloud.
+  if (!stuck && ch.toldEnd !== undefined && ch.toldEnd === ended) {
+    if (backgroundBusy(e, now)) { if (setRow(ch, 'working', undefined, now)) changed = true; return { added: false, changed }; }
+    delete ch.toldEnd;
+    if (!ch.reportTo) {
+      setRow(ch, 'done', undefined, now);
+      if (s.member && s.session) restedQuietly.add(s.session);
+      return { added: false, changed: true };
+    }
+  }
   // Its task is still open: progress. The turn stays unread, so the one `done` that follows the
   // task's review or completion carries what every held turn said.
   if (!stuck && taskStillOpen(s, sid, root, ch, e, ended, now)) {
@@ -6278,7 +6390,10 @@ function settleDraft(s: SuperState, sid: string, now: number, root?: string, gat
   // A newer end settled over a row already done (`newerEnd`: the turn started and ended before its
   // `working` write landed) is stamped too: that late `working` write reads the stamp as "this end
   // is settled" and must not take the new done back (a codex wake turn read three dones).
-  if (!setRow(ch, stuck ? 'stuck' : 'done', stuck ? 'error' : undefined, now)) ch.rowAt = now;
+  // Told is not finished: with background work of its own still open the row keeps working.
+  const runsOn = !stuck && Number.isFinite(ended) && backgroundBusy(e, now);
+  if (runsOn) ch.toldEnd = ended; else delete ch.toldEnd;
+  if (!setRow(ch, stuck ? 'stuck' : runsOn ? 'working' : 'done', stuck ? 'error' : undefined, now)) ch.rowAt = now;
   const added = pushRowItem(s, sid, stuck ? 'stuck' : 'done', now);
   if (!stuck) {
     if (stale) {
@@ -6418,6 +6533,7 @@ async function settleChild(root: string, sid: string): Promise<void> {
   });
   if (gate.nudge.length) await sendReviewNudges(root, gate.nudge);
   if (added) void pumpSuper(root);
+  stallAfterRest(root);
 }
 
 /** How long a finished turn settles: short, unless the owner stopped it or a limit switch ended
@@ -6492,6 +6608,9 @@ export function reconcileDraft(s: SuperState, now: number, armed: (sid: string) 
       if (derived) { setRow(ch, derived, undefined, now); changed = true; }
       continue;
     }
+    // It works again after a result told with work still open: that result, if not read yet, goes
+    // with the turn now running (as a `done` row's does).
+    if (ch.toldEnd !== undefined && (act === 'working' || act === 'asking')) { closeRowItems(s, sid); delete ch.toldEnd; changed = true; }
     if (ch.row === 'working' || ch.row === 'asking' || ch.row === 'waiting') {
       if (act === 'asking') { if (setRow(ch, 'asking', undefined, now)) changed = true; }
       else if (act === 'working' || act === 'starting') { if (setRow(ch, 'working', undefined, now)) changed = true; }
@@ -6528,6 +6647,7 @@ export function reconcileDraft(s: SuperState, now: number, armed: (sid: string) 
     if (!!ch.settling !== settling) { if (settling) ch.settling = true; else delete ch.settling; changed = true; }
   }
   if (closeStaleEscalations(s)) changed = true;
+  if (s.member && s.session && closeStalls(s, s.session, false)) changed = true;
   return { changed, added, arm };
 }
 
@@ -6850,6 +6970,7 @@ export async function reconcileRows(contextRoot: string, now = Date.now()): Prom
   const nudged = (written as ReviewGate | null)?.nudge ?? [];
   if (nudged.length) await sendReviewNudges(key, nudged);
   if (result.added) void pumpSuper(key);
+  stallAfterRest(key);
 }
 
 /** Every open `toSuper` permission gets its grace timer (a restart lost them): past due ones go
@@ -6937,6 +7058,7 @@ async function onMoved(root: string, sid: string, status: 'working' | 'starting'
     const endedAt = live?.status === 'idle' && live.lastTurn ? Date.parse(live.lastTurn.endedAt) : Number.NaN;
     const settledThisEnd = ch?.rowAt !== undefined && Number.isFinite(endedAt) && ch.rowAt >= endedAt;
     if (ch && status === 'working' && !settledThisEnd) {
+      if (ch.toldEnd !== undefined) { delete ch.toldEnd; changed = true; }
       if (setRow(ch, 'working')) changed = true;
       if (ch.settling) { delete ch.settling; changed = true; }
       if (closeRowItems(s, sid)) changed = true;
@@ -6951,6 +7073,8 @@ async function onMoved(root: string, sid: string, status: 'working' | 'starting'
       // "bitiyor": its settle window runs (open background shells do not hold it, owner 2026-12-03).
       if (!ch.settling) { ch.settling = true; changed = true; }
     }
+    // A child that starts again ends its member's stall at once, not at the next sweep.
+    if (ch && s.member && s.session && closeStalls(s, s.session, false)) changed = true;
     return { changed, resolved };
   };
   const cur = await readSuperState(root, superSanitizeOpts());
@@ -7069,7 +7193,7 @@ async function addGone(root: string, sid: string, seenExit = false): Promise<voi
       return;
     }
     // It finished and its done is not told yet: the done says it all (its chat closing is no news).
-    const wasDone = ch.row === 'done';
+    const wasDone = ch.row === 'done' || ch.toldEnd !== undefined;
     const doneWaits = wasDone && s.queue.some((q) => q.sessionId === sid && q.kind === 'done' && q.state === 'pending');
     // Not over a heavy step it still waited on: that turn's end was no end of the job.
     stepLeft = !!stopped?.step && ch.endedAt === undefined;
@@ -7382,6 +7506,7 @@ export function noteOwnerWrote(sessionId: string, text: string, now = Date.now()
 
 export function wireSuperInbox(): void {
   if (unsubscribe) return;
+  const offWork = wireMemberWork();
   const offStatus = onChatChange(onChange);
   const offOwner = onOwnerWaitChange((entry) => {
     const root = superKeyOfChild(entry.sessionId);
@@ -7398,7 +7523,7 @@ export function wireSuperInbox(): void {
     allowTurns.set(sid, Date.now());
     while (allowTurns.size > 200) allowTurns.delete(allowTurns.keys().next().value as string);
   });
-  unsubscribe = () => { offStatus(); offOwner(); offSent(); };
+  unsubscribe = () => { offWork(); offStatus(); offOwner(); offSent(); };
 }
 
 /**
@@ -7410,6 +7535,7 @@ export function wireSuperInbox(): void {
 export async function startSuperInbox(contextRoots: readonly string[], opts: { parked?: (sessionId: string) => boolean } = {}): Promise<void> {
   await primeSuperIndex(contextRoots, superSanitizeOpts());
   wireSuperInbox();
+  if (!runningTimer) { runningTimer = setInterval(() => lookAtRunning(), RUNNING_LOOK_MS); runningTimer.unref?.(); }
   // Which children are parked (it survives a restart): their exit reads `parked` (K2).
   if (opts.parked) parkedProbe = opts.parked;
   // Main's boot, then the vault's member Supers (whether or not main is handed over).
@@ -7683,6 +7809,8 @@ export function _openEventTurnForTests(sessionId: string, batch: string, root: s
 }
 
 export function _resetSuperInbox(): void {
+  if (runningTimer) { clearInterval(runningTimer); runningTimer = null; }
+  runningTold.clear();
   roomRequestProbe = null;
   _resetOwnerCardInbox();
   for (const m of [settleTimers, goneTimers, regraceTimers, sweeps, browserTimers, graceTimers, nudgeTimers]) { for (const t of m.values()) clearTimeout(t); m.clear(); }
@@ -7725,6 +7853,8 @@ export function _resetSuperInbox(): void {
   // Tests run on their own clocks (from 0): a reset starts "this process" at 0, as before.
   inboxStartedAt = 0;
   turnOrigins.clear();
+  resetMemberWork();
+  restedQuietly.clear();
   offTold.clear();
   staleTold.clear();
   unstartedTold.clear();

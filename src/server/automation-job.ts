@@ -508,6 +508,13 @@ export function agentActivity(
   return { since: held[0].since, runId: delivering?.runId ?? newest, queued, runs: held, count: held.length };
 }
 
+/** The replies of `slug` still going, oldest first: which entry each one carries, and whether it waits
+ *  behind its conversation's turn. Jobs know no project: the caller checks the entry is in its own
+ *  thread (server/member-runs.ts). */
+export function activeReplies(slug: string): Pick<ReplyJobState, 'entryId' | 'runId' | 'phase' | 'startedAt' | 'deliveredAt'>[] {
+  return [...replyJobs.values()].filter((j) => j.slug === slug && j.status === 'running').sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+
 /** Could this thread run be among the agent's turns in flight? A turn that does not yet say which
  *  run it is counts: "lost" and "stale" are never concluded on a guess. */
 export function runIsActive(activity: AgentActivity | null, runId: string): boolean {

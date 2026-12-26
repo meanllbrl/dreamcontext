@@ -15,7 +15,7 @@ import { PhonePresent } from './PhonePresent';
 import { GlassButton } from './glass/GlassButton';
 import { PhoneSheet, PhoneSheetClose, usePhoneSheetDismiss } from '../sleepy/super/PhoneSheet';
 import type { SuperJobWire } from '../handsfree/macContract';
-import type { TodayJob } from '../sleepy/super/TodayJobs';
+import { TodayJobs, runningJob, type TodayJob } from '../sleepy/super/TodayJobs';
 import type { TodayCtl } from '../sleepy/super/TodayTabActions';
 import { AgendaFind } from '../sleepy/super/AgendaFind';
 import { ScorecardCard } from '../sleepy/super/ScorecardCard';
@@ -178,6 +178,24 @@ export const stageCount = (entries: StageEntry[]) => entries.filter((e) => e.wha
 /** A job still at work (or waiting on him): not ended, not stopped. */
 export const jobRuns = (j: Pick<SuperJobWire, 'state'>) => j.state === 'working' || j.state === 'asking' || j.state === 'idle';
 
+/** The running rows of the sheet: the digest's own list, main's and a member's alike. `jobs` (the
+ *  live list's) only while an older Mac sends none. Pure. */
+export function phoneRunning(digest: SuperDigestWire | null, jobs: readonly SuperJobWire[], t: (k: string) => string): { jobs: TodayJob[]; opens: ReadonlySet<string> } {
+  if (digest?.running) {
+    // Only what is his to answer says so (the very rows of Waiting on you).
+    const asks = new Set(digest.waiting.filter((w) => !w.own).map((w) => w.sessionId));
+    return {
+      jobs: digest.running.map((r) => runningJob(r.kind === 'child' && !r.title ? { ...r, title: r.key.slice(0, 8) } : r, t, r.kind === 'child' && asks.has(r.key))),
+      opens: new Set(digest.running.filter((r) => r.kind === 'child').map((r) => r.key)),
+    };
+  }
+  const live = jobs.filter(jobRuns);
+  return {
+    jobs: live.map((j): TodayJob => ({ sid: j.conversationId, title: j.title, startedAt: j.startedAt, ...(j.lastLine ? { lastLine: j.lastLine } : {}), asking: j.state === 'asking' })),
+    opens: new Set(live.map((j) => j.conversationId)),
+  };
+}
+
 // ─── The header's button ────────────────────────────────────────────────────────────────
 
 /** The Agenda button in the Super chat's glass header (owner 2026-12-07, direction A): one round
@@ -238,6 +256,7 @@ export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs 
   const input = useMemo(() => (digest ? digestToNotepadInput(digest, t('super.centre.name')) : null), [digest, t]);
   const waiting = input ? agendaWaitingCount(input.state, input.look) : 0;
   const entries = useMemo(() => stageEntries(stage), [stage]);
+  const running = useMemo(() => phoneRunning(digest, jobs, t), [digest, jobs, t]);
   const shown = stageCount(entries);
   const title = t('super.centre.name');
   // The viewer is drawn on the body after the sheet (which is drawn there too), never inside it: the
@@ -305,7 +324,7 @@ export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs 
       )}
     >
       {tab === 'agenda'
-        ? <AgendaTab input={input} jobs={jobs} onJob={onJob} onPadStatus={onPadStatus} onLater={onLater} onWriteAbout={onWriteAbout} onThread={onThread} threadRowKey={threadRowKey}
+        ? <AgendaTab input={input} running={running} onJob={onJob} onPadStatus={onPadStatus} onLater={onLater} onWriteAbout={onWriteAbout} onThread={onThread} threadRowKey={threadRowKey}
             searchOpen={searchOpen} query={query} onSearch={onSearch} onQuery={setQuery} scorecard={scorecard ? title : undefined} />
         : scorecard && scoreOpen
           ? (
@@ -317,7 +336,7 @@ export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs 
               <ScorecardCard slug="super" variant="full" phone name={title} />
             </div>
           )
-          : <StageTab entries={entries} loading={stageLoading && !stage} vault={vault} onOpen={openEntry} onScorecard={scorecard ? () => setScoreOpen(true) : undefined} />}
+          : <StageTab entries={entries} running={running} onJob={onJob} loading={stageLoading && !stage} vault={vault} onOpen={openEntry} onScorecard={scorecard ? () => setScoreOpen(true) : undefined} />}
     </PhoneSheet>
     {open && typeof document !== 'undefined' && createPortal(
       <ViewerLayer onClose={() => setOpen(null)}>
@@ -371,9 +390,9 @@ export function ViewerLayer({ onClose, children }: { onClose: () => void; childr
   return <>{children}</>;
 }
 
-function AgendaTab({ input, jobs, onJob, onPadStatus, onLater, onWriteAbout, onThread, threadRowKey, searchOpen, query, onSearch, onQuery, scorecard }: {
+function AgendaTab({ input, running, onJob, onPadStatus, onLater, onWriteAbout, onThread, threadRowKey, searchOpen, query, onSearch, onQuery, scorecard }: {
   input: ReturnType<typeof digestToNotepadInput> | null;
-  jobs: readonly SuperJobWire[];
+  running: ReturnType<typeof phoneRunning>;
   onJob?: (conversationId: string) => void;
   onPadStatus: (id: string, status: PadStatus) => Promise<void>;
   onLater?: (key: string, until: number | null) => Promise<void>;
@@ -399,10 +418,10 @@ function AgendaTab({ input, jobs, onJob, onPadStatus, onLater, onWriteAbout, onT
   const [adding, setAdding] = useState(false);
   const ctl = useMemo<TodayCtl>(() => ({ picked, searchOpen, query, adding, onPick: setPicked, onSearch: onSearch, onQuery: onQuery, onAdding: setAdding }), [picked, searchOpen, query, adding, onSearch, onQuery]);
   const working = useMemo(() => ({
-    jobs: jobs.filter(jobRuns).map((j): TodayJob => ({ sid: j.conversationId, title: j.title, startedAt: j.startedAt, ...(j.lastLine ? { lastLine: j.lastLine } : {}), asking: j.state === 'asking' })),
-    canOpen: () => !!onJob,
+    jobs: running.jobs,
+    canOpen: (sid: string) => !!onJob && running.opens.has(sid),
     onOpen: (sid: string) => { dismiss(); onJob?.(sid); },
-  }), [jobs, onJob, dismiss]);
+  }), [running, onJob, dismiss]);
   if (!input) return <p className="pg-super-empty" data-testid="phone-agenda-empty">{t('super.phoneAgenda.empty')}</p>;
   return (
     <div className="pg-super-agenda" data-testid="phone-agenda">
@@ -440,8 +459,9 @@ function thumbOf(vault: string | null, e: StageEntry): ReactNode {
 
 const NO_JOBS: readonly SuperJobWire[] = [];
 
-function StageTab({ entries, loading, vault, onOpen, onScorecard }: { entries: StageEntry[]; loading: boolean; vault: string | null; onOpen: (e: StageEntry) => void; onScorecard?: () => void }) {
+function StageTab({ entries, running, onJob, loading, vault, onOpen, onScorecard }: { entries: StageEntry[]; running: ReturnType<typeof phoneRunning>; onJob?: (conversationId: string) => void; loading: boolean; vault: string | null; onOpen: (e: StageEntry) => void; onScorecard?: () => void }) {
   const { t } = useI18n();
+  const dismiss = usePhoneSheetDismiss();
   const onPhone = entries.filter((e) => e.what !== 'mac');
   const macOnly = entries.filter((e) => e.what === 'mac');
   const whatOf = (e: StageEntry) => (e.what === 'pictures'
@@ -473,7 +493,15 @@ function StageTab({ entries, loading, vault, onOpen, onScorecard }: { entries: S
           <svg className="pg-icon pg-super-stage-chev" width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
         </button>
       )}
+      {/* What it works on now, the Agenda's own Working rows (one component, one list). */}
+      {running.jobs.length > 0 && (
+        <div className="today-col pg-super-stage-running" data-touch="true" data-testid="phone-stage-running">
+          <h3 className="pg-super-stage-h">{t('super.phoneJobs.working')} <span>{running.jobs.length}</span></h3>
+          <TodayJobs jobs={running.jobs} touch canOpen={(sid) => !!onJob && running.opens.has(sid)} onOpen={(sid) => { dismiss(); onJob?.(sid); }} />
+        </div>
+      )}
       {loading ? <p className="pg-super-empty">{t('phone.stage.loading')}</p>
+        : entries.length === 0 && running.jobs.length > 0 ? null
         : entries.length === 0 ? <p className="pg-super-empty" data-testid="phone-stage-empty">{t('phone.stage.empty')}</p>
         : (
           <>
