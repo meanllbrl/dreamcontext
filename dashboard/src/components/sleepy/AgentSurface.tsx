@@ -25,7 +25,7 @@ import { usePhoneSuperQuestions } from './super/usePhoneSuperQuestions';
 import { openMemberMirrors, openOwnerQuestions, sendToSuper, trimOwnerAnswers } from './super/superQuestions';
 import { ChatPaneHost, type ChatSurfaceActions } from './ChatPaneHost';
 import { ChildTranscript } from './super/ChildTranscript';
-import { HeldSuperChat, putCaret } from './super/HeldSuperChat';
+import { HeldSuperChat, putCaret, noteLeaving } from './super/HeldSuperChat';
 import { createTranscriptSession, handOverWaiting, keepWaitingAsDraft, type TranscriptSession } from './transcriptSession';
 import { ParkedChat } from './ParkedChat';
 import { ChatLanding, type ChatLandingPick } from './ChatLanding';
@@ -115,9 +115,10 @@ import { recordPhoneEvent } from '../../lib/phoneConnLog';
 import { dropSurveyDraftsFor } from './chat/surveyDrafts';
 import { isLightMode } from '../../lib/lightMode';
 import { onWindowActivity, useWindowActivity } from '../../lib/windowActivity';
+import { onWake } from '../../lib/wake';
 import { MAX_FILMSTRIP, groupPresentCards, readSuperStateView, type MemberCardRef, type PadStatus, type SuperId, type SuperQueueItem, type SuperStateView } from '../../lib/superTypes';
 import { MAIN_SUPER, dropSuperRecords, readSuperRecord, subscribeSuperRecords, superIdOf, useVaultSuperRecords, writeSuperRecord, type SuperRecordUpdate } from './super/superRecordStore';
-import { coldMembers, coldWaiting, memberMirrorVerdict, type ColdTry, phoneMemberOpen, memberOf, memberOpenRefusal, memberPlaceholderState, withMissingMemberCards, newRoutineCardId, memberSuperId, memberSuperSpawn, superStartRule, type SuperStart, openMemberSuper, readMemberHeld, superIdOfIntent, unionSuperView, type MemberRefusal } from './super/memberStageModel';
+import { MEMBER_REOPEN_MS, coldMembers, coldWaiting, memberMirrorVerdict, type ColdTry, phoneMemberOpen, memberOf, memberOpenRefusal, memberPlaceholderState, withMissingMemberCards, newRoutineCardId, memberSuperId, memberSuperSpawn, superStartRule, type SuperStart, openMemberSuper, readMemberHeld, superIdOfIntent, unionSuperView, type MemberRefusal } from './super/memberStageModel';
 import { heldUntilPolled, NO_HELD_IDS, useMemberHeldSessions, useMemberSummaries } from './super/useMemberSummaries';
 import { MemberApprovalBand, MemberRefusalLine } from './super/MemberStage';
 import { PhoneMemberStage } from './super/PhoneMemberStage';
@@ -233,7 +234,7 @@ import {
 import { StageCardsContext, type StageCardInfo, type StageCards } from './super/stageCards';
 import { cardMentionText, cleanCardTitle } from '../../lib/cardMention';
 import { isVisibleRect, planFlights, relativeTo, type FlightInput, type FlightRole, type FlightStep, type Rect } from './super/handoverMotion';
-import { heldBack, keepSuperRecord, readKeptSuperRecord, readKeptSuperTranscript, readUntilAnswered } from './super/superKept';
+import { heldBack, keepSuperRecord, prefetchMemberTails, readKeptChatTranscript, readKeptSuperRecord, readKeptSuperTranscript, readUntilAnswered } from './super/superKept';
 import { createActivityLease, disableSuper, enableSuper, fetchSuperState, forSuper, postSuperActivity, postSuperEnd, postSuperFresh, postSuperLayout, postSuperOpen, fetchAgendaDay, fetchAgendaDays, postSuperOwedDrop, postSuperLater, postSuperPadAdd, postSuperPadRemove, postSuperPadStatus, postSuperRecap, postPanelBrowser, remoteSkippedTitles, type SuperOpenBody } from './super/superApi';
 import { panelBrowserWiring } from './super/panelBrowserWiring';
 import { postChatBrowser } from './chat/chatPanelStore';
@@ -1113,6 +1114,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     mountedRef.current = false;
     // The waiting Super chat is in no roster: what he sent in it is kept, and written now, while the
     // sessions the roster reads are still here (the debounced save dies with this surface).
+    let memberSent = false;
+    for (const waiting of memberHeldRef.current.values()) {
+      if (!waiting.getModel().queued.length) continue;
+      memberSent = true;
+      keepWaitingAsDraft(waiting, vault);
+    }
+    if (memberSent) saveRosterRef.current();
     const held = heldChatRef.current;
     if (held?.getModel().queued.length) {
       heldChatRef.current = null;
@@ -4684,10 +4692,24 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   useEffect(() => { if (!mainHeld) heldChat?.answered(); }, [mainHeld, heldChat]);
   /** His caret, for the live chat's box once it stands in the waiting one's place. */
   const heldCaretRef = useRef<{ sid: string; at: { start: number; end: number } } | null>(null);
-  const takeOverHeld = useCallback((live: ChatSession) => {
-    const held = heldChatRef.current;
+  /** Members whose stage waits for its live chat, each on a session that waits, as main's
+   *  (HeldSuperChat): the member's last messages are on screen from the click, and what he writes
+   *  there goes to the live chat, also when he went elsewhere meanwhile. Owner 2026-12-26: on a
+   *  loaded Mac the stage said only "Opening…" for as long as the server took to answer. */
+  const memberHeldRef = useRef<Map<SuperId, TranscriptSession>>(new Map());
+  /** The member whose waiting chat holds a voice take of his: the live chat starts after it. */
+  const [memberVoice, setMemberVoice] = useState<SuperId | null>(null);
+  const memberVoiceRef = useRef(memberVoice);
+  memberVoiceRef.current = memberVoice;
+  const takeOverHeld = useCallback((live: ChatSession, member?: SuperId) => {
+    const held = member ? memberHeldRef.current.get(member) : heldChatRef.current;
     if (!held) return;
-    heldChatRef.current = null;
+    if (member) {
+      memberHeldRef.current.delete(member);
+      // Its pane leaves only after the live chat is there (main's has left by now), so where he
+      // reads and types is read here; on no screen, there is no caret to give back.
+      if (held.container.isConnected) noteLeaving(held); else held.leftCaret = null;
+    } else heldChatRef.current = null;
     // The server named another conversation (a hand-over): his chips and quote move to it.
     if (held.claudeId !== live.claudeId) {
       const staged = readScratch(held.claudeId);
@@ -4702,6 +4724,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     }
     handOverWaiting(held, live);
     if (held.leftCaret) heldCaretRef.current = { sid: live.id, at: held.leftCaret };
+  }, [vault]);
+  /** No live chat will take a member's waiting one's place: its words stay as its draft. */
+  const keepMemberWords = useCallback((sid: SuperId) => {
+    const held = memberHeldRef.current.get(sid);
+    if (!held) return;
+    memberHeldRef.current.delete(sid);
+    keepWaitingAsDraft(held, vault);
   }, [vault]);
   /** What he picks in the waiting chat's model menu: the live chat starts on it. */
   const [heldPick, setHeldPick] = useState<{ model?: string; effort?: string }>({});
@@ -4807,11 +4836,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // A kept record the server has not confirmed starts nothing (its tail shows read only).
     if (heldBack(heldMainRef.current, superId === MAIN_SUPER, session)) return null;
     if (superId === MAIN_SUPER && heldVoiceRef.current) return null;
+    if (superId !== MAIN_SUPER && memberVoiceRef.current === superId) return null;
     const open = sessionListRef.current.find((m) => m.claudeId === session);
     if (open) {
       const live = sessions.current.get(open.id);
       if (open.mode === 'super' && live && live.kind === 'chat') {
-        if (superId === MAIN_SUPER) takeOverHeld(live as ChatSession);
+        takeOverHeld(live as ChatSession, superId === MAIN_SUPER ? undefined : superId);
         return live as ChatSession;
       }
       // A tab that holds this Super's conversation but is no Super pane: a plain chat tab a
@@ -4835,6 +4865,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       bindChatTool(session, startTool);
       noteSuperCannotLead(session, cannotLead);
       const s = spawn(false, session, !fresh, 'chat', '', model, true, '', false, effort, false, 'super', '', '', superPaneReattach(fresh, isMacPhoneSurface())) as ChatSession;
+      takeOverHeld(s, superId);
       const meta: SessionMeta = { id: s.id, title: member, kind: 'chat', bypass: s.bypass, claudeId: session, mode: 'super', agent: member };
       sessionListRef.current = [...sessionListRef.current, meta];
       // admitTab: exempt, like main's own session (a Super is never a tab).
@@ -4917,7 +4948,17 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   useEffect(() => {
     if (isMacPhoneSurface() || !activeMemberSession || !canSpawn) return;
     ensureSuperSession(activeMemberSession, activeSuperId);
-  }, [activeMemberSession, activeSuperId, canSpawn, ensureSuperSession]);
+  }, [activeMemberSession, activeSuperId, canSpawn, ensureSuperSession, memberVoice]);
+  // The stage's member and its conversation as far as this window knows it: its record here, else
+  // the summary the side menu already read. Known members' last messages are read ahead, one at a
+  // time, so the click finds them (superKept.ts, as on the phone).
+  const activeMemberSummary = memberOf(activeSuperId) ? memberSummaries.find((m) => m.slug === memberOf(activeSuperId)) : undefined;
+  const activeMemberKnown = activeMemberSession
+    ?? (activeMemberSummary?.enabled && !activeMemberSummary.approval ? activeMemberSummary.session ?? null : null);
+  useEffect(() => {
+    if (!vault || isMacPhoneSurface()) return;
+    void prefetchMemberTails([{ vault, members: memberSummaries.filter((m) => m.enabled && !m.approval) }]);
+  }, [vault, memberSummaries]);
 
   // ── What the server pushes down the Super Agent's socket ───────────────────────────
   superSignalRef.current = (signal, from) => {
@@ -6061,6 +6102,31 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     handoffToDevelop: () => { /* nothing runs yet */ },
     pickTool: undefined,
   }), [chatActions]);
+  /** The stage's member while its live chat is on its way and its conversation is known. */
+  const memberHeldChat = (() => {
+    if (!memberOf(activeSuperId) || isMacPhoneSurface() || superChatSession || !activeMemberKnown || !canSpawn) return null;
+    const refused = memberRefusal && memberRefusal.slug === memberOf(activeSuperId) && memberRefusal.refusal !== 'unreachable';
+    if (refused) return null;
+    const have = memberHeldRef.current.get(activeSuperId);
+    if (have) return have;
+    const made = createTranscriptSession(activeMemberKnown, undefined, { waits: true });
+    memberHeldRef.current.set(activeSuperId, made);
+    return made;
+  })();
+  const memberHeldItems = useMemo(() => {
+    const kept = memberHeldChat && vault ? readKeptChatTranscript(vault, memberHeldChat.claudeId) : null;
+    return kept && !kept.appChat ? kept.items : null;
+  }, [memberHeldChat, vault]);
+  // The server's answer is a refusal (turned off, waiting for its card, gone): no chat takes his
+  // words, so they stay as this conversation's draft.
+  useEffect(() => {
+    if (!memberRefusal || memberRefusal.refusal === 'unreachable') return;
+    keepMemberWords(memberSuperId(memberRefusal.slug));
+  }, [memberRefusal, keepMemberWords]);
+  /** A member runs on its own model, set on its profile: nothing to pick before it runs. */
+  const memberHeldActions = useMemo<ChatSurfaceActions>(() => ({
+    ...heldActions, changeModel: () => { /* its profile's */ }, changeEffort: () => { /* its profile's */ },
+  }), [heldActions]);
   const heldStart = heldChat ? mainSuperStart(heldChat.claudeId, false) : null;
   const parkedActions = useMemo<ChatSurfaceActions>(() => {
     const setParked = (sid: string, patch: Partial<NonNullable<SessionMeta['parked']>>, extra: Partial<SessionMeta> = {}) =>
@@ -6891,7 +6957,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // The owner verb `member` births the record on this open (or answers it as it stands), then the
   // chat is ensured with that id. A refusal (its approval card, off, gone) is said on the stage.
   const openMemberSeq = useRef(0);
-  const openMemberStage = async (slug: string, task?: string) => {
+  // `again`: the wait's own retry (below), so what the stage says stays until this one answers.
+  const openMemberStage = async (slug: string, task?: string, again = false) => {
     // The one stage-member funnel (Decision 4): a switch that replaces another member's open form
     // asks first; Keep editing leaves the stage where it is. Only then is anything awaited.
     const edit = memberEditRef.current;
@@ -6900,10 +6967,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const sid = memberSuperId(slug);
     const seq = ++openMemberSeq.current;
     setActiveSuperId(sid);
-    setMemberTask(task ?? null);
-    setMemberRefusal(null);
-    setSuperView('super');
-    setExpanded(true);
+    if (!again) {
+      setMemberTask(task ?? null);
+      setMemberRefusal(null);
+      setSuperView('super');
+      setExpanded(true);
+    }
     // The tunnel (a remote screen, the phone) reads the member's stage through its own door
     // (`GET /agent/super-stage?superId=m:<slug>`). A remote computer draws that stage
     // (`useRemoteStage` with this superId); the phone, which draws one chat and no stage, first asks
@@ -6976,6 +7045,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
           openSuperOnPhone({ conversationId: plan.session, vault: vault ?? '', live: true } as SuperChatWire, findAgent(memberRoster.data, slug)?.title || slug);
         } else if (s.kind === 'chat' && s.status !== 'open') (s as ChatSession).reconnectSoon();
       }
+      setMemberRefusal(null);
       // Its first attach is judged from here (the wake is done), never from the tap.
       setPhoneMirror({ slug, session: plan.session, at: Date.now() });
       return;
@@ -6985,6 +7055,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     if (r.ok && r.state) setSuperRecordFor(sid, r.state);
     if (seq !== openMemberSeq.current || activeSuperIdRef.current !== sid) {
       if (r.ok && canSpawn) { if (r.born) memberFreshRef.current.add(r.session); ensureSuperSession(r.session, sid); }
+      else if (!r.ok && (memberOpenRefusal(r) ?? 'unreachable') !== 'unreachable') keepMemberWords(sid);
       return;
     }
     if (!r.ok) {
@@ -6997,11 +7068,76 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       }
       return;
     }
+    setMemberRefusal(null);
     if (r.born) memberFreshRef.current.add(r.session);
     ensureSuperSession(r.session, sid);
   };
   const openMemberStageRef = useRef(openMemberStage);
   openMemberStageRef.current = openMemberStage;
+  // A member's stage that has no live chat, and no refusal that is an answer, opens itself again:
+  // after a wait that grows, and at once when the window comes back or the server answers again.
+  // Never an "Opening…" that nothing ends, nor a Retry only he can press.
+  const waitingMember = (() => {
+    const slug = superView === 'super' ? memberOf(activeSuperId) : null;
+    if (!slug || remoteDesktop || memberVoice === activeSuperId) return null;
+    const refused = memberRefusal?.slug === slug ? memberRefusal.refusal : null;
+    if (refused) return refused === 'unreachable' ? slug : null;
+    return !isMacPhoneSurface() && canSpawn && !superChatSession ? slug : null;
+  })();
+  useEffect(() => {
+    if (!waitingMember) return undefined;
+    let tries = 0;
+    let busy = false;
+    let timer = 0;
+    const go = () => {
+      if (busy) return;
+      busy = true;
+      void openMemberStageRef.current(waitingMember, undefined, true).finally(() => { busy = false; });
+    };
+    const arm = () => {
+      timer = window.setTimeout(() => { go(); arm(); }, MEMBER_REOPEN_MS[Math.min(tries++, MEMBER_REOPEN_MS.length - 1)]);
+    };
+    arm();
+    const offWake = onWake(go);
+    return () => { window.clearTimeout(timer); offWake(); };
+  }, [waitingMember]);
+  // He wrote to a member whose chat was still on its way and went elsewhere: its open goes on
+  // behind him until the live chat takes his words, or a refusal makes them its draft.
+  const openHeldMembers = async () => {
+    if (!canSpawn) return;
+    for (const [sid, held] of [...memberHeldRef.current]) {
+      const slug = memberOf(sid);
+      const shown = () => superView === 'super' && activeSuperIdRef.current === sid;
+      if (!slug || shown() || !held.getModel().queued.length) continue;
+      const r = await openMemberSuper(scopedApi, slug);
+      // Taken over, or on screen again (its stage's own retry), meanwhile.
+      if (!mountedRef.current || memberHeldRef.current.get(sid) !== held) continue;
+      if (r.ok) {
+        if (r.state) setSuperRecordFor(sid, r.state);
+        if (r.born) memberFreshRef.current.add(r.session);
+        ensureSuperSession(r.session, sid);
+      } else if ((memberOpenRefusal(r) ?? 'unreachable') !== 'unreachable') keepMemberWords(sid);
+    }
+  };
+  const openHeldMembersRef = useRef(openHeldMembers);
+  openHeldMembersRef.current = openHeldMembers;
+  useEffect(() => {
+    if (isMacPhoneSurface() || remoteDesktop) return undefined;
+    let tries = 0;
+    let busy = false;
+    let timer = 0;
+    const go = () => {
+      if (busy || memberHeldRef.current.size === 0) return;
+      busy = true;
+      void openHeldMembersRef.current().finally(() => { busy = false; });
+    };
+    const arm = () => {
+      timer = window.setTimeout(() => { go(); arm(); }, MEMBER_REOPEN_MS[Math.min(tries++, MEMBER_REOPEN_MS.length - 1)]);
+    };
+    arm();
+    const offWake = onWake(go);
+    return () => { window.clearTimeout(timer); offWake(); };
+  }, [activeSuperId, superView, remoteDesktop]);
   const runDrawerIntentRef = useRef<(intent: DrawerIntent) => void>(() => {});
   runDrawerIntentRef.current = (intent) => {
     // A drag moves a row and nothing else: this may be a project that is not on screen.
@@ -8529,6 +8665,19 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
                 permissionMode={chatPermissionMode}
                 idlePlaceholder={t('super.empty.placeholder')}
                 emptyHero={superHero}
+              />
+            ) : memberHeldChat && stageMember ? (
+              <HeldSuperChat
+                key={memberHeldChat.id}
+                session={memberHeldChat}
+                onVoice={(on) => setMemberVoice(on ? activeSuperId : null)}
+                kept={memberHeldItems}
+                actions={memberHeldActions}
+                modelConfig={modelConfig}
+                model={stageMemberInfo?.spawn.model ?? ''}
+                effort={stageMemberInfo?.spawn.effort ?? ''}
+                permissionMode={chatPermissionMode}
+                idlePlaceholder={t('superStage.member.placeholder').replace('{name}', findAgent(memberRoster.data, stageMember)?.title || stageMember)}
               />
             ) : undefined}
             // Kept through the shrink to the dock (its card keeps the talk), handed back once folded.

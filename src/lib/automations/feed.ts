@@ -1,3 +1,4 @@
+import { photoVersion } from '../agents/photo-version.js';
 import { ownerAskedRun } from '../notch-importance.js';
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, isAbsolute, sep } from 'node:path';
@@ -143,7 +144,7 @@ export interface FeedResult {
   /** Every agent in the channel, for the chip row and the avatars — including
    *  those that have never run, so a new agent is visible before its first
    *  fire. */
-  agents: { slug: string; title: string; agent: string; agentTitle: string; hasPhoto: boolean }[];
+  agents: { slug: string; title: string; agent: string; agentTitle: string; hasPhoto: boolean; photoVersion: string | null }[];
 }
 
 /**
@@ -728,8 +729,9 @@ export function buildFeed(
   const questionByRun = openQuestionsByRun(contextRoot);
 
   for (const manifest of manifests) {
-    const hasPhoto = resolveMemberPhoto(contextRoot, manifest.agent || manifest.slug, manifest.photo) !== null;
-    agents.push({ slug: manifest.slug, title: manifest.title, ...agentOf(manifest), hasPhoto });
+    const photo = resolveMemberPhoto(contextRoot, manifest.agent || manifest.slug, manifest.photo);
+    const hasPhoto = photo !== null;
+    agents.push({ slug: manifest.slug, title: manifest.title, ...agentOf(manifest), hasPhoto, photoVersion: photoVersion(photo) });
 
     // ONE bounded read per agent, and everything else is derived from it.
     // Unread used to come from `threadUnread`, which re-read the same files a

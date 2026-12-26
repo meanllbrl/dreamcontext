@@ -239,7 +239,7 @@ export function AgentProfilePanel({
   return (
     <aside ref={panelRef} className="agp-panel" aria-label={t('agents.profile.aria').replace('{name}', name)} data-agent-profile={slug}>
       <div className="agp-panel-top">
-        <AgentAvatar of="agent" slug={agent.slug} title={name} hasPhoto={agent.hasPhoto} size={72} version={agent.hasPhoto ? detail.dataUpdatedAt : undefined} />
+        <AgentAvatar of="agent" slug={agent.slug} title={name} hasPhoto={agent.hasPhoto} size={72} />
         <div className="agp-ident">
           <h2 className="agp-name">{name}</h2>
           {agent.roleLine && <span className="agp-role">{agent.roleLine}</span>}

@@ -33,13 +33,13 @@ describe('the picture a notice carries', () => {
   });
 
   it('the service worker takes only the two picture routes of the Mac', () => {
-    for (const ok of ['/api/project-logo?vault=a%20b&ts=1', '/api/agents/rota/photo?vault=proj&v=2']) expect(swNoticeIcon(ok)).toBe(ok);
+    for (const ok of ['/api/project-logo?vault=a%20b&ts=1', '/api/agents/rota/photo?vault=proj&v=2&thumb=256']) expect(swNoticeIcon(ok)).toBe(ok);
     for (const bad of ['https://evil.example/x.png', '//evil.example/api/project-logo?x', '/api/agents/../secret/photo?x', '/api/agent/drop?x', 7]) expect(swNoticeIcon(bad)).toBe('/icons/icon-192.png');
   });
 });
 
 describe('the notice carries it to the phone', () => {
-  const face = { icon: '/api/agents/rota/photo?vault=proj&v=2', member: { slug: 'rota', photo: 2 } };
+  const face = { icon: '/api/agents/rota/photo?vault=proj&v=2&thumb=256', member: { slug: 'rota', photo: 2 } };
   const logo = { icon: '/api/project-logo?vault=proj&ts=1' };
   const make = (atMac: () => boolean) => {
     const sent: PushPayload[] = [];

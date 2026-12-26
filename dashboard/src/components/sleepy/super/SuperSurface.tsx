@@ -2046,13 +2046,13 @@ export function SuperSurface(props: SuperSurfaceProps) {
               />
             )}
             {member && (
-              <div className="super-member-top" ref={memberTopRef} data-testid="super-member-top" data-alone={props.page && !superSession ? 'true' : undefined}>
+              <div className="super-member-top" ref={memberTopRef} data-testid="super-member-top" data-alone={props.page && !superSession && !props.heldChat ? 'true' : undefined}>
                 {member.task && (
                   <TaskStrip key={member.task} task={member.task} member={member.slug} onOpenTask={member.onOpenTask} onClose={() => member.onTask(null)} />
                 )}
                 {(member.approval || member.refusal === 'unapproved') && <MemberApprovalBand slug={member.slug} />}
                 {member.refusal && <MemberRefusalLine slug={member.slug} refusal={member.refusal} onRetry={member.onRetry} />}
-                {props.page && !superSession && !member.refusal && !remote && <MemberOpeningLine slug={member.slug} />}
+                {props.page && !superSession && !member.refusal && !remote && !props.heldChat && <MemberOpeningLine slug={member.slug} />}
                 {/* Its routines' open questions, answered here (the Ekip row counts them). */}
                 {member.routineQuestions}
               </div>

@@ -28,7 +28,8 @@ export function HeldSuperChat({ session, onVoice, kept, actions, modelConfig, mo
   effort: string;
   permissionMode: 'auto' | 'bypass';
   idlePlaceholder: string;
-  emptyHero: EmptyHero;
+  /** Main's welcome; a member's empty chat has none. */
+  emptyHero?: EmptyHero;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const history = useChildHistory(session.claudeId, false, !kept);
@@ -45,8 +46,7 @@ export function HeldSuperChat({ session, onVoice, kept, actions, modelConfig, mo
     if (el && session.container.parentElement !== el) el.appendChild(session.container);
     return () => {
       // Still on screen here: where he reads, and his caret, for the live chat that takes over.
-      session.openAt = session.viewAt?.() ?? null;
-      session.leftCaret = caretIn(session.container);
+      noteLeaving(session);
       if (el && session.container.parentElement === el) el.removeChild(session.container);
     };
   }, [session]);
@@ -74,6 +74,12 @@ export function HeldSuperChat({ session, onVoice, kept, actions, modelConfig, mo
 }
 
 const field = (container: HTMLElement) => container.querySelector<HTMLTextAreaElement>('.chat-cmp-input');
+
+/** Where he reads in this pane, and his caret, for the live chat that takes over. */
+export function noteLeaving(session: TranscriptSession): void {
+  session.openAt = session.viewAt?.() ?? null;
+  session.leftCaret = caretIn(session.container);
+}
 
 /** His caret when he is typing in this pane; null = the keys are elsewhere. */
 function caretIn(container: HTMLElement): { start: number; end: number } | null {

@@ -7,7 +7,8 @@ import { phoneAllows } from '../lib/phoneSurface';
 import { pollMs } from '../lib/windowActivity';
 import type { ScheduleSlot } from '../../../src/lib/automations/types.js';
 import type { PendingChange } from './useAgents';
-import { bumpPhotoEpoch } from '../components/agents/photoEpoch';
+import { notePhotoVersions } from '../components/agents/photoVersions';
+import { useVaultId } from '../context/VaultContext';
 import { shrinkPhoto } from '../lib/shrinkPhoto';
 
 /**
@@ -97,6 +98,8 @@ export interface AutomationSummary {
   /** The agent has a photo that RESOLVES right now — server-checked, not just
    *  a string in its frontmatter. False ⇒ render initials. */
   hasPhoto: boolean;
+  /** That photo's version, for its address (photoVersions.ts); absent from an older server. */
+  photoVersion?: string | null;
   /** The agent's `## Prompt`, capped server-side. What it does, in the owner's
    *  own words — the dialog writes this field, so there is no second
    *  description to drift from the prompt. */
@@ -418,9 +421,10 @@ export interface AutomationRunJob {
 /** `enabled: false` reads nothing (a Chat composer not bound to an agent asks for no list). */
 export function useAutomations(opts: { enabled?: boolean } = {}) {
   const api = useApi();
+  const { vault } = useVaultId();
   return useQuery({
     queryKey: ['automations'],
-    queryFn: () => api.get<{ automations: AutomationSummary[] }>('/automations').then((r) => r.automations),
+    queryFn: () => api.get<{ automations: AutomationSummary[] }>('/automations').then((r) => { notePhotoVersions(vault, 'automation', r.automations); return r.automations; }),
     retry: 0,
     // Refreshed by the change hub when its kinds move; a hidden project's drawer rows re-read
     // it through `onKindsMoved` (DrawerFactsBridge), never on a timer (W2 C10).
@@ -714,13 +718,15 @@ export function useDeleteAgent() {
  * never a half-written manifest.
  */
 export function useUploadAgentPhoto() {
+  const { vault } = useVaultId();
   const queryClient = useQueryClient();
   const api = useApi();
   return useMutation({
     mutationFn: ({ slug, bytes }: { slug: string; bytes: Blob }) =>
       shrinkPhoto(bytes).then((small) => api.postBytes<{ automation: AutomationSummary }>(`/automations/${slug}/photo`, small)).then((r) => r.automation),
-    onSuccess: (_data, { slug }) => {
-      bumpPhotoEpoch();
+    onSuccess: (automation, { slug }) => {
+      notePhotoVersions(vault, 'automation', [automation]);
+      notePhotoVersions(vault, 'agent', [{ slug: automation.agent || slug, photoVersion: automation.photoVersion }]);
       queryClient.invalidateQueries({ queryKey: ['automations'] });
       queryClient.invalidateQueries({ queryKey: ['automations', slug] });
       // The photo lands on the agent the automation runs as.

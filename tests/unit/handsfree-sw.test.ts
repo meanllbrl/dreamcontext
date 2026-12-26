@@ -6,10 +6,12 @@ import {
   ASSET_CACHE,
   ASSET_CACHE_MAX,
   ATTEMPT_TIMEOUTS_MS,
+  PHOTO_CACHE,
   OFFLINE_PATH,
   SURFACE_HEADER,
   serviceWorkerSource,
   swCachesAsset,
+  swCachesPhoto,
   swDecide,
   swIntercepts,
   swLandingUrl,
@@ -321,6 +323,49 @@ describe('the generated service worker: build files', () => {
     const w = loadWorker([res(200, true, 'build'), res(200, true, 'page')]);
     await navigate(w, A, 'no-cors');
     expect((await navigate(w, '/'))?.tag).toBe('page');
+  });
+});
+
+// ─── Member photos, cache-first by file version ─────────────────────────────────
+
+describe('the generated service worker: member photos', () => {
+  const P = '/api/agents/rota/photo?vault=proj&v=a-1&thumb=256';
+  const full = `https://phone.example.com${P}`;
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  const photoRes = (cache: string, ours = true, status = 200): FakeRes => {
+    const r = res(status, ours, 'photo');
+    const base = r.headers.get;
+    r.headers.get = (n) => (n.toLowerCase() === 'cache-control' ? cache : base(n));
+    return r;
+  };
+
+  it('takes only same-origin GETs of an address that names a version', () => {
+    const o = 'https://phone.example.com';
+    expect(swCachesPhoto('GET', full, o)).toBe(true);
+    expect(swCachesPhoto('GET', `${o}/api/automations/daily/photo?v=1`, o)).toBe(true);
+    expect(swCachesPhoto('GET', `${o}/api/agents/rota/photo?vault=proj`, o)).toBe(false);
+    expect(swCachesPhoto('GET', `${o}/api/agents/rota?v=1`, o)).toBe(false);
+    expect(swCachesPhoto('POST', full, o)).toBe(false);
+    expect(swCachesPhoto('GET', full, 'https://elsewhere.example')).toBe(false);
+  });
+
+  it('asks once, then draws the kept one with no request', async () => {
+    const w = loadWorker([photoRes('private, max-age=31536000, immutable')]);
+    expect((await navigate(w, P, 'no-cors'))?.tag).toBe('photo');
+    await flush();
+    const before = w.calls.length;
+    expect((await navigate(w, P, 'no-cors'))?.tag).toBe('photo#copy');
+    expect(w.calls.length).toBe(before);
+  });
+
+  it('never keeps an unversioned answer, a 404 or a tunnel edge\'s answer', async () => {
+    const keep = 'private, max-age=31536000, immutable';
+    for (const r of [photoRes('private, no-cache'), photoRes(keep, true, 404), photoRes(keep, false)]) {
+      const w = loadWorker([r]);
+      await navigate(w, P, 'no-cors');
+      await flush();
+      expect(w.store.get(PHOTO_CACHE)?.size ?? 0).toBe(0);
+    }
   });
 });
 

@@ -172,7 +172,6 @@ export function AgentMemberCard({
             size={44}
             /* The last run time, not `Date.now()`: a per-render buster would
                re-download every photo on every poll. */
-            version={summary.cache?.lastRunAt ?? undefined}
           />
         </button>
         <div className="agent-card-id">
