@@ -4126,18 +4126,25 @@ export function createChatSession(
     return (await readTranscriptPage())?.items ?? null;
   }
 
+  /** Reads of the current conversation are numbered as they are ASKED: one asked earlier never
+   *  replaces what one asked later brought, whichever answers last ({@link landedSeq}). */
+  let askSeq = 0;
+  /** The number of the read the chain and the screen follow. */
+  let landedSeq = 0;
+
   /** The current conversation's transcript with its place in the handoff chain, or null. */
-  async function readTranscriptPage(): Promise<HistoryPage | null> {
+  async function readTranscriptPage(): Promise<(HistoryPage & { seq: number }) | null> {
+    const seq = ++askSeq;
     try {
       const r = await api.get<HistoryPage & { appChat?: boolean }>(`/agent/chat-history?claudeId=${encodeURIComponent(claudeId)}${chatToolParam(claudeId)}`);
       // Set before the items enter the model: an image must not paint ahead of the socket's word.
       if (r?.appChat) session.appChat = true;
-      return pageOf(r);
+      return { ...pageOf(r), seq };
     } catch (err) {
       // A refusal (4xx: the project left the phone's list, signed out) is an answer: it settles,
       // never "reconnecting" forever. No answer or a 5xx is the link or a starved Mac: null.
       const status = (err as { status?: unknown })?.status;
-      return typeof status === 'number' && status >= 400 && status < 500 ? { items: [] } : null;
+      return typeof status === 'number' && status >= 400 && status < 500 ? { items: [], seq } : null;
     }
   }
 
@@ -4156,6 +4163,8 @@ export function createChatSession(
   /** The first row of each loaded earlier conversation, oldest first, and of the current one. */
   let olderHeads: string[] = [];
   let currentHead: string | null = null;
+  /** The {@link chainHead} the screen draws (null: none drawn yet). */
+  let drawnHead: string | null = null;
   /** The oldest conversation loaded (an agenda line's earlier read starts from it). */
   let olderOldest: string | null = null;
   let olderInFlight: Promise<boolean> | null = null;
@@ -4225,16 +4234,28 @@ export function createChatSession(
    *  kept copy that stand for the earlier ones not read yet. */
   function joinHistory(current: ChatItem[], above: ChatItem[] = []): Pick<ConversationModel, 'history' | 'historyMore' | 'historyBreaks'> {
     currentHead = current.length ? current[0].id : null;
+    drawnHead = chainHead;
     return { history: withOlder(above.length ? [...above, ...current] : current), historyMore: olderCursor ? true : undefined, historyBreaks: breaksNow() };
   }
 
-  /** The rows on screen above `current` while earlier conversations are still unread: they stand for
-   *  those until they are read, so a new answer never takes them away. */
+  /** The rows on screen of the conversations before the current one, while some are still unread: they
+   *  stand for those until they are read, so a new answer never takes them away. Never rows of the
+   *  current conversation itself: a long one's answer holds its newest rows only, so over a kept copy
+   *  (no known first row) only an answer short enough to be whole tells the two apart. */
   function shownAbove(current: ChatItem[]): ChatItem[] {
     if (!olderCursor) return [];
     const fresh = new Set(current.map((it) => it.id));
-    const first = conv.history.findIndex((it) => fresh.has(it.id));
-    return (first < 0 ? conv.history : conv.history.slice(0, first)).map(withoutAnchor);
+    const head = currentHead ? conv.history.findIndex((it) => it.id === currentHead) : -1;
+    if (head < 0 && current.length >= CHAIN_FILL_MIN) return [];
+    const at = head >= 0 ? head : conv.history.findIndex((it) => fresh.has(it.id));
+    return (at < 0 ? conv.history : conv.history.slice(0, at)).map(withoutAnchor);
+  }
+
+  /** The earlier conversations come along with the first paint when the Mac is quick
+   *  ({@link CHAIN_FILL_GRACE_MS}); with no row at all to show, it waits for the first that has one. */
+  async function fillBeforePaint(current: number): Promise<void> {
+    await Promise.race([fillOlder(current), new Promise((done) => setTimeout(done, CHAIN_FILL_GRACE_MS))]);
+    while (!disposed && !current && !conv.history.length && !olderItems.length && olderInFlight) await olderInFlight;
   }
 
   /** Where each joined conversation after the oldest one opens (ConversationModel.historyBreaks). */
@@ -4253,14 +4274,16 @@ export function createChatSession(
   }
 
   /** `base` with the loaded earlier conversations as one block, in their own order, right above the
-   *  current one. A kept copy's rows of conversations not read yet stay above the block; once the
-   *  whole chain is read, it alone is what came before. */
+   *  current one. A kept copy's rows of conversations not read yet stay above the block while there is
+   *  little else to read; past that, and once the whole chain is read, it alone is what came before
+   *  (a kept row can be an old one of a long conversation just read, whose page holds only its end). */
   function withOlder(base: ChatItem[]): ChatItem[] {
     if (!olderItems.length) return base;
     const loaded = new Set(olderItems.map((it) => it.id));
     const at = currentHead ? base.findIndex((it) => it.id === currentHead) : -1;
     const before = at < 0 ? base : base.slice(0, at);
-    return [...(olderCursor ? before.filter((it) => !loaded.has(it.id)) : []), ...olderItems, ...(at < 0 ? [] : base.slice(at))];
+    const short = olderItems.length + (at < 0 ? 0 : base.length - at) < CHAIN_FILL_MIN;
+    return [...(olderCursor && short ? before.filter((it) => !loaded.has(it.id)) : []), ...olderItems, ...(at < 0 ? [] : base.slice(at))];
   }
 
   /** Draw what {@link fetchOlder} brought for the chain of `head`. A handoff meanwhile moved it: the
@@ -4327,14 +4350,14 @@ export function createChatSession(
     });
     let overdue: ReturnType<typeof setTimeout> | undefined;
     const sayFailed = () => {
-      if (disposed) return;
+      if (disposed || !conv.historyPending) return;
       if (keptShown) { if (!conv.historyKept) applyAndNotify(() => { conv = { ...conv, historyKept: true }; }); }
       else if (!conv.historyFailed) applyAndNotify(() => { conv = { ...conv, historyFailed: true }; });
     };
     /** One clock over the whole wait, however many reads it takes; Retry starts it again. */
     const arm = () => { clearTimeout(overdue); overdue = setTimeout(sayFailed, HISTORY_OVERDUE_MS); };
     /** One read; Retry asks beside one still out: the first answer wins. */
-    const read = () => new Promise<HistoryPage | null>((done) => {
+    const read = () => new Promise<Awaited<ReturnType<typeof readTranscriptPage>>>((done) => {
       let out = 0;
       const ask = () => {
         out += 1;
@@ -4345,14 +4368,12 @@ export function createChatSession(
           done(page);
         });
       };
-      askHistoryNow = () => { askedAgain = true; arm(); ask(); };
+      askHistoryNow = () => { arm(); ask(); };
       ask();
     });
     const since = Date.now();
     /** The Mac answered with nothing yet: whatever comes later was written since. */
     let readEmpty = false;
-    /** Asked more than once: the answer can hold what was written meanwhile. */
-    let askedAgain = false;
     // The conversation draws its kept tail at once (super/superKept.ts; on the phone it outlives
     // a reload, lib/phoneKeep.ts); the server's transcript replaces it below. A Super keeps one
     // copy per Super (main's, or the member's this chat speaks as); any other chat its own.
@@ -4380,21 +4401,29 @@ export function createChatSession(
     // before this one, asked later: its rows are drawn then, never held for a second late answer.
     const offKept = onTranscriptKept((v, id) => {
       if (disposed) { offKept(); return; }
-      if (v === vault && id === claudeId && !keptShown && !conv.items.length) showKept();
+      if (v === vault && id === claudeId && conv.historyPending && !conv.history.length && !conv.items.length) showKept();
     });
     // Still pending while the read is out: the server's answer is what settles it. A failed read
     // is asked again (slower each time) until the server answers. Meanwhile a kept copy on screen
     // stays and says so; with nothing kept the chat says its past did not come, never that it is new.
     arm();
+    const stop = () => { offKept(); clearTimeout(overdue); };
+    const backoff = (attempt: number) => pause(RECONNECT_BACKOFF_MS[Math.min(attempt, RECONNECT_BACKOFF_MS.length - 1)]);
     for (let attempt = 0; ; attempt++) {
-      const replaysBefore = replaysDrawn;
       const page = await read();
-      if (disposed) return;
+      if (disposed) { stop(); return; }
+      // A reconnect's replay asked later already drew this chat: this answer is the older one.
+      if (!conv.historyPending && (page === null || page.seq < landedSeq)) { stop(); return; }
       if (page === null) {
-        askedAgain = true;
         if (keptShown || attempt >= HISTORY_FAILED_AFTER) sayFailed();
-        await pause(RECONNECT_BACKOFF_MS[Math.min(attempt, RECONNECT_BACKOFF_MS.length - 1)]);
-        if (disposed) return;
+        await backoff(attempt);
+        if (disposed) { stop(); return; }
+        continue;
+      }
+      // One asked later landed but has drawn nothing yet: ask again, never go back to the older.
+      if (page.seq < landedSeq) {
+        await backoff(attempt);
+        if (disposed || !conv.historyPending) { stop(); return; }
         continue;
       }
       const got = page.items;
@@ -4404,41 +4433,36 @@ export function createChatSession(
       // arriving meanwhile end the wait.
       if (resume && got.length === 0 && !keptShown && attempt < RESUME_EMPTY_RETRY_MS.length
         && conv.items.length === 0 && conv.pending.length === 0) {
-        askedAgain = true;
         readEmpty = true;
         await pause(RESUME_EMPTY_RETRY_MS[attempt]);
-        if (disposed) return;
+        if (disposed || !conv.historyPending) { stop(); return; }
         continue;
       }
-      offKept();
-      clearTimeout(overdue);
-      const items = keepRowIds(conv.history, got.map(toChatItem).filter((x): x is ChatItem => !!x));
+      landedSeq = page.seq;
+      const rows = got.map(toChatItem).filter((x): x is ChatItem => !!x);
       // A conversation that took over another by a handoff: the earlier one comes along before the
-      // first paint whenever this one alone is too short to read (super-gecmis-kayip), if the Mac
-      // is quick. With nothing to show at all, it waits for the first one that has.
+      // first paint whenever this one alone is too short to read (super-gecmis-kayip), if it is quick.
       noteChainHead(page);
-      await Promise.race([fillOlder(items.length), new Promise((r) => setTimeout(r, CHAIN_FILL_GRACE_MS))]);
-      while (!disposed && !keptShown && !items.length && !olderItems.length && olderInFlight) await olderInFlight;
-      if (disposed) return;
-      // A reconnect's replay saw a newer conversation while this one filled: it owns the history.
-      if (page.session && chainHead !== page.session) { applyAndNotify(() => { conv = { ...conv, ...SEEDED }; }); return; }
-      // …or drew this same conversation after this read was asked: what is on screen is the newer.
-      if (replaysDrawn !== replaysBefore) {
-        applyAndNotify(() => { conv = { ...conv, ...SEEDED }; });
-        void fillOlderBehind(currentRaw.length);
-        return;
+      await fillBeforePaint(rows.length);
+      if (disposed) { stop(); return; }
+      // A replay asked later landed meanwhile: what it drew stays; nothing drawn yet, ask again.
+      if (landedSeq !== page.seq) {
+        if (conv.historyPending) await backoff(attempt);
+        if (disposed || !conv.historyPending) { stop(); return; }
+        continue;
       }
-      // The earlier conversations are still on their way, and the kept copy holds them: its rows stay
-      // above the new answer until they are read, so nothing is held back and nothing goes away.
-      const above = keptShown && olderItems.length + items.length < CHAIN_FILL_MIN ? shownAbove(items) : [];
+      stop();
+      const items = keepRowIds(conv.history, rows);
+      // The earlier conversations are still on their way, and what is on screen holds them: its rows
+      // stay above the new answer until they are read, so nothing is held back and nothing goes away.
+      const above = olderItems.length + items.length < CHAIN_FILL_MIN ? shownAbove(items) : [];
       currentRaw = got;
       keepJoined();
       // Settled either way: an empty or unreadable transcript is a seed too (historyPending).
-      // A read asked again (the first came empty or failed) can hold what was written since, which
-      // is live already: folded, never drawn twice. Folded only with rows written during the wait:
-      // a repeated "devam" would match the old one and take the new bubble off the screen (review
-      // 0792eae82), which is also why a first read is never folded.
-      if (askedAgain && items.length && conv.items.length) {
+      // A late answer can hold what was written since the chat opened, which is live already: folded,
+      // never drawn twice. Folded only with rows written during the wait: a repeated "devam" would
+      // match the old one and take the new bubble off the screen (review 0792eae82).
+      if (items.length && conv.items.length) {
         const written = got.filter((h) => (h.at ?? 0) >= since - CLOCK_SLACK_MS).map(toChatItem).filter((x): x is ChatItem => !!x);
         applyReplay(got, readEmpty ? items : written, above);
         applyAndNotify(() => { conv = { ...conv, ...SEEDED }; });
@@ -4458,11 +4482,10 @@ export function createChatSession(
    * forwarder can drop or hang a request), never faster. A later reconnect supersedes it.
    */
   let replayGen = 0;
-  /** How many replays drew rows: a first read asked before one of them is the older answer. */
-  let replaysDrawn = 0;
   async function replayMissed(): Promise<void> {
     const gen = ++replayGen;
     for (let attempt = 0; ; attempt++) {
+      const seq = ++askSeq;
       let page: HistoryPage | null = null;
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
@@ -4475,18 +4498,26 @@ export function createChatSession(
       } catch { page = null; } finally { clearTimeout(timer); }
       if (disposed || gen !== replayGen) return;
       if (page) {
+        // A read asked later has landed, or there is nothing to replay: the chain stays as it is.
+        if (seq < landedSeq) return;
+        if (!page.items.length && !(page.older && page.session !== chainHead)) return;
+        landedSeq = seq;
+        noteChainHead(page);
         // A handoff while the socket was away: the transcript is a new conversation now, and the
-        // one he was reading comes back above it (it was the whole history before this fix).
-        const firstHead = chainHead === null;
-        const moved = noteChainHead(page);
+        // one he was reading comes back above it (it was the whole history before this fix), so what
+        // is on screen stays until that one is read: live words of the earlier one are folded into it,
+        // never beside it. Nothing drawn and nothing live yet: as the first read paints.
+        const first = drawnHead === null && !conv.items.length;
+        const moved = chainHead !== drawnHead;
         if (moved) {
-          await fillOlder(page.items.length);
-          if (disposed || gen !== replayGen) return;
+          await (first ? fillBeforePaint(page.items.length) : fillOlder(page.items.length));
+          if (disposed || gen !== replayGen || landedSeq !== seq) return;
         }
         currentRaw = page.items.length ? page.items : currentRaw;
         const rows = keepRowIds(conv.history, page.items.map(toChatItem).filter((x): x is ChatItem => !!x));
-        applyReplay(page.items, undefined, moved && !firstHead ? [] : shownAbove(rows));
-        if (page.items.length) replaysDrawn += 1;
+        applyReplay(page.items, undefined, moved && !first ? [] : shownAbove(rows));
+        if (conv.historyPending && conv.history.length && chainHead === drawnHead) applyAndNotify(() => { conv = { ...conv, ...SEEDED }; });
+        if (first) void fillOlderBehind(page.items.length);
         return;
       }
       if (attempt >= RECONNECT_BACKOFF_MS.length - 1) return;
