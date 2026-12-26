@@ -476,24 +476,31 @@ describe('chat replay merge (client)', () => {
   const steer = (text: string): Item => ({ kind: 'user', id: `s-${text}`, text, ts: 0, steered: true });
   const strip: Item = { kind: 'user', id: 'm', text: '', ts: 0, stageMedia: [{ ref: 'a.png' }] };
 
-  it('a steer the transcript does not record yet stays, though a later row is recorded', () => {
+  it('first read: a steer the transcript does not record yet stays, though a later row is recorded', () => {
     const live = [said('working'), steer('use the other file'), tool('t1')];
-    expect(mergeReplay([said('old'), said('working'), tool('t1')], live).kept).toEqual([1]);
+    expect(mergeReplay([said('old'), said('working'), tool('t1')], live, true).kept).toEqual([1]);
   });
 
-  it('a steer recorded after rows drawn below it: neither it nor they show twice', () => {
+  it('first read: a steer recorded after rows drawn below it: neither it nor they show twice', () => {
     const live = [steer('use the other file'), said('a'), tool('t1'), said('b', false)];
-    expect(mergeReplay([said('a'), tool('t1'), user('use the other file')], live).kept).toEqual([3]);
+    expect(mergeReplay([said('a'), tool('t1'), user('use the other file')], live, true).kept).toEqual([3]);
   });
 
-  it('the same steer twice, recorded once: the second stays', () => {
+  it('first read: the same steer twice, recorded once: the second stays', () => {
     const live = [said('a'), steer('devam'), tool('t1'), steer('devam')];
-    expect(mergeReplay([user('devam'), said('a'), tool('t1'), user('devam')], live).kept).toEqual([3]);
+    expect(mergeReplay([user('devam'), said('a'), tool('t1'), user('devam')], live, true).kept).toEqual([3]);
   });
 
   it('a picture strip stays on a first read, and a reconnect is told of it again', () => {
     expect(mergeReplay([said('a')], [strip, said('a')], true).kept).toEqual([0]);
     expect(mergeReplay([said('a')], [strip, said('a')]).kept).toEqual([]);
+  });
+
+  it('reconnect: an old steer its answer no longer holds never jumps below the newest rows (review 91bd1857a)', () => {
+    const typed: Item = { kind: 'user', id: 'e', text: '/compact', ts: 0, echo: true };
+    const live = [said('start'), steer('use the other file'), typed, said('w1'), said('w2')];
+    expect(mergeReplay([said('w1'), said('w2')], live).kept).toEqual([]);
+    expect(mergeReplay([said('start'), said('w1'), said('w2'), said('w3')], live).kept).toEqual([]);
   });
 
   it('is idempotent: replaying twice adds nothing', () => {

@@ -1252,16 +1252,18 @@ function runsAhead(l: ChatItem): boolean {
  * A live item with no transcript entry before the last matched one is dropped (the transcript
  * is authoritative for that span); everything after the last match is kept.
  *
- * The rows of {@link runsAhead} are not in that order: each is looked for anywhere after the last
- * match before it, and one the transcript does not hold yet stays live, never dropped (review
- * 82ae103a9). A picture strip stays only with `keepStrips` (a first read): a reconnect is told
- * again what the stage holds.
+ * On a `firstRead` every live row was written since the chat opened, so the rows of
+ * {@link runsAhead} are matched on their own, anywhere after the last match before them, and one
+ * the transcript does not hold stays live: it is not recorded yet (review 82ae103a9). A reconnect
+ * cannot tell that from a row its answer no longer holds (past its window, before a handoff, a
+ * slash command), so there the transcript stays authoritative (review 91bd1857a).
  *
  * Returns, per kept live item, its old index, so position bookkeeping can be remapped.
  */
-export function mergeReplay(transcript: ChatItem[], live: ChatItem[], keepStrips = false): { history: ChatItem[]; kept: number[] } {
+export function mergeReplay(transcript: ChatItem[], live: ChatItem[], firstRead = false): { history: ChatItem[]; kept: number[] } {
   if (!live.length) return { history: transcript, kept: [] };
-  const ordered = live.map((_, i) => i).filter((i) => !runsAhead(live[i]));
+  const ahead = (l: ChatItem) => firstRead && runsAhead(l);
+  const ordered = live.map((_, i) => i).filter((i) => !ahead(live[i]));
   /** Live index → the transcript row that records it. */
   const matchFrom = (start: number): Map<number, number> => {
     const hits = new Map<number, number>();
@@ -1283,14 +1285,13 @@ export function mergeReplay(transcript: ChatItem[], live: ChatItem[], keepStrips
   let after = -1;
   for (let i = 0; i < live.length; i++) {
     const l = live[i];
-    if (!runsAhead(l)) { after = best.get(i) ?? after; continue; }
+    if (!ahead(l)) { after = best.get(i) ?? after; continue; }
     if (l.kind === 'user' && l.stageMedia) continue;
     const k = transcript.findIndex((t, at) => at > after && !taken.has(at) && sameEntry(t, l));
     if (k >= 0) { best.set(i, k); taken.add(k); }
   }
   const lastHit = Math.max(-1, ...best.keys());
-  const stays = (l: ChatItem) => runsAhead(l) && (keepStrips || !(l.kind === 'user' && l.stageMedia));
-  const kept = live.map((_, i) => i).filter((i) => !best.has(i) && (i > lastHit || stays(live[i])));
+  const kept = live.map((_, i) => i).filter((i) => !best.has(i) && (i > lastHit || ahead(live[i])));
   return { history: transcript, kept };
 }
 
