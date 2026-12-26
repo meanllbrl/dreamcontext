@@ -429,9 +429,10 @@ describe('CHAT_SURFACE_BRIEFING', () => {
  2026-12-17 (ajan-durtme, 89ddeddd1, owner: a personal agent's reminder or report has to reach him wherever he is): +328 for OWNER_REACH_LINE (lib/owner-reach.ts, `dreamcontext notify --owner`), the one line every in-app chat and a routine share; the branch never came back here, so the installed cut went red (kirmizi-testler, 2026-12-19). Ceiling 16,750 → 17,100; actual 17,016.
  2026-12-23 (panel-resim-kalitesi, owner: pictures on the right panel look blurred): +82 on the Present line, pictures for him are taken at 2x. Ceiling stays 17,100; actual 17,098.
  2026-12-25 (izin-genis C8, owner: a person who has permission gets the answer without him being asked again): +212, the one message to a real person that is never asked first (`dreamcontext super room say <id>`, where the server checks), named inside the kinds list (`ASK_ROOM_ANSWER`, the same words everywhere). Ceiling 17,100 → 17,400; actual 17,310.
+ 2026-12-26 (tasarimi-dogru-ac, owner: a design an agent shows opens on its changed screens): +195 on the Excalidraw board and Present lines, how a design names its screens. Ceiling 17,400 → 17,600; actual 17,505.
    */
   it('stays small enough to ride in every chat turn', () => {
-    expect(CHAT_SURFACE_BRIEFING.length).toBeLessThan(17400);
+    expect(CHAT_SURFACE_BRIEFING.length).toBeLessThan(17600);
   });
 
   /**
@@ -442,7 +443,7 @@ describe('CHAT_SURFACE_BRIEFING', () => {
    * is.
    */
   it('is the length its docstring claims — within a wording tweak', () => {
-    expect(Math.abs(CHAT_SURFACE_BRIEFING.length - 17310)).toBeLessThanOrEqual(20);
+    expect(Math.abs(CHAT_SURFACE_BRIEFING.length - 17505)).toBeLessThanOrEqual(20);
   });
 
   /**
