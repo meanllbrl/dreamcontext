@@ -173,7 +173,9 @@ describe('the import closure (class: memory-hash-coverage)', () => {
     // (ratings, the read note, section map, owner reach: memory the hook serves). The talimat-yuku cut
     // adds about one (its event rules and telegram-turn block ride the hook's finished turn; ask-rules
     // left the closure).
-    expect(n).toBeLessThan(700);
+    // 710 with the 26 Dec team sync (+11, all src/lib/git-sync and brain-auto-sync): the snapshot's
+    // sync line, sleep and the sleep packet call them, so none can be excluded.
+    expect(n).toBeLessThan(720);
   });
 });
 
