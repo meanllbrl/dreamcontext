@@ -4,10 +4,13 @@ All notable changes to dreamcontext will be documented in this file.
 
 ## [0.50.34] - 2026-12-26
 
-Local build: the phone stays connected to the Mac.
+Local build: the phone stays connected to the Mac, and an agent's post in Threads reaches you.
 
 - **A second dashboard leaves your phone alone.** Only the server the app itself started holds the phone's address.
 - **One error line no longer drops the phone.** The Mac asks first and keeps a line that still answers; a dead one is renewed at once.
+- **A member's post counts until you see it.** It counts on Threads in any live channel, and an empty channel opens on All when others have unread posts.
+- **A post that waits for your answer rings once.** Phone and Mac ring for a priority post, also from a scheduled run, without a second banner when the run ends.
+- **An answer to what you wrote in Threads rings your phone,** and a tap opens that post.
 
 ## [0.50.33] - 2026-12-26
 
