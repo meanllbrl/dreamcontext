@@ -1,5 +1,5 @@
 import { isTaskStepRunOf } from '../../lib/agents/task-delivery.js';
-import { callMac, MacCliError } from './handsfree-mac.js';
+import { callMac } from './handsfree-mac.js';
 import { ringPriorityPost } from '../../lib/threads/notify.js';
 import { formatRef } from '../../lib/threads/ref.js';
 import { inheritedJobTool } from '../../lib/session-id.js';
@@ -276,8 +276,10 @@ export function threadsPostFields(
 async function ringRunPost(ref: string): Promise<void> {
   try {
     await callMac('POST', 'thread-post', { ref });
-  } catch (err) {
-    if (err instanceof MacCliError && err.code === 'no_app') { try { ringPriorityPost(ref); } catch { /* no banner */ } }
+  } catch {
+    // No app, or one older than this CLI (it stays open over an install) with no such route: the
+    // Mac rings from here. Better twice than never.
+    try { ringPriorityPost(ref); } catch { /* no banner */ }
   }
 }
 
