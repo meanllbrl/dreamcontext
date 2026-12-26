@@ -194,8 +194,9 @@ const BLOCK_FENCE_RE = /^([ \t]*)(```|~~~)[ \t]*dream-(view|html|voice)(?:[ \t](
  *  (either can run 10-20KB before it closes) is hidden exactly like a still-writing
  *  `dream-actions` always has been — half-written markup must never flash on screen. */
 const OPEN_FENCE_RE = /^[ \t]*(```|~~~)[ \t]*dream-(?:(actions|view|html)[ \t]*|(voice)(?:[ \t][^`~\r\n]*)?)(\r?\n[\s\S]*)?$/im;
-/** `![alt](x.excalidraw.md)` or `[alt](x.excalidraw)` — the board form. */
-const BOARD_REF_RE = /!?\[[^\]]*\]\(\s*<?([^)\s>]+\.excalidraw(?:\.md)?)>?\s*\)/gi;
+/** `![alt](x.excalidraw.md)` or `[alt](x.excalidraw)` — the board form; a design may name its
+ *  screens after it (`x.excalidraw.md#screen,screen:variant`). */
+const BOARD_REF_RE = /!?\[[^\]]*\]\(\s*<?([^)\s>#]+\.excalidraw(?:\.md)?(?:#[a-z0-9:,-]+)?)>?\s*\)/gi;
 
 /** `url` action target — `https:` only. This is the client-side gate; `openExternalUrl`
  *  layers a second, Rust-side scheme check (`plugin:shell|open`'s scope validator), so

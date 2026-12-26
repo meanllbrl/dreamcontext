@@ -9,6 +9,7 @@ import { SuperScoreEntry, SuperScoreInPlace } from '../sleepy/super/SuperScoreEn
 import { agendaWaitingCount, type AgendaRow } from '../sleepy/super/superHandover';
 import { digestToNotepadInput } from '../sleepy/super/phoneDigest';
 import { superRoute } from '../sleepy/super/superApi';
+import { whiteboardPath } from '../sleepy/super/SuperContainer';
 import type { ChatPanelCard, ChatPanelCardKind, ChatPanelPresentation } from '../sleepy/chat/chatPanelStore';
 import { PhonePresent } from './PhonePresent';
 import { GlassButton } from './glass/GlassButton';
@@ -96,9 +97,13 @@ function webKind(ref: string): ChatPanelCardKind {
   return 'html';
 }
 
-export function phoneCardOf(kind: string, ref: string, title: string | undefined): ChatPanelCard | null {
+export function phoneCardOf(kind: string, ref: string, title: string | undefined, design?: ChatPanelCard['design']): ChatPanelCard | null {
   if (!ref) return null;
-  // A `whiteboard` card's ref is a board slug, not a file: it opens on the Mac only.
+  // A `whiteboard` card's ref is a board slug: a design's opens on its screens, a plain board on the Mac only.
+  if (kind === 'whiteboard') {
+    const path = design ? whiteboardPath(ref) : null;
+    return path ? { path, kind: 'board', title: title || ref, design } : null;
+  }
   const k: ChatPanelCardKind | null = kind === 'image' ? 'image' : kind === 'pdf' ? 'pdf' : kind === 'video' ? 'video'
     : kind === 'board' ? 'board'
     : kind === 'web' ? webKind(ref) : null;
@@ -113,11 +118,11 @@ export function phoneCardOf(kind: string, ref: string, title: string | undefined
  *  aynı sunum stage'den gittiğimde açılıyor"): the Stage tab's rows (`stageEntries`) and the chips
  *  under a Super answer (`phoneShowsOf` in TurnCardTiles) both read it, so a card never opens one
  *  way from the Stage and another (or not at all) from the chat. Pure. */
-export function phoneOpenOf(kind: string, ref: string, title: string | undefined): { card: ChatPanelCard } | { url: string } | null {
+export function phoneOpenOf(kind: string, ref: string, title: string | undefined, design?: ChatPanelCard['design']): { card: ChatPanelCard } | { url: string } | null {
   if (kind === 'web' && /^https:\/\//i.test(ref)) return { url: ref };
   // Any other address (http://localhost:5173, a custom scheme) is the Mac's: the phone cannot reach it.
   if (/^[a-z][a-z0-9+.-]*:/i.test(ref)) return null;
-  const card = phoneCardOf(kind, ref, title);
+  const card = phoneCardOf(kind, ref, title, design);
   return card ? { card } : null;
 }
 
@@ -132,7 +137,7 @@ export function stageEntries(stage: Pick<SuperStateView, 'containers' | 'groups'
   const grouped = new Set<string>();
   const out: StageEntry[] = [];
   const fromCards = (id: string, title: string, list: typeof stage.containers): StageEntry | null => {
-    const cards = list.map((c) => phoneOpenOf(c.kind, c.ref, c.title)).flatMap((o) => (o && 'card' in o ? [o.card] : []));
+    const cards = list.map((c) => phoneOpenOf(c.kind, c.ref, c.title, c.design)).flatMap((o) => (o && 'card' in o ? [o.card] : []));
     if (cards.length === 0) return null;
     const kinds = new Set(cards.map((c) => c.kind));
     const what: StageEntry['what'] = kinds.size === 1 && kinds.has('image') ? 'pictures'
@@ -149,7 +154,7 @@ export function stageEntries(stage: Pick<SuperStateView, 'containers' | 'groups'
   }
   for (const c of stage.containers) {
     if (grouped.has(c.id) || NOT_SHOWN.has(c.kind)) continue;
-    const opens = phoneOpenOf(c.kind, c.ref, c.title);
+    const opens = phoneOpenOf(c.kind, c.ref, c.title, c.design);
     if (opens && 'url' in opens) {
       let host = opens.url;
       try { host = new URL(opens.url).host; } catch { /* the ref as it is */ }

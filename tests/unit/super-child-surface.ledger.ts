@@ -33,6 +33,7 @@ export const REWORDED: ReadonlyArray<readonly [string, string]> = [
   ["video and audio must be a link, `[demo](", "video, audio and pdf are a link (`[demo](tmp/demo.mp4)`) that plays or opens in place"],
   ["excalidraw board — `![board](path/to/x.e", "`![board](path/to/x.excalidraw.md)` the live board"],
   ["write that instead of saying where the b", "not a sentence saying where it is"],
+  ["a design names its screens, `…/x.excalid", "a design: `…md#screen,screen`"],
   ["a path in backticks is already a chip th", "a path in backticks is a chip that opens it"],
   ["a sub-agent's report is already on scree", "a sub-agent's report is already on screen as its own card"],
   ["don't re-type it: name the agent, the on", "name the agent and the one thing it changes, never re-type it"],

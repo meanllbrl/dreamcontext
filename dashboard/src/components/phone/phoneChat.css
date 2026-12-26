@@ -633,6 +633,9 @@ body[data-phone-glass] .pg-present-bar-gap { width: 44px; flex: none; }
 body[data-phone-glass] .pg-present-title { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; }
 body[data-phone-glass] .pg-present-name { max-width: 100%; color: var(--pg-ink); font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body[data-phone-glass] .pg-present-count { color: var(--pg-ink-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+body[data-phone-glass] .pg-present-screen { display: inline-flex; align-items: center; gap: 8px; }
+body[data-phone-glass] .pg-present-comment { flex: none; min-width: 44px; display: flex; justify-content: flex-end; }
+body[data-phone-glass] .pg-present-comment .dsn-btn-n { position: absolute; top: -4px; right: -4px; }
 body[data-phone-glass] .pg-present-stage {
   position: relative;
   flex: 1 1 auto;

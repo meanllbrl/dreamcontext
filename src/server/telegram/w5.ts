@@ -17,6 +17,7 @@ import { richQuestionsOf, wireRichAsks } from './rich-asks.js';
 import { insightRenderer } from './insight-render.js';
 import { NextTextCapture } from './capture.js';
 import { boardPhonePictures } from '../../lib/whiteboards/board-export.js';
+import { designPhonePictures } from '../../lib/whiteboards/design-phone-pictures.js';
 import type { PagePdfRenderer } from './page-pdf.js';
 import { pageThumbJpeg, shootPreviewPng, type PageThumber, type PreviewShooter } from './page-shot.js';
 import { langOf } from '../rooms/owner-lang.js';
@@ -48,7 +49,7 @@ export interface W5Deps {
 
 export function wireTelegramW5(hub: TelegramHub, deps: W5Deps = {}): () => void {
   const snapshot = deps.snapshot ?? snapshotPage;
-  const renderWhiteboard = deps.renderWhiteboard ?? boardPhonePictures;
+  const renderWhiteboard = deps.renderWhiteboard ?? ((root, slug, screens, lang) => (screens?.length ? designPhonePictures(root, slug, screens, lang) : boardPhonePictures(root, slug)));
   const liveUrl = (): URL | null => {
     const s = deps.session?.();
     if (!s?.isOn()) return null;

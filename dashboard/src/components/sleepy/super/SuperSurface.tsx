@@ -53,6 +53,7 @@ import { SuperHeadMenu } from './SuperHeadMenu';
 import { SuperAddMenu } from './SuperAddMenu';
 import { MENU_WIDTH } from './superAddMenuModel';
 import type { SuperOpenBody } from './superApi';
+import { boardCardFields } from '../../../lib/designShown';
 import { MAX_KEPT_FRAMES, MAX_LIVE_BROWSERS, MAX_LIVE_IFRAMES, autoFrames, keptWebIds, liveWebIds, touchLru, dropFromLru } from './webBudget';
 import { LIGHT_POLL_FACTOR, pollMs, useWindowActivity } from '../../../lib/windowActivity';
 import { useStageCues, withGhosts } from './useStageCues';
@@ -1800,7 +1801,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
       const title = c ? titleOf(c) : id;
       const label = labels[i];
       if (!c) return { id, title, label };
-      if (c.kind === 'whiteboard') { const path = whiteboardPathOf(c.ref); return path ? { id, title, label, path } : { id, title, label }; }
+      if (c.kind === 'whiteboard') { const path = whiteboardPathOf(c.ref); return path ? { id, title, label, path, ...boardCardFields(c) } : { id, title, label }; }
       if (/^https?:\/\//i.test(c.ref)) return { id, title, label, href: c.ref };
       return ['image', 'web', 'pdf', 'board', 'video'].includes(c.kind) ? { id, title, label, path: c.ref } : { id, title, label };
     });
@@ -2274,7 +2275,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
         );
       })()}
       {plan.page && <PagePanelView panel={plan.page} jobs={todayJobs} waiting={todayWaiting}
-        tabs={ptabs} nameOf={tabName} glyphOf={(tab) => cardGlyph(byId.get(tab.cards[0])?.kind)}
+        tabs={ptabs} nameOf={tabName} countOf={(tab) => (tab.cards.length === 1 ? byId.get(tab.cards[0])?.design?.screens.length ?? 0 : 0)} glyphOf={(tab) => cardGlyph(byId.get(tab.cards[0])?.kind)}
         onDetach={plan.page.switch ? undefined : detachTab}
         detached={Object.entries(detached).map(([key, d]) => ({ key, name: d.name }))} onBringBack={bringBack}
         side={pageSide} onSide={setPageSide}

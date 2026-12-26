@@ -36,6 +36,8 @@ import { useWebDevice } from '../../../lib/webDevice';
 import { WebFrameControl } from '../../../lib/webFrameControl';
 import type { WebPick } from '../../../lib/webPick';
 import type { AgendaSize } from './AgendaRow';
+import { boardCardFields } from '../../../lib/designShown';
+import { BoardFaceView } from '../../../pages/design/DesignCard';
 
 /** What a card opens full screen (owner 2026-10-22): a picture, a project web page, a page on the
  *  web or this computer (only once its frame is allowed), a board, a PDF (the chat's full-window
@@ -46,7 +48,7 @@ export type CardFullscreen =
   | { kind: 'video'; path: string; title: string }
   | { kind: 'html'; path: string; title: string }
   | { kind: 'page'; href: string; title: string }
-  | { kind: 'board'; path: string; title: string }
+  | { kind: 'board'; path: string; title: string; design?: Container['design']; focus?: Container['focus'] }
   /** The agenda at its fullest (week, every chip, the line's detail beside it) over the window. */
   | { kind: 'agenda'; title: string };
 
@@ -59,7 +61,7 @@ export function fullscreenOf(c: Container, title: string, allowedHref: string | 
   if (c.kind === 'pdf') return { kind: 'pdf', path: c.ref, title };
   if (c.kind === 'video') return { kind: 'video', path: c.ref, title };
   if (c.kind === 'board') return { kind: 'board', path: c.ref, title };
-  if (c.kind === 'whiteboard') { const path = whiteboardPath(c.ref); return path ? { kind: 'board', path, title } : null; }
+  if (c.kind === 'whiteboard') { const path = whiteboardPath(c.ref); return path ? { kind: 'board', path, title, ...boardCardFields(c) } : null; }
   if (c.kind !== 'web') return null;
   if (/^https?:\/\//i.test(c.ref)) return allowedHref ? { kind: 'page', href: allowedHref, title } : null;
   const lower = c.ref.toLowerCase().split(/[?#]/)[0];
@@ -1033,20 +1035,24 @@ function viewFor(p: BodyProps, thumb?: number): ReactNode {
       const panel = p.plan.chrome === 'panel';
       const slug = c.kind === 'whiteboard' ? c.ref : whiteboardSlugOf(c.ref);
       if (panel && slug && !p.remote && whiteboardPath(slug)) {
+        // A design is its new and changed screens in Studio's viewer (plan tasarimi-dogru-ac C9).
         return (
           <div className="super-card-view super-card-view--board super-card-view--editor" data-testid="super-panel-board-editor">
-            <Suspense fallback={null}>
-              <WhiteboardEditor key={slug} slug={slug} compact
-                chatConv={p.chatConv || null}
-                onRemoved={(text) => p.onBoardRemoved?.(c.id, text)}
-                onPlaced={fitBoard} />
-            </Suspense>
+            <BoardFaceView key={slug} slug={slug} design={c.design} canvas={() => (
+              <Suspense fallback={null}>
+                <WhiteboardEditor key={slug} slug={slug} compact
+                  chatConv={p.chatConv || null}
+                  onRemoved={(text) => p.onBoardRemoved?.(c.id, text)}
+                  focus={c.focus}
+                  onPlaced={c.focus ? undefined : fitBoard} />
+              </Suspense>
+            )} />
           </div>
         );
       }
       if (c.kind === 'board') return <div className="super-card-view super-card-view--board"><BoardContainer path={c.ref} bare={panel} /></div>;
       const path = whiteboardPath(c.ref);
-      return path ? <div className="super-card-view super-card-view--board"><BoardEmbed path={path} bare={panel} onOpenBoard={() => p.onOpenPage('whiteboards', c.ref)} /></div> : null;
+      return path ? <div className="super-card-view super-card-view--board"><BoardEmbed path={path} bare={panel} design={c.design} focus={c.focus} onOpenBoard={() => (c.design ? p.onFullscreen(c.id, { kind: 'board', path, title: c.title ?? c.ref, design: c.design }) : p.onOpenPage('whiteboards', c.ref))} /></div> : null;
     }
     default:
       return null;

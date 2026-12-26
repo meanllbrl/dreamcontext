@@ -63,6 +63,13 @@ describe('the shared comment layer', () => {
     expect(boxOf({ x: 60, y: 120 }, { x: 10, y: 20 })).toEqual({ x: 10, y: 20, w: 50, h: 100 });
   });
 
+  it('tells its host when the page under it is scrolled: a drag there is never the host\'s', () => {
+    const html = (at?: number) => render(createElement(CommentOverlay, { commenting: true, marks: [], onMark: () => {}, onPick: () => {}, scroll: at === undefined ? undefined : { at, by: () => {} } }));
+    expect(html(40)).toContain('data-scrolled');
+    expect(html(0)).not.toContain('data-scrolled');
+    expect(html()).not.toContain('data-scrolled');
+  });
+
   it('draws a pin for a point, a numbered box for a region, and the draft box', () => {
     const html = render(createElement(CommentOverlay, {
       commenting: true, onMark: () => {}, onPick: () => {},

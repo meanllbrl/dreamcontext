@@ -36,6 +36,7 @@ import { bindingVerdict, currentBinding, noteOwnWrite } from './record-binding.j
 import { archiveDoneLines } from './pad-archive.js';
 import { cleanPadRefs } from './pad.js';
 import { JOB_KEY_RE } from './start-claim.js';
+import { boardCardFields } from '../whiteboards/design-shown.js';
 
 /**
  * The Super Agent's state file — `state/.super-agent.json`, one per vault (plan-r7 D2).
@@ -252,6 +253,8 @@ function sanitizeContainers(raw: unknown, children: Readonly<Record<string, Supe
       // A picture's shape (server-read): finite and in range, else dropped (drawn as today).
       ...(c.kind === 'image' && typeof c.aspect === 'number' && Number.isFinite(c.aspect) && c.aspect >= ASPECT_MIN && c.aspect <= ASPECT_MAX
         ? { aspect: Math.round(c.aspect * 1000) / 1000 } : {}),
+      // A design's screens or a board's place: dropped when malformed, the card stays.
+      ...(c.kind === 'whiteboard' ? boardCardFields(c) : {}),
     });
   }
   return out;

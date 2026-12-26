@@ -30,7 +30,11 @@ export interface ScreenVersion {
   restoredTo?: number;
 }
 
-interface VersionFile { versions: ScreenVersion[] }
+interface VersionFile {
+  versions: ScreenVersion[];
+  /** When the screen was first drawn on the board (ISO); absent on a file written before 2026-12-26. */
+  created?: string;
+}
 
 function isSymlink(p: string): boolean {
   try {
@@ -51,14 +55,14 @@ function fileOf(root: string, slug: string, name: string, make: boolean): string
   return file;
 }
 
-/** Every kept version of one screen, oldest first ([] when none). */
-export function listScreenVersions(root: string, slug: string, name: string): ScreenVersion[] {
+/** One screen's versions file: its kept versions, oldest first ([] when none), and when it was created. */
+export function screenHistory(root: string, slug: string, name: string): { versions: ScreenVersion[]; created: string | null } {
   const file = fileOf(root, slug, name, false);
   let raw: string;
   try {
     raw = readFileSync(file, 'utf-8');
   } catch {
-    return [];
+    return { versions: [], created: null };
   }
   let parsed: VersionFile;
   try {
@@ -67,7 +71,20 @@ export function listScreenVersions(root: string, slug: string, name: string): Sc
     // Never treated as empty: the next write would replace every kept version.
     throw new WhiteboardValidationError(`${slug}/${DIR}/${name}.json does not parse (${(err as Error).message}); fix or move it before writing '${name}' again`);
   }
-  return Array.isArray(parsed?.versions) ? parsed.versions.filter((v) => v && typeof v.n === 'number' && typeof v.html === 'string' && v.master && typeof v.master === 'object') : [];
+  const versions = Array.isArray(parsed?.versions) ? parsed.versions.filter((v) => v && typeof v.n === 'number' && typeof v.html === 'string' && v.master && typeof v.master === 'object') : [];
+  return { versions, created: typeof parsed?.created === 'string' ? parsed.created : null };
+}
+
+/** Every kept version of one screen, oldest first ([] when none). */
+export function listScreenVersions(root: string, slug: string, name: string): ScreenVersion[] {
+  return screenHistory(root, slug, name).versions;
+}
+
+function writeHistory(root: string, slug: string, name: string, history: VersionFile): void {
+  const file = fileOf(root, slug, name, true);
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(history, null, 1));
+  renameSync(tmp, file);
 }
 
 /** Same screen? (HTML and meta both; key order of the meta does not count.) */
@@ -89,13 +106,10 @@ export function keepScreenVersion(
   extra: { restoredTo?: number } = {},
 ): number | null {
   if (same(prev, next)) return null;
-  const versions = listScreenVersions(root, slug, prev.master.name);
+  const { versions, created } = screenHistory(root, slug, prev.master.name);
   const n = versions.reduce((m, v) => Math.max(m, v.n), 0) + 1;
   versions.push({ n, at: new Date().toISOString(), master: prev.master, html: prev.html, ...(extra.restoredTo ? { restoredTo: extra.restoredTo } : {}) });
-  const file = fileOf(root, slug, prev.master.name, true);
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ versions }, null, 1));
-  renameSync(tmp, file);
+  writeHistory(root, slug, prev.master.name, { versions, ...(created ? { created } : {}) });
   return n;
 }
 
@@ -112,11 +126,17 @@ const VERSIONED = new Set(['screen', 'frame']);
 
 /**
  * Call inside the write's `mutateWhiteboard`, BEFORE `upsertMaster`: when `next` replaces a screen
- * that is on the board and changes it, the screen as it is now is kept as the next version.
+ * that is on the board and changes it, the screen as it is now is kept as the next version. A
+ * screen that was not on the board gets its creation time instead (design-changes.ts reads it).
  */
 export function keepBeforeUpsert(root: string, slug: string, board: Whiteboard, next: { master: DesignMaster; html: string }, extra: { restoredTo?: number } = {}): number | null {
   const cur = designOf(board).masters.get(next.master.name);
-  if (!cur) return null;
+  if (!cur) {
+    if (next.master.level && VERSIONED.has(next.master.level)) {
+      writeHistory(root, slug, next.master.name, { versions: listScreenVersions(root, slug, next.master.name), created: new Date().toISOString() });
+    }
+    return null;
+  }
   const level = cur.master.level ?? next.master.level;
   if (!level || !VERSIONED.has(level)) return null;
   return keepScreenVersion(root, slug, { master: cur.master, html: cur.html }, next, extra);

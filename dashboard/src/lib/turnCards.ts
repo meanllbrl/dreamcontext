@@ -15,9 +15,10 @@
  */
 
 import { sha1Hex } from './sha1';
+import { boardCardFields, type BoardFocus, type DesignShown } from './designShown';
 
 /** What a turn's own record says about one card it showed. */
-export interface KnownCard { id: string; kind: string; ref: string; title?: string }
+export interface KnownCard { id: string; kind: string; ref: string; title?: string; /** What a board card showed: the same screens, or the same place, come back with it. */ design?: { screens: DesignShown[] }; focus?: BoardFocus }
 
 /** What one Super turn showed on the stage, in the order it showed it. */
 export interface TurnCards {
@@ -115,7 +116,7 @@ function knownOf(v: unknown): KnownCard | null {
   if (!v || typeof v !== 'object') return null;
   const o = v as Record<string, unknown>;
   if (!isId(o.id) || typeof o.kind !== 'string' || typeof o.ref !== 'string') return null;
-  return { id: o.id, kind: o.kind, ref: o.ref, ...(typeof o.title === 'string' && o.title ? { title: o.title } : {}) };
+  return { id: o.id, kind: o.kind, ref: o.ref, ...(typeof o.title === 'string' && o.title ? { title: o.title } : {}), ...boardCardFields(o) };
 }
 
 /** The keys a `present` reply may carry. MIRRORS `PRESENT_REPLY_KEYS` in src/server/routes/super.ts
@@ -160,7 +161,7 @@ function addResult(turn: TurnCards, r: Record<string, unknown>): void {
 /** The kinds whose card id is `<kind>-<sha1(ref)>` of the ref exactly as written (a project file). */
 const FILE_KINDS: ReadonlySet<string> = new Set(['image', 'pdf', 'video', 'board']);
 /** `super open` flags that take a value (src/cli/commands/super.ts). */
-const OPEN_VALUE_FLAGS: ReadonlySet<string> = new Set(['--group', '--shape', '--size', '--title', '--titles', '--for']);
+const OPEN_VALUE_FLAGS: ReadonlySet<string> = new Set(['--group', '--shape', '--size', '--title', '--titles', '--for', '--at']);
 
 
 /**
@@ -416,7 +417,7 @@ export function answerForCards(byAnswer: ReadonlyMap<string, TurnCards>, cards: 
 
 /** The slice of the live stage record a tile reads. */
 export interface StageNow {
-  containers: ReadonlyArray<{ id: string; kind: string; ref: string; title?: string; place: string }>;
+  containers: ReadonlyArray<{ id: string; kind: string; ref: string; title?: string; place: string; design?: { screens: DesignShown[] }; focus?: BoardFocus }>;
   groups: ReadonlyArray<{ id: string; name: string; cards: readonly string[]; place: string }>;
 }
 
@@ -457,7 +458,7 @@ export function turnTiles(turn: TurnCards, now: StageNow | null): TurnTile[] {
       tiles.push({ kind: 'reopen', key: `reopen:${g ?? id}`, cards: [known] });
       continue;
     }
-    const card: KnownCard = { id, kind: live.kind, ref: live.ref, ...(live.title || known?.title ? { title: live.title || known?.title } : {}) };
+    const card: KnownCard = { id, kind: live.kind, ref: live.ref, ...(live.title || known?.title ? { title: live.title || known?.title } : {}), ...boardCardFields(live) };
     const group = now.groups.find((g) => g.cards.includes(id));
     // A group tile only for cards the turn showed together (two or more still in it).
     const together = group ? turn.ids.filter((x) => group.cards.includes(x) && now.containers.some((k) => k.id === x)) : [];
@@ -466,7 +467,7 @@ export function turnTiles(turn: TurnCards, now: StageNow | null): TurnTile[] {
       doneGroups.add(group.id);
       const cards = together.map((x) => {
         const k = now.containers.find((c) => c.id === x)!;
-        return { id: x, kind: k.kind, ref: k.ref, ...(k.title ? { title: k.title } : {}) };
+        return { id: x, kind: k.kind, ref: k.ref, ...(k.title ? { title: k.title } : {}), ...boardCardFields(k) };
       });
       tiles.push({ kind: 'group', key: group.id, group: { id: group.id, name: group.name, place: group.place }, cards });
       continue;
@@ -505,8 +506,8 @@ export function isPresentationTile(tile: TurnTile): boolean {
 /** What the owner's own open (`POST /api/super/open`) takes to bring a closed card back: a kind
  *  and a ref, or a project file by its path. Null for a card he cannot open himself (a chat, a
  *  browser, a member): those never come back from a tile. */
-export function reopenBody(card: KnownCard): { kind: 'web' | 'knowledge' | 'task' | 'insight' | 'whiteboard'; ref: string } | { path: string } | null {
-  if (card.kind === 'web' || card.kind === 'knowledge' || card.kind === 'task' || card.kind === 'insight' || card.kind === 'whiteboard') return { kind: card.kind, ref: card.ref };
+export function reopenBody(card: KnownCard): { kind: 'web' | 'knowledge' | 'task' | 'insight' | 'whiteboard'; ref: string; design?: { screens: DesignShown[] }; focus?: BoardFocus } | { path: string } | null {
+  if (card.kind === 'web' || card.kind === 'knowledge' || card.kind === 'task' || card.kind === 'insight' || card.kind === 'whiteboard') return { kind: card.kind, ref: card.ref, ...boardCardFields(card) };
   if (card.kind === 'image' || card.kind === 'pdf' || card.kind === 'video' || card.kind === 'board') return { path: card.ref };
   return null;
 }

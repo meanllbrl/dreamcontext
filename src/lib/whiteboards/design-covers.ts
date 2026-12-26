@@ -24,9 +24,9 @@ export function coversDir(home = homedir()): string {
 
 export interface CoverPlan { hash: string; html: string; width: number; height: number }
 
-/** The page a card's cover is drawn from, its layout box (a long screen is cut at 2.2x its width) and its hash. */
-export function coverPlan(root: string, slug: string, cardId: string): CoverPlan | null {
-  const page = designCardPage(root, slug, cardId);
+/** The page a card's cover is drawn from (`version`: as that kept version of its screen), its layout box (a long screen is cut at 2.2x its width) and its hash. */
+export function coverPlan(root: string, slug: string, cardId: string, version?: number): CoverPlan | null {
+  const page = designCardPage(root, slug, cardId, version);
   if (!page) return null;
   const width = page.size?.[0] ?? 390;
   const height = Math.min(page.size?.[1] ?? 844, Math.round(width * 2.2));

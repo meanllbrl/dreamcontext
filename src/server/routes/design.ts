@@ -9,6 +9,9 @@ import { createFlow, initSystem } from '../../lib/whiteboards/design-roles.js';
 import { designRev, designStateInSlices } from '../../lib/whiteboards/design-state.js';
 import { designCardPage, designSpecimen, designThemes } from '../../lib/whiteboards/design-pages.js';
 import { coverJpeg, coverPlan } from '../../lib/whiteboards/design-covers.js';
+import { designChanges, markSeen } from '../../lib/whiteboards/design-changes.js';
+import { SCREEN_KEY_RE } from '../../lib/whiteboards/design-shown.js';
+import { listWhiteboards, resolveWhiteboardPath } from '../../lib/whiteboards/store.js';
 import { sendWhiteboardError } from './whiteboards.js';
 
 export async function handleDesignState(_req: IncomingMessage, res: ServerResponse, _params: Record<string, string>, contextRoot: string): Promise<void> {
@@ -27,10 +30,14 @@ export async function handleDesignRev(_req: IncomingMessage, res: ServerResponse
   }
 }
 
-/** `GET /api/design/page/:slug/:card`: one screen card drawn as its page (C5's screens point at cards). */
-export async function handleDesignPage(_req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string): Promise<void> {
+/** `GET /api/design/page/:slug/:card[?version=n]`: one screen card drawn as its page (C5's screens
+ *  point at cards), or as that kept version of its screen drew it. */
+export async function handleDesignPage(req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string): Promise<void> {
   try {
-    const page = designCardPage(contextRoot, params.slug, params.card);
+    const raw = new URL(req.url ?? '/', 'http://x').searchParams.get('version');
+    const version = raw === null ? undefined : Number(raw);
+    if (version !== undefined && (!Number.isInteger(version) || version < 1)) { sendJson(res, 400, { error: 'invalid', message: 'version is a number from 1' }); return; }
+    const page = designCardPage(contextRoot, params.slug, params.card, version);
     if (!page) { sendJson(res, 404, { error: 'not_found', message: `no design card '${params.card}' on '${params.slug}'` }); return; }
     sendJson(res, 200, page);
   } catch (err) {
@@ -56,6 +63,39 @@ export async function handleDesignCover(req: IncomingMessage, res: ServerRespons
     if (!cover) { sendJson(res, 503, { error: 'no_cover', message: 'this machine has no browser to draw screen covers with' }); return; }
     res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': cover.jpeg.length, ETag: `"${cover.hash}"`, 'Cache-Control': cache, 'X-Content-Type-Options': 'nosniff' });
     res.end(cover.jpeg);
+  } catch (err) {
+    sendWhiteboardError(res, err);
+  }
+}
+
+/**
+ * `GET /api/design/changes/:flow?screens=a,b`: what a card of this board shows. `role` says which
+ * face it has (a `flow` with screens is Studio's viewer, `system` its Components); `screens` are the
+ * named ones, else the new and changed ones (design-changes.ts). A read: it marks nothing as seen.
+ */
+export async function handleDesignChanges(req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string): Promise<void> {
+  try {
+    resolveWhiteboardPath(contextRoot, params.flow);
+    const board = listWhiteboards(contextRoot).find((b) => b.slug === params.flow);
+    const role = board?.role ?? null;
+    const named = (new URL(req.url ?? '/', 'http://x').searchParams.get('screens') ?? '').split(',').map((k) => k.trim()).filter((k) => SCREEN_KEY_RE.test(k));
+    const c = role === 'flow' ? await designChanges(contextRoot, params.flow, named) : null;
+    sendJson(res, 200, { role, title: board?.name ?? params.flow, screens: c?.screens ?? [], source: c?.source ?? null });
+  } catch (err) {
+    sendWhiteboardError(res, err);
+  }
+}
+
+/** `POST /api/design/seen` `{flow, key, size}`: the owner has had this screen in front of him. */
+export async function handleDesignSeen(req: IncomingMessage, res: ServerResponse, _params: Record<string, string>, contextRoot: string): Promise<void> {
+  const body = await parseJsonBody(req);
+  const flow = typeof body?.flow === 'string' ? body.flow : '';
+  const key = typeof body?.key === 'string' ? body.key : '';
+  const size = body?.size === 'phone' || body?.size === 'tablet' || body?.size === 'desktop' ? body.size : undefined;
+  if (!flow || !SCREEN_KEY_RE.test(key)) { sendJson(res, 400, { error: 'invalid', message: 'Send {flow, key, size}.' }); return; }
+  try {
+    const ok = await markSeen(contextRoot, flow, key, size);
+    sendJson(res, ok ? 200 : 404, ok ? { ok: true } : { error: 'not_found', message: `no screen '${key}' in '${flow}'` });
   } catch (err) {
     sendWhiteboardError(res, err);
   }

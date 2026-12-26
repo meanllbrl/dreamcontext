@@ -7,6 +7,7 @@
  */
 import { closeSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
+import { SCREEN_KEY_RE } from '../whiteboards/design-shown.js';
 import { BOARD_SLUG_KEY, pngTextChunks, RENDER_KIND_KEY } from '../whiteboards/render-mark.js';
 
 /** A whiteboard slug, as the window reads it (`whiteboardPath` in SuperContainer.tsx). */
@@ -57,6 +58,29 @@ export function whiteboardOfExportPicture(head: Uint8Array, fileName: string, ex
   for (const m of base.matchAll(/-\d{2,}-/g)) candidates.push(base.slice(0, m.index));
   for (const slug of candidates) if (WHITEBOARD_SLUG_RE.test(slug) && exists(slug)) return slug;
   return null;
+}
+
+/**
+ * A design named with one of its screens (plan tasarimi-dogru-ac C1): `<flow>/<screen>`, the
+ * screen `master` or `master:variant`; or any spelling {@link whiteboardSlugOfBoardRef} reads, with
+ * no screen. Null: not a whiteboard's name. The one parser of `super open`, `present` and the embed.
+ */
+export function designRefOf(raw: string, contextDir = '_dream_context'): { slug: string; key: string | null } | null {
+  const slug = whiteboardSlugOfBoardRef(raw, contextDir);
+  if (slug) return { slug, key: null };
+  const ref = raw.trim();
+  const at = ref.indexOf('/');
+  if (at < 0) return null;
+  const flow = ref.slice(0, at);
+  const key = ref.slice(at + 1);
+  return WHITEBOARD_SLUG_RE.test(flow) && SCREEN_KEY_RE.test(key) ? { slug: flow, key } : null;
+}
+
+/** Refs of one or more boards, one row per board in the refs' order, its named screens beside it. */
+export function groupDesignRefs(refs: readonly { slug: string; key: string | null }[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const r of refs) out.set(r.slug, [...(out.get(r.slug) ?? []), ...(r.key ? [r.key] : [])]);
+  return out;
 }
 
 /** The first bytes of a project file (where a PNG keeps its text), or null: a symlink out of the

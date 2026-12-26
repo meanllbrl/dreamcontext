@@ -1,4 +1,6 @@
 import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { CardScreen, DesignCardProps } from '../../pages/design/DesignCard';
+import { DesignMarkTag } from '../../pages/design/ScreenStage';
 import { useI18n } from '../../context/I18nContext';
 import { agentFileUrl, THUMB_SMALL } from '../../api/client';
 import { DocumentReader } from '../appLink/DocumentReader';
@@ -121,8 +123,8 @@ function thumbOf(vault: string | null, session: string, c: ChatPanelCard): React
 }
 
 // zoomBridge: a report posts the pinch that starts inside its frame, so the viewer can zoom it.
-const defaultSlide = (c: ChatPanelCard) => (
-  <DocumentReader path={c.path} onOpen={() => undefined} onClose={() => undefined} embedded fill hostFileActions zoomBridge={c.kind === 'html'} />
+const defaultSlide = (c: ChatPanelCard, phone?: DesignCardProps['phone']) => (
+  <DocumentReader path={c.path} onOpen={() => undefined} onClose={() => undefined} embedded fill hostFileActions zoomBridge={c.kind === 'html'} shown={c} phone={phone} />
 );
 
 /** The kinds the viewer zooms itself (owner 2026-12-16: a fix never takes a capability away). A PDF
@@ -140,7 +142,7 @@ export interface PhonePresentProps {
   onPair: (pair: boolean) => void;
   onClose: () => void;
   /** Tests draw a stand-in for the reader (it needs the window's API and query client). */
-  renderSlide?: (c: ChatPanelCard) => ReactNode;
+  renderSlide?: (c: ChatPanelCard, phone?: DesignCardProps['phone']) => ReactNode;
   /** Tests say whether the phone can share files; the window's navigator otherwise. */
   shareable?: boolean;
 }
@@ -159,6 +161,12 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
   const shownKind = p.cards[at]?.kind;
   const zoomable = paged && !!shownKind && ZOOMED_KINDS.has(shownKind);
   const shownPath = p.cards[at]?.path;
+  // A design names its own screen here ("1 of 3 · Changed") and puts its Comment button in the bar.
+  const [bar, setBar] = useState<HTMLElement | null>(null);
+  const [screen, setScreen] = useState<{ path: string; s: CardScreen } | null>(null);
+  const design = layout === 'compare' ? undefined : p.cards[at]?.design;
+  const now = design && screen?.path === shownPath ? screen.s : null;
+  const designPhone = useMemo(() => (design && shownPath ? { bar, onScreen: (s: CardScreen) => setScreen({ path: shownPath, s }) } : undefined), [!!design, shownPath, bar]); // eslint-disable-line react-hooks/exhaustive-deps
   const canShare = shareable ?? canShareFiles(typeof navigator !== 'undefined' ? (navigator as ShareNav) : undefined);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -325,6 +333,9 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
       if (mode === null) {
         if (Math.abs(dx) < PAGE_SLOP_PX && Math.abs(dy) < PAGE_SLOP_PX) return;
         const sideways = Math.abs(dx) > Math.abs(dy);
+        // A design screen scrolls inside its frame, which no scroller here shows, and a long press on it draws a region.
+        const on = target instanceof Element ? target : null;
+        if (on?.closest('[data-own-drag]') || (!sideways && on?.closest('[data-scrolled]'))) { tracking = false; return; }
         if (sideways && live.current.n >= 2 && !scrollsSideways(target, dx)) mode = 'x';
         else if (!sideways && dy > 0 && (!scroller || scroller.scrollTop <= 0)) mode = 'y';
         else { tracking = false; return; }
@@ -415,10 +426,18 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
       <div className="pg-present-bar">
         <GlassButton icon="close" label={t('phone.present.close')} onClick={onClose} testId="present-close" />
         <span className="pg-present-title">
-          <span className="pg-present-name" title={name} data-testid="phone-present-name">{name}</span>
-          {n >= 2 && <span className="pg-present-count" data-testid="phone-present-count">{count}</span>}
+          <span className="pg-present-name" title={now?.title ?? name} data-testid="phone-present-name">{now?.title ?? name}</span>
+          {now && (
+            <span className="pg-present-count pg-present-screen" data-testid="phone-present-screen">
+              {t('phone.present.count').replace('{n}', String(now.at + 1)).replace('{m}', String(now.n))}
+              {now.mark && <DesignMarkTag mark={now.mark} />}
+            </span>
+          )}
+          {!now && n >= 2 && <span className="pg-present-count" data-testid="phone-present-count">{count}</span>}
         </span>
-        {canShare
+        {design
+          ? <span ref={setBar} className="pg-present-comment" />
+          : canShare
           ? <GlassButton icon="share" label={t('phone.present.share')} testId="phone-present-share"
               onClick={() => { const c = p.cards[at]; if (c) void shareCard(vault, session, c); }} />
           : <span className="pg-present-bar-gap" aria-hidden="true" />}
@@ -430,7 +449,7 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
             ? pages.map(({ card: c, place }) => (place === 0
               ? (
                 <section key={c.path} className="pg-present-slide chat-panel-slide" data-testid="chat-panel-slide" data-path={c.path} aria-label={c.title}>
-                  {renderSlide(c)}
+                  {renderSlide(c, c.path === shownPath ? designPhone : undefined)}
                 </section>
               ) : (
                 // A neighbour waits beside the page, drawn (so it is there when the finger brings it), never focusable.
