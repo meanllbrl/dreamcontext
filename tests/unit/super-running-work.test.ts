@@ -3,8 +3,8 @@
  * waited; its Agenda and Stage on the phone showed none).
  *  - a child whose check waits in the machine's line, or whose background work runs after its turn;
  *  - a thread run of the member, and the message waiting behind it, in this project only;
- *  - a post's message in the member's own queue: running in its turn, else behind what runs;
- *  - his own chat message, once the member has worked on it for a while;
+ *  - a job in the member's own queue, open until it is closed; one not handed over yet waits;
+ *  - his own chat message, open until it is answered;
  *  - the window's view and the phone's digest carry the same rows; a main record only its children;
  *  - the phone draws them, a member's as main's, and the number counts none of them.
  */
@@ -22,7 +22,7 @@ const { _resetChatRegistry, noteHeavyStep, registerChat } = await import('../../
 const { runningShape, runningWork, setMemberRunSource, setWaitingPidsForTest } = await import('../../src/lib/super/running-work.js');
 const { digestSentKey, superDigestFor, superDigestFrame } = await import('../../src/lib/super/phone-mirror.js');
 const { superView } = await import('../../src/lib/super/inbox.js');
-const { resetMemberWork, setTurnWork, wireMemberWork } = await import('../../src/lib/super/member-work.js');
+const { resetMemberWork, wireMemberWork } = await import('../../src/lib/super/member-work.js');
 const { emptySuperState } = await import('../../src/lib/super/types.js');
 const { memberRuns } = await import('../../src/server/member-runs.js');
 const { __clearJobsForTest, __seedJobForTest } = await import('../../src/server/automation-job.js');
@@ -39,8 +39,8 @@ const KID = 'kid-1';
 let root: string;
 let home: string;
 const realHome = process.env.HOME;
-/** What the bridge or the pump says of a turn it opened (the whole way: super-member-work.test.ts). */
-const on = (...refs: string[]) => setTurnWork(SUP, { own: refs });
+/** The jobs open when a task starts, as inbox.ts reads them (the whole way: super-member-work.test.ts). */
+let open: string[] = [];
 
 const rec = (over: Partial<SuperState> = {}): SuperState => ({
   ...emptySuperState(), session: SUP, enabled: true, member: 'rota',
@@ -72,7 +72,8 @@ beforeEach(() => {
   __clearJobsForTest();
   setMemberRunSource(null);
   resetMemberWork();
-  wireMemberWork();
+  open = [];
+  wireMemberWork((_session, tell) => tell(open));
   setWaitingPidsForTest(() => new Set());
 });
 afterEach(() => {
@@ -104,48 +105,45 @@ describe('a child', () => {
 describe('a member: its messages and its own turn', () => {
   const job = (id: string, over: object) => ({ id, sessionId: SUP, kind: 'thread-job', state: 'pending', createdAt: NOW - 1000, text: 'fenced', owner: { own: `Words ${id}` }, ...over });
 
-  it('the message its turn carries runs; the next one waits behind it, by his words', () => {
-    chat(SUP, 'super').userSent('x');
-    on('item:q1');
-    const rows = runningWork(root, rec({ children: {}, queue: [job('q1', { state: 'delivered', batch: 'b1', createdAt: NOW - 9000 }), job('q2', {}), job('q0', { state: 'delivered', batch: 'b0' }), job('q3', { state: 'done' })] as never }));
+  it('what it was handed is open until it is closed; the next message waits behind the one open job', () => {
+    const q1 = job('q1', { state: 'delivered', batch: 'b1', createdAt: NOW - 9000 });
+    const rows = runningWork(root, rec({ children: {}, queue: [q1, job('q2', {}), job('q3', { state: 'done' })] as never }));
     expect(rows).toEqual([
       { key: 'msg:q2', kind: 'message', title: 'Words q2', startedAt: NOW - 1000, step: 'waits', behind: 'Words q1' },
       { key: 'msg:q1', kind: 'message', title: 'Words q1', startedAt: NOW - 9000 },
     ]);
+    // Two open: which one it waits for is not known, so none is named.
+    const two = runningWork(root, rec({ children: {}, queue: [q1, job('q2', {}), job('q0', { kind: 'request', state: 'delivered' })] as never }));
+    expect(two.map((r) => [r.key, r.behind]).sort()).toEqual([['msg:q0', undefined], ['msg:q1', undefined], ['msg:q2', undefined]]);
   });
 
-  it('his chat message is a row after half a minute of work, never over an event turn or an idle chat', () => {
-    const h = chat(SUP, 'super');
-    const s = rec({ children: {}, owed: [{ id: 'd1', kind: 'msg', ref: 'abc123', seq: 1, at: NOW, gist: 'Make the list bigger', nudges: 0 }] as never });
-    expect(runningWork(root, s, NOW + 60_000)).toEqual([]);
-    h.userSent('x');
-    on('msg:abc123');
-    expect(runningWork(root, s, NOW + 5_000)).toEqual([]);
-    expect(runningWork(root, s, NOW + 60_000)).toMatchObject([{ key: 'turn:d1', kind: 'turn', title: 'Make the list bigger' }]);
-    h.observe({ type: 'result' });
-    expect(runningWork(root, s, NOW + 60_000)).toEqual([]);
-    h.userSent('an event turn');
-    on();
-    expect(runningWork(root, s, NOW + 60_000)).toEqual([]);
+  it('his chat message is a row after half a minute, until it is answered; somebody else\'s is none', () => {
+    const d = { id: 'd1', kind: 'msg', ref: 'abc123', seq: 1, at: NOW, gist: 'Make the list bigger', nudges: 0 };
+    const at = (o: object, now: number) => runningWork(root, rec({ children: {}, owed: [{ ...d, ...o }] as never }), now);
+    expect(at({}, NOW + 5_000)).toEqual([]);
+    expect(at({}, NOW + 60_000)).toMatchObject([{ key: 'turn:d1', kind: 'turn', title: 'Make the list bigger' }]);
+    expect(at({ closed: { at: NOW, by: 'mark' } }, NOW + 60_000)).toEqual([]);
+    expect(at({ others: true }, NOW + 60_000)).toEqual([]);
   });
 
-  it('its turn ended and its own background work runs: the work stays a row with its step, and what waits says behind it', () => {
+  it('a task started with one job open is that job\'s step; with its job closed it is a row under its own name', () => {
     const h = chat(SUP, 'super');
     h.userSent('x');
-    on('item:q1', 'msg:abc123');
-    h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b0', task_type: 'local_bash', description: 'npm test' }] });
+    open = ['msg:q1'];
+    const tasks = (...ids: string[]) => h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: ids.map((id) => ({ task_id: id, task_type: 'local_bash', description: `npm test ${id}` })) });
+    tasks('b0');
     h.observe({ type: 'result' });
-    const queue = [job('q1', { kind: 'request', state: 'delivered', batch: 'b0' }), job('q2', {})] as never;
-    expect(runningWork(root, rec({ children: {}, queue }))).toMatchObject([{ key: 'msg:q1', step: 'background' }, { key: 'msg:q2', step: 'waits', behind: 'Words q1' }]);
-    noteHeavyStep(SUP, { at: Date.now(), what: 'npm test', pid: 77 });
+    const q = (state: string) => rec({ children: {}, queue: [job('q1', { kind: 'request', state })] as never });
+    expect(runningWork(root, q('delivered'))).toMatchObject([{ key: 'msg:q1', step: 'background' }]);
+    noteHeavyStep(SUP, { at: Date.now(), what: 'npm test', pid: 77, shells: [['x']] });
     setWaitingPidsForTest(() => new Set([77]));
-    expect(runningWork(root, rec({ children: {}, queue }))[0].step).toBe('queue');
-    const owed = [{ id: 'd1', kind: 'msg', ref: 'abc123', seq: 1, at: NOW - 60_000, gist: 'Make the list bigger', nudges: 0, closed: { at: NOW, by: 'mark' } }] as never;
-    expect(runningWork(root, rec({ children: {}, owed }))).toMatchObject([{ key: 'turn:d1', step: 'queue' }]);
-    h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
-    // Ended, its result not read yet: still there. No turn ever came to read it: not for ever.
-    expect(runningWork(root, rec({ children: {}, owed, queue })).map((r) => r.key).sort()).toEqual(['msg:q1', 'msg:q2', 'turn:d1']);
-    expect(runningWork(root, rec({ children: {}, owed, queue }), Date.now() + 200_000).map((r) => r.key)).toEqual(['msg:q2']);
+    expect(runningWork(root, q('delivered'))).toMatchObject([{ key: 'msg:q1', step: 'queue' }]);
+    expect(runningWork(root, q('done'))).toMatchObject([{ key: 'task:b0', kind: 'run', title: 'npm test b0', step: 'queue' }]);
+    open = ['msg:q1', 'msg:q2'];
+    tasks('b0', 'b1');
+    expect(runningWork(root, q('delivered')).map((r) => [r.key, r.title]).sort()).toEqual([['msg:q1', 'Words q1'], ['task:b1', 'npm test b1']]);
+    tasks();
+    expect(runningWork(root, q('done'))).toEqual([]);
   });
 
   it('main\'s own record lists its children only', () => {

@@ -1,6 +1,7 @@
 /**
- * A member carries several jobs at once, and each stays on its Agenda as long as it runs
- * (src/lib/super/member-work.ts). Everything here goes the real way: main's `team ask`, a post
+ * A member carries several jobs at once. Its Agenda shows each open one until it is closed or
+ * answered, and each background task of its own: under the one job that was open when it started,
+ * else under its own name (src/lib/super/member-work.ts, running-work.ts). Everything here goes the real way: main's `team ask`, a post
  * handed over, the member's own pump, his message as the chat bridge records it, the CLI's own
  * roster frames. Nothing says from outside what the member works on.
  */
@@ -22,10 +23,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { _resetChatRegistry, noteHeavyStep, registerChat, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
 import { emptySuperState, msgRef } from '../../src/lib/super/types.js';
-import { noteMadeFor, resetMemberWork, turnWorkOf } from '../../src/lib/super/member-work.js';
+import { resetMemberWork } from '../../src/lib/super/member-work.js';
 import { TURN_ROW_MS, runningWork, setWaitingPidsForTest } from '../../src/lib/super/running-work.js';
 import {
-  _resetSuperInbox, _superInboxDrained, answerThreadJob, attachSuperInbox, enqueueThreadJob, noteSuperOwnerMsg, pumpSuper, setMemberGateForTest, superOwnerOwes, superOwnerSpoke, superSaid, superTurnEnded, wireSuperInbox, writeSuper,
+  _resetSuperInbox, _superInboxDrained, answerThreadJob, attachSuperInbox, enqueueThreadJob, noteSuperOwnerMsg, setMemberGateForTest, startSuperInbox, superOwnerOwes, superOwnerSpoke, superSaid, superTurnEnded, wireSuperInbox, writeSuper,
   type SuperInbox,
 } from '../../src/lib/super/inbox.js';
 import { mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
@@ -54,7 +55,7 @@ async function verb(sessionId: string, name: string, body: Record<string, unknow
 }
 const rota = () => readSuperState(root, 'm:rota');
 /** The rows half a minute on (a chat message is one only then): `[his words, step, behind]`, by words. */
-const rows = async () => runningWork(root, await rota(), Date.now() + TURN_ROW_MS + 1000)
+const rows = async () => (await _superInboxDrained(), runningWork(root, await rota(), Date.now() + TURN_ROW_MS + 1000))
   .map((r) => [r.title, r.step, ...(r.behind ? [r.behind] : [])]).sort((a, b) => (`${a[0]}` < `${b[0]}` ? -1 : 1));
 
 const roster = () => h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: shells.map((id) => ({ task_id: id, task_type: 'local_bash', description: labels[id] ?? `npm test ${id}` })) });
@@ -96,6 +97,24 @@ async function he(text: string, midTurn = false) {
 }
 const answers = (text: string) => superSaid(session, `<!-- re:${msgRef(text)} -->\nHere is the answer.`);
 
+/** The member's chat and its window's inbox, at rest. */
+function openChat() {
+  h = registerChat({ sessionId: session, conversationId: null, vault: 'acme', mode: 'super' });
+  h.userSent('');
+  h.observe({ type: 'result' });
+  attachSuperInbox({ id: 'in-1', sessionId: session, attached: () => true, idle: () => true, deliver: async (text) => { h.userSent(text); delivered.push(text); return true; } } as SuperInbox);
+}
+/** The server starts again: its memory and the member's tasks are gone, the record on disk stays. */
+async function restartServer() {
+  await _superInboxDrained();
+  _resetSuperInbox();
+  _resetChatRegistry();
+  resetSuperIndex();
+  shells = [];
+  await startSuperInbox([root]);
+  openChat();
+}
+
 beforeEach(async () => {
   setTeamAskRouteForTest('request');
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'super-member-work-')));
@@ -117,324 +136,198 @@ beforeEach(async () => {
   // Main's job gives the member its session; its own inbox takes it as a turn.
   await askRota(JOB);
   session = (await rota()).session as string;
-  h = registerChat({ sessionId: session, conversationId: null, vault: 'acme', mode: 'super' });
-  h.userSent('');
-  h.observe({ type: 'result' });
-  attachSuperInbox({ id: 'in-1', sessionId: session, attached: () => true, idle: () => true, deliver: async (text) => { h.userSent(text); delivered.push(text); return true; } } as SuperInbox);
+  openChat();
   await arrived(0);
 });
 afterEach(async () => {
   await _superInboxDrained();
   setTeamAskRouteForTest(null);
   setMemberGateForTest(null);
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
-describe('a job whose test runs stays on the list, whatever reaches the member next', () => {
-  it('he asks "How is it going?": the job stays through his turn, after it, and in the wake turn', async () => {
-    expect(await rows()).toEqual([[JOB, undefined]]);
-    start('b1');
-    await endTurn();
-    expect(await rows()).toEqual([[JOB, 'background']]);
-    await he('How is it going?');
-    expect(await rows()).toEqual([[JOB, 'background'], ['How is it going?', undefined]]);
-    await answers('How is it going?');
-    await endTurn();
-    // Answered, and nothing runs for it: only the job.
-    expect(await rows()).toEqual([[JOB, 'background']]);
-    close('b1');
-    wake();
-    expect(await rows()).toEqual([[JOB, undefined]]);
-    await endTurn();
-    expect(await rows()).toEqual([]);
-  });
+const handBack = (words: string) => writeSuper(root, 'm:rota', (s) => { for (const q of s.queue) if ((q.kind === 'request' || q.kind === 'thread-job') && [q.brief, q.owner?.own, q.text].includes(words)) { q.state = 'done'; q.doneAt = Date.now(); } });
 
-  it('a second job arrives: both are rows and a third waits behind; the second closing leaves the first', async () => {
+describe('open jobs and what waits behind them', () => {
+  it('a second job arrives: both are rows, and what waits names a job only when one is open', async () => {
     start('b1');
     await endTurn();
+    const wait = 'q-wait-00000001';
+    const queueOne = () => writeSuper(root, 'm:rota', (s) => { s.queue.push({ id: wait, sessionId: session, kind: 'thread-job', state: 'pending', createdAt: Date.now(), thread: { ref: 'acme:rota:2026-12-26T09:01:00.000Z', handoff: 'hw', intent: 'job' }, text: 'And a filter' }); });
+    const drop = () => writeSuper(root, 'm:rota', (s) => { s.queue = s.queue.filter((q) => q.id !== wait); });
+    await queueOne();
+    expect(await rows()).toEqual([['And a filter', 'waits', JOB], [JOB, 'background']]);
+    await drop();
     await post('Add Show more');
-    start('b2');
-    const third = 'q-wait-00000001';
-    await writeSuper(root, 'm:rota', (s) => { s.queue.push({ id: third, sessionId: session, kind: 'thread-job', state: 'pending', createdAt: Date.now(), thread: { ref: 'acme:rota:2026-12-26T09:01:00.000Z', handoff: 'hw', intent: 'job' }, text: 'And a filter' }); });
-    expect(await rows()).toEqual([['Add Show more', undefined], ['And a filter', 'waits', 'Add Show more'], [JOB, 'background']]);
-    await writeSuper(root, 'm:rota', (s) => { s.queue = s.queue.filter((q) => q.id !== third); });
-    // It answers under the post while that job's test runs: answered is not finished.
-    await answerThreadJob(root, 'm:rota', REF);
-    await endTurn();
-    expect(await rows()).toEqual([['Add Show more', 'background'], [JOB, 'background']]);
-    close('b2');
-    // Ended, and its result not read yet.
-    expect(await rows()).toEqual([['Add Show more', 'background'], [JOB, 'background']]);
-    wake();
-    await endTurn();
-    expect(await rows()).toEqual([[JOB, 'background']]);
-    // The first job's own wake is about the first job.
-    close('b1');
-    wake();
-    expect(await rows()).toEqual([[JOB, undefined]]);
+    await queueOne();
+    expect(await rows()).toEqual([['Add Show more', undefined], ['And a filter', 'waits'], [JOB, 'background']]);
   });
 
-  it('the step in line is said on the job it belongs to', async () => {
+  it('a message that still waits is not open: a test started meanwhile is the running job\'s', async () => {
+    await writeSuper(root, 'm:rota', (s) => { s.queue.push({ id: 'q-wait-00000002', sessionId: session, kind: 'thread-job', state: 'pending', createdAt: Date.now(), thread: { ref: REF, handoff: 'hw', intent: 'job' }, text: 'And a filter' }); });
+    start('b1');
+    expect(await rows()).toEqual([['And a filter', 'waits', JOB], [JOB, 'background']]);
+  });
+
+  it('the step in line is said on the job, or on the test, it belongs to', async () => {
     start('b1');
     await endTurn();
     await post('Add Show more');
     h.observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'dreamcontext builder heavy -- npm test', run_in_background: true } }] } });
-    start('b2');
+    start('b2', 'Test Show more');
     h.observe({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'Command running in background with ID: b2. Output is being written to: /nowhere/b2.output' }] } });
-    await endTurn();
     noteHeavyStep(session, { at: Date.now(), what: 'npm test', pid: 77, shells: [['zsh -c dreamcontext builder heavy -- npm test']] });
     setWaitingPidsForTest(() => new Set([77]));
-    expect(await rows()).toEqual([['Add Show more', 'queue'], [JOB, 'background']]);
+    expect(await rows()).toEqual([['Add Show more', undefined], [JOB, 'background'], ['Test Show more', 'queue']]);
+    close('b1');
+    noteHeavyStep(session, { at: Date.now(), what: 'npm test', pid: 77, shells: [['zsh -c dreamcontext builder heavy -- npm test']] });
+    await handBack(JOB);
+    start('b3', 'dreamcontext builder heavy -- npx vitest');
+    noteHeavyStep(session, { at: Date.now(), what: 'npm test', pid: 77, shells: [['a'], ['b']] });
+    expect(await rows()).toEqual([['Add Show more', 'queue'], ['Test Show more', 'queue']]);
   });
 
-  it('handed back with its test still running it stays; cancelled it is none', async () => {
+  it('a job main took back is no row; its test, still running, is one of its own', async () => {
     const id = (await rota()).queue.find((q) => q.kind === 'request')?.id as string;
     start('b1');
-    await writeSuper(root, 'm:rota', (s) => { const q = s.queue.find((x) => x.id === id); if (q) { q.state = 'done'; q.doneAt = Date.now(); } });
     await endTurn();
-    expect(await rows()).toEqual([[JOB, 'background']]);
     await writeSuper(root, 'm:rota', (s) => { s.queue.push({ id: 'q-cancel-0000001', sessionId: session, kind: 'reply', state: 'done', createdAt: Date.now(), workOrigin: `main:${id}`, cancels: true, text: 'stop' }); });
+    expect(await rows()).toEqual([['npm test b1', 'background']]);
+  });
+
+  it('a server left running is no work; a chat that is gone runs no test, its open job stays', async () => {
+    start('dev', 'Start dev server');
+    await endTurn();
+    expect(await rows()).toEqual([[JOB, undefined]]);
+    start('b1');
+    await handBack(JOB);
+    expect(await rows()).toEqual([['npm test b1', 'background']]);
+    h.exited();
     expect(await rows()).toEqual([]);
   });
 });
 
 /**
- * One rule, in every order: a job is on the list from its test's start until that test ended and
- * its result was read. `J` is the job, `Q` / `R` his questions, `P` / `S` more jobs; `~` = its turn is
- * over and its work still runs or its result still waits. Each order runs twice: the job still
- * open, and the job already handed back, where only the rule keeps it on the list.
+ * One rule, in every order. `J` is main's job, `P` / `S` more jobs, `Q` / `R` his chat messages:
+ * each a row from the moment it is handed over until it is closed or answered. `~` = a test runs
+ * for it. `[t2]` = a test under its own name: when it started no job or several were open, or its
+ * job closed since.
  */
 const Q = 'How is it going?';
 const R = 'Is it nearly done?';
 const P = 'Add Show more';
 const S = 'Fix the filter';
 const NAMES: Record<string, string> = { J: JOB, Q, R, P, S };
-const handBack = (words: string) => writeSuper(root, 'm:rota', (s) => { for (const q of s.queue) if ((q.kind === 'request' || q.kind === 'thread-job') && [q.brief, q.owner?.own, q.text].includes(words)) { q.state = 'done'; q.doneAt = Date.now(); } });
-const STEPS: Record<string, () => unknown> = {
-  'test starts': () => start('t1'),
-  'test ends': () => close('t1'),
-  'test restarts': () => start('t2'),
-  'second test ends': () => close('t2'),
-  'member stops the test': () => stop('t1'),
+const STEPS = {
+  't1 starts': () => start('t1'), 't1 ends': () => close('t1'),
+  't2 starts': () => start('t2'), 't2 ends': () => close('t2'),
+  't3 starts': () => start('t3'), 't3 ends': () => close('t3'),
+  // Two tests nothing but their ids tells apart.
+  'same words 1 starts': () => start('t1', 'Run tests'), 'same words 2 starts': () => start('t2', 'Run tests'), 'same words 3 starts': () => start('t3', 'Run tests'),
+  'member stops t1': () => stop('t1'),
   'turn ends': () => endTurn(),
   'wake': () => wake(),
-  'he asks Q': () => he(Q),
-  'he asks R': () => he(R),
-  'he writes Q into the turn': () => he(Q, true),
-  'Q answered': () => answers(Q),
-  'R answered': () => answers(R),
-  'P arrives': () => post(P),
+  'usage limit': async () => { h.markLimited(); await endTurn(); },
+  'continue': () => { h.userSent('continue'); superOwnerSpoke(session, Date.now(), [], [], false, false, 'continue'); },
+  'server restarts': () => restartServer(),
+  'Q': () => he(Q), 'R': () => he(R),
+  'Q into the turn': () => he(Q, true),
+  'Q answered': () => answers(Q), 'R answered': () => answers(R),
+  'P': () => post(P), 'S': () => post(S, 'acme:rota:2026-12-26T09:05:00.000Z'),
   'P answered': () => answerThreadJob(root, 'm:rota', REF),
-  'S arrives': () => post(S, 'acme:rota:2026-12-26T09:05:00.000Z'),
-  'third test starts': () => start('t3'),
-  'third test ends': () => close('t3'),
-  'J test A starts': () => start('t1', 'npx vitest run a'),
-  'P test B starts': () => start('t2', 'npx vitest run b'),
-  'test A runs again': () => start('t3', 'npx vitest run a'),
-  'test B runs again': () => start('t4', 'npx vitest run b'),
-  'fourth test ends': () => close('t4'),
-  'J handed back': () => handBack(JOB),
-  'P handed back': () => handBack(P),
-  'S handed back': () => handBack(S),
-};
-/** `ifOpen`: the rows when the job is still open and that differs. */
-type Order = [name: string, steps: Array<[step: keyof typeof STEPS & string, rows: string, ifOpen?: string]>];
-/** J's test and P's test run at once; P is already handed back. */
-const sideBySide = (first: string, second: string): Order[1] => [
-  [first, 'J'], ['turn ends', 'J~'], ['P arrives', 'J~ P'], [second, 'J~ P'], ['P handed back', 'J~ P'], ['turn ends', 'J~ P~'],
-];
-const SIDE_BY_SIDE = sideBySide('test starts', 'test restarts');
-const NAMED_SIDE_BY_SIDE = sideBySide('J test A starts', 'P test B starts');
+  'J closed': () => handBack(JOB), 'P closed': () => handBack(P), 'S closed': () => handBack(S),
+} satisfies Record<string, () => unknown>;
+type Order = [name: string, steps: Array<[step: keyof typeof STEPS, rows: string]>];
 const ORDERS: Order[] = [
-  // At its end an open job nobody closed is reminded of (`event=nudge`): a turn about it again.
-  ['ends while idle, read in its own turn, restarted there', [
-    ['test starts', 'J'], ['turn ends', 'J~'], ['test ends', 'J~'], ['wake', 'J'], ['test restarts', 'J'], ['turn ends', 'J~'],
-    ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '', 'J']]],
-  ['question, end, restart (all in the turn of his question)', [
-    ['test starts', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['test ends', 'J Q'], ['test restarts', 'J Q'], ['Q answered', 'J'], ['turn ends', 'J~'],
-    ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
-  ['question answered first, then end, then restart', [
-    ['test starts', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['Q answered', 'J~ Q'], ['test ends', 'J'], ['test restarts', 'J'], ['turn ends', 'J~'],
-    ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
-  ['question, restart, end (the new test starts before the old one ends)', [
-    ['test starts', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['test restarts', 'J~ Q'], ['test ends', 'J Q'], ['Q answered', 'J'], ['turn ends', 'J~'],
-    ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
-  ['end, question, restart (his question opens the turn that reads the result)', [
-    ['test starts', 'J'], ['turn ends', 'J~'], ['test ends', 'J~'], ['he asks Q', 'J Q'], ['test restarts', 'J Q'], ['Q answered', 'J'], ['turn ends', 'J~'],
-    ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
-  ['end, restart, question', [
-    ['test starts', 'J'], ['turn ends', 'J~'], ['test ends', 'J~'], ['wake', 'J'], ['test restarts', 'J'], ['turn ends', 'J~'],
-    ['he asks Q', 'J~ Q'], ['Q answered', 'J~ Q'], ['turn ends', 'J~'], ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
-  ['restart, end, question', [
-    ['test starts', 'J'], ['test restarts', 'J'], ['test ends', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['Q answered', 'J~ Q'], ['turn ends', 'J~'],
-    ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
+  ['one job: its test ends, is read, runs again; open until it is closed', [
+    ['t1 starts', 'J~'], ['turn ends', 'J~'], ['t1 ends', 'J'], ['wake', 'J'], ['t2 starts', 'J~'], ['turn ends', 'J~'], ['t2 ends', 'J'], ['wake', 'J'], ['J closed', ''], ['turn ends', '']]],
+  ['the new test starts before the old one ends', [
+    ['t1 starts', 'J~'], ['t2 starts', 'J~'], ['t1 ends', 'J~'], ['turn ends', 'J~'], ['t2 ends', 'J']]],
+  ['a question comes between, the test starts again before it is answered', [
+    ['t1 starts', 'J~'], ['turn ends', 'J~'], ['Q', 'J~ Q'], ['t1 ends', 'J Q'], ['t2 starts', 'J Q [t2]'], ['Q answered', 'J [t2]'], ['turn ends', 'J [t2]'], ['t2 ends', 'J']]],
+  ['the same, after it is answered', [
+    ['t1 starts', 'J~'], ['turn ends', 'J~'], ['Q', 'J~ Q'], ['Q answered', 'J~'], ['t1 ends', 'J'], ['t2 starts', 'J~'], ['turn ends', 'J~'], ['t2 ends', 'J']]],
+  ['the same, the new test starts while the old one runs', [
+    ['t1 starts', 'J~'], ['turn ends', 'J~'], ['Q', 'J~ Q'], ['t2 starts', 'J~ Q [t2]'], ['t1 ends', 'J Q [t2]'], ['Q answered', 'J [t2]'], ['turn ends', 'J [t2]'], ['t2 ends', 'J']]],
+  ['the test ended before he asks', [
+    ['t1 starts', 'J~'], ['turn ends', 'J~'], ['t1 ends', 'J'], ['Q', 'J Q'], ['t2 starts', 'J Q [t2]'], ['Q answered', 'J [t2]'], ['turn ends', 'J [t2]'], ['t2 ends', 'J']]],
+  ['the question comes after the restart', [
+    ['t1 starts', 'J~'], ['t1 ends', 'J'], ['t2 starts', 'J~'], ['turn ends', 'J~'], ['Q', 'J~ Q'], ['Q answered', 'J~'], ['turn ends', 'J~'], ['t2 ends', 'J']]],
   ['the member stops the test in the turn of his question and starts it again', [
-    ['test starts', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['member stops the test', 'J Q'], ['test restarts', 'J Q'], ['Q answered', 'J'], ['turn ends', 'J~'],
-    ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
+    ['t1 starts', 'J~'], ['turn ends', 'J~'], ['Q', 'J~ Q'], ['member stops t1', 'J Q'], ['t2 starts', 'J Q [t2]'], ['Q answered', 'J [t2]'], ['t2 ends', 'J']]],
   ['his question is written into the running turn', [
-    ['test starts', 'J'], ['he writes Q into the turn', 'J Q'], ['test ends', 'J Q'], ['test restarts', 'J Q'], ['Q answered', 'J'], ['turn ends', 'J~'],
-    ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
-  ['two questions, the test ends in the second', [
-    ['test starts', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['Q answered', 'J~ Q'], ['turn ends', 'J~'], ['he asks R', 'J~ R'], ['test ends', 'J R'],
-    ['test restarts', 'J R'], ['R answered', 'J'], ['turn ends', 'J~'], ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
-  ['the test ends in the turn of a second job and is started again there', [
-    ['test starts', 'J'], ['turn ends', 'J~'], ['P arrives', 'J~ P'], ['test ends', 'J P'], ['test restarts', 'J P'], ['P answered', 'J P'], ['turn ends', 'P~', 'J~ P~'],
-    ['second test ends', 'P~', 'J~ P~'], ['wake', 'P', 'J P'], ['turn ends', '']]],
-  ['the test ends in his turn and nothing is started again: read there', [
-    ['test starts', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['test ends', 'J Q'], ['Q answered', 'J'], ['turn ends', ''], ['wake', 'J'], ['turn ends', '']]],
-  ['three jobs end one after the other, each test read in its own turn: the list is empty', [
-    ['test starts', 'J'], ['test ends', 'J'], ['J handed back', 'J'], ['turn ends', ''],
-    ['P arrives', 'P'], ['test restarts', 'P'], ['second test ends', 'P'], ['P handed back', 'P'], ['turn ends', ''],
-    ['S arrives', 'S'], ['third test starts', 'S'], ['third test ends', 'S'], ['S handed back', 'S'], ['turn ends', '']]],
-  ['three jobs end one after the other, each test ends while idle: the list is empty', [
-    ['test starts', 'J'], ['J handed back', 'J'], ['turn ends', 'J~'], ['test ends', 'J~'], ['P arrives', 'J P'], ['test restarts', 'J P'], ['P handed back', 'J P'],
-    ['turn ends', 'P~'], ['second test ends', 'P~'], ['S arrives', 'P S'], ['third test starts', 'P S'], ['S handed back', 'P S'], ['turn ends', 'S~'],
-    ['third test ends', 'S~'], ['wake', 'S'], ['turn ends', '']]],
-  ['one ends, the next one starts its own test: one row', [
-    ['test starts', 'J'], ['test ends', 'J'], ['J handed back', 'J'], ['turn ends', ''], ['P arrives', 'P'], ['test restarts', 'P'], ['turn ends', 'P~'],
-    ['second test ends', 'P~'], ['wake', 'P'], ['P handed back', 'P'], ['turn ends', '']]],
-  ['one ends and he asks something else: only his question', [
-    ['test starts', 'J'], ['test ends', 'J'], ['J handed back', 'J'], ['turn ends', ''], ['he asks Q', 'Q'], ['Q answered', 'Q'], ['turn ends', '']]],
-  ['in one turn one test ends and the other stays open', [
-    ['test starts', 'J'], ['test restarts', 'J'], ['test ends', 'J'], ['J handed back', 'J'], ['turn ends', 'J~'], ['P arrives', 'J~ P'], ['P handed back', 'J~ P'], ['turn ends', 'J~'],
-    ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
-  ['a second job\'s test ends in its turn while the first one\'s stays open', [
-    ['test starts', 'J'], ['J handed back', 'J'], ['turn ends', 'J~'], ['P arrives', 'J~ P'], ['test restarts', 'J~ P'], ['second test ends', 'J~ P'], ['P handed back', 'J~ P'], ['turn ends', 'J~'],
-    ['test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
-  ['two tests side by side: J\'s starts again in its wake turn, then P\'s ends there', [
-    ...SIDE_BY_SIDE, ['test ends', 'J~ P~'], ['wake', 'J P~'], ['third test starts', 'J P~'], ['second test ends', 'J P'], ['turn ends', 'J~'],
-    ['S arrives', 'J~ S'], ['S handed back', 'J~ S'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['Q answered', 'J~ Q'], ['turn ends', 'J~'],
-    ['third test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
-  ['the same in the turn of his question', [
-    ...SIDE_BY_SIDE, ['he asks Q', 'J~ P~ Q'], ['test ends', 'J P~ Q'], ['third test starts', 'J P~ Q'], ['second test ends', 'J P Q'], ['Q answered', 'J P'], ['turn ends', 'J~'],
-    ['third test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
-  ['P\'s test ends in J\'s wake turn before J\'s starts again', [
-    ...SIDE_BY_SIDE, ['test ends', 'J~ P~'], ['wake', 'J P~'], ['second test ends', 'J P'], ['third test starts', 'J P'], ['turn ends', 'J~'],
-    ['third test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
-  ['the same, and it is P\'s test that runs again: P stays, J goes', [
-    ...NAMED_SIDE_BY_SIDE, ['test ends', 'J~ P~'], ['wake', 'J P~'], ['second test ends', 'J P'], ['test B runs again', 'J P'], ['turn ends', 'P~', 'J~ P~'],
-    ['fourth test ends', 'P~', 'J~ P~'], ['wake', 'P', 'J P'], ['turn ends', '']]],
-  ['both end while idle, one turn reads both, only J\'s runs again', [
-    ...NAMED_SIDE_BY_SIDE, ['test ends', 'J~ P~'], ['second test ends', 'J~ P~'], ['wake', 'J P'], ['test A runs again', 'J P'], ['turn ends', 'J~'],
-    ['third test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
-  ['both run again in the turn of his question, before the old ones end: each keeps its own', [
-    ...NAMED_SIDE_BY_SIDE, ['he asks Q', 'J~ P~ Q'], ['test A runs again', 'J~ P~ Q'], ['test B runs again', 'J~ P~ Q'], ['test ends', 'J P~ Q'], ['second test ends', 'J P Q'],
-    ['Q answered', 'J P'], ['turn ends', 'J~ P~'], ['third test ends', 'J~ P~'], ['wake', 'J P~'], ['turn ends', 'P~', 'J~ P~'], ['fourth test ends', 'P~', 'J~ P~'], ['wake', 'P', 'J P'], ['turn ends', '']]],
+    ['t1 starts', 'J~'], ['Q into the turn', 'J~ Q'], ['t1 ends', 'J Q'], ['t2 starts', 'J Q [t2]'], ['Q answered', 'J [t2]'], ['turn ends', 'J [t2]'], ['t2 ends', 'J']]],
+  ['two questions, one after the other', [
+    ['t1 starts', 'J~'], ['turn ends', 'J~'], ['Q', 'J~ Q'], ['Q answered', 'J~'], ['turn ends', 'J~'], ['R', 'J~ R'], ['t1 ends', 'J R'], ['t2 starts', 'J R [t2]'], ['R answered', 'J [t2]'], ['turn ends', 'J [t2]'], ['t2 ends', 'J']]],
+  ['his chat message is the job: its test starts after the other job\'s ended in the same turn and that job closed', [
+    ['t1 starts', 'J~'], ['turn ends', 'J~'], ['Q', 'J~ Q'], ['t1 ends', 'J Q'], ['J closed', 'Q'], ['t2 starts', 'Q~'], ['Q answered', '[t2]'], ['turn ends', '[t2]'], ['t2 ends', ''], ['wake', ''], ['turn ends', '']]],
+  ['the same, the other job still open', [
+    ['t1 starts', 'J~'], ['turn ends', 'J~'], ['Q', 'J~ Q'], ['t1 ends', 'J Q'], ['t2 starts', 'J Q [t2]'], ['Q answered', 'J [t2]'], ['J closed', '[t2]'], ['turn ends', '[t2]'], ['t2 ends', '']]],
+  ['handed back with its test still running: the test keeps its own row', [
+    ['t1 starts', 'J~'], ['J closed', '[t1]'], ['turn ends', '[t1]'], ['Q', 'Q [t1]'], ['Q answered', '[t1]'], ['turn ends', '[t1]'], ['t1 ends', ''], ['wake', ''], ['turn ends', '']]],
+  ['a test started with no job open stays its own when one arrives', [
+    ['J closed', ''], ['t1 starts', '[t1]'], ['turn ends', '[t1]'], ['P', 'P [t1]'], ['t2 starts', 'P~ [t1]'], ['t1 ends', 'P~'], ['P answered', '[t2]'], ['t2 ends', '']]],
+  ['three jobs one after the other, each test ends in its turn: the list is empty', [
+    ['t1 starts', 'J~'], ['t1 ends', 'J'], ['J closed', ''], ['turn ends', ''], ['P', 'P'], ['t2 starts', 'P~'], ['t2 ends', 'P'], ['P closed', ''], ['turn ends', ''],
+    ['S', 'S'], ['t3 starts', 'S~'], ['t3 ends', 'S'], ['S closed', ''], ['turn ends', '']]],
+  ['three jobs one after the other, the old test runs while the next job starts its own', [
+    ['t1 starts', 'J~'], ['J closed', '[t1]'], ['turn ends', '[t1]'], ['P', 'P [t1]'], ['t2 starts', 'P~ [t1]'], ['t1 ends', 'P~'], ['P closed', '[t2]'], ['turn ends', '[t2]'],
+    ['S', 'S [t2]'], ['t3 starts', 'S~ [t2]'], ['t2 ends', 'S~'], ['S closed', '[t3]'], ['turn ends', '[t3]'], ['t3 ends', ''], ['wake', ''], ['turn ends', '']]],
+  ['two tests side by side: J\'s starts again, then P\'s ends in the same turn', [
+    ['t1 starts', 'J~'], ['turn ends', 'J~'], ['P', 'J~ P'], ['t2 starts', 'J~ P [t2]'], ['P closed', 'J~ [t2]'], ['turn ends', 'J~ [t2]'], ['t1 ends', 'J [t2]'], ['wake', 'J [t2]'],
+    ['t3 starts', 'J~ [t2]'], ['t2 ends', 'J~'], ['turn ends', 'J~'], ['J closed', '[t3]'], ['t3 ends', '']]],
+  ['the same, P\'s ends before J\'s starts again', [
+    ['t1 starts', 'J~'], ['turn ends', 'J~'], ['P', 'J~ P'], ['t2 starts', 'J~ P [t2]'], ['P closed', 'J~ [t2]'], ['turn ends', 'J~ [t2]'], ['t1 ends', 'J [t2]'], ['wake', 'J [t2]'],
+    ['t2 ends', 'J'], ['t3 starts', 'J~'], ['turn ends', 'J~'], ['t3 ends', 'J']]],
+  ['two tests with the same words: only the ids count', [
+    ['same words 1 starts', 'J~'], ['turn ends', 'J~'], ['P', 'J~ P'], ['same words 2 starts', 'J~ P [Run tests]'], ['turn ends', 'J~ P [Run tests]'], ['t1 ends', 'J P [Run tests]'], ['t2 ends', 'J P'],
+    ['wake', 'J P'], ['J closed', 'P'], ['same words 3 starts', 'P~'], ['turn ends', 'P~'], ['P closed', '[Run tests]'], ['t3 ends', '']]],
+  ['a usage limit, then it goes on: the closed job does not come back', [
+    ['t1 starts', 'J~'], ['turn ends', 'J~'], ['P', 'J~ P'], ['t1 ends', 'J P'], ['J closed', 'P'], ['usage limit', 'P'], ['continue', 'P'], ['t2 starts', 'P~'], ['turn ends', 'P~'], ['t2 ends', 'P'], ['wake', 'P'], ['P closed', '']]],
+  ['the server starts again: the tests died with it, the open jobs are read from the record', [
+    ['t1 starts', 'J~'], ['turn ends', 'J~'], ['server restarts', 'J'], ['t2 starts', 'J~'], ['J closed', '[t2]'], ['server restarts', '']]],
+  ['the server starts again with two jobs open', [
+    ['t1 starts', 'J~'], ['turn ends', 'J~'], ['P', 'J~ P'], ['server restarts', 'J P'], ['t2 starts', 'J P [t2]'], ['J closed', 'P [t2]'], ['t3 starts', 'P~ [t2]']]],
 ];
 
-describe('test ends, a question comes, the test is started again: in every order the job keeps its row', () => {
-  const state = async () => (await rows()).map(([title, step]) => `${Object.keys(NAMES).find((k) => NAMES[k] === title) ?? title}${step === 'background' ? '~' : step ?? ''}`).sort().join(' ');
-  for (const handedBack of [false, true]) {
-    it.each(ORDERS)(`${handedBack ? 'handed back' : 'still open'}: %s`, async (_name, steps) => {
-      if (handedBack) await writeSuper(root, 'm:rota', (s) => { for (const q of s.queue) if (q.kind === 'request') { q.state = 'done'; q.doneAt = Date.now(); } });
-      const seen: string[] = [];
-      for (const [step] of steps) { await STEPS[step](); seen.push(`${step}: ${await state()}`); }
-      expect(seen).toEqual(steps.map(([step, want, ifOpen]) => `${step}: ${handedBack ? want : ifOpen ?? want}`));
-    });
-  }
-
-  it('its result was read before he asks, and the job is still open: a restart in his turn is the job\'s', async () => {
-    start('t1');
-    await endTurn();
-    close('t1');
-    wake();
-    await endTurn();
-    // Main's reminder that the job is still open is a turn about it.
-    expect(delivered.at(-1)).toContain('event=nudge');
-    expect(await rows()).toEqual([[JOB, undefined]]);
-    await endTurn();
-    expect(await rows()).toEqual([]);
-    await he(Q);
-    start('t2');
-    await answers(Q);
-    await endTurn();
-    expect((await rows()).map((r) => r[0])).toContain(JOB);
-  });
-
-  it('a server left running is no job\'s work', async () => {
-    shells.push('dev');
-    h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'dev', task_type: 'local_bash', description: 'Start dev server' }] });
-    await endTurn();
-    expect(await rows()).toEqual([]);
-  });
-
-  it('a child sent a word during his question brings back its own job, not the answered question', async () => {
-    await endTurn();
-    await he('Fix the login');
-    const kid = 'sess-kid-2';
-    noteMadeFor(kid, turnWorkOf(session));
-    await answers('Fix the login');
-    await endTurn();
-    await he(Q);
-    noteMadeFor(kid, turnWorkOf(session));
-    await answers(Q);
-    await endTurn();
-    const n = delivered.length;
-    await writeSuper(root, 'm:rota', (s) => {
-      s.children[kid] = { sessionId: kid, brief: 'Login fix', adopted: false, startedAt: Date.now(), row: 'done', rowAt: Date.now() };
-      s.queue.push({ id: 'q-kid-00000002', sessionId: kid, kind: 'done', state: 'pending', createdAt: Date.now(), text: 'fixed' });
-    });
-    await pumpSuper(root, 'm:rota');
-    await arrived(n);
-    expect(await rows()).toEqual([['Fix the login', undefined]]);
+describe('in every order: an open job is a row, a test is the one open job\'s or its own', () => {
+  const state = async () => (await rows()).map(([title, step]) => {
+    const job = Object.keys(NAMES).find((k) => NAMES[k] === title);
+    return job ? `${job}${step === 'background' ? '~' : step ?? ''}` : `[${String(title).replace('npm test ', '')}]${step === 'background' ? '' : step ?? ''}`;
+  }).sort((a, b) => Number(a[0] === '[') - Number(b[0] === '[') || (a < b ? -1 : 1)).join(' ');
+  it.each(ORDERS)('%s', async (_name, steps) => {
+    const seen: string[] = [];
+    for (const [step] of steps) { await STEPS[step](); seen.push(`${step}: ${await state()}`); }
+    expect(seen).toEqual(steps.map(([step, want]) => `${step}: ${want}`));
   });
 });
 
-describe('a turn shows what it is about, and nothing else', () => {
-  it('a message answered before is no row in a later turn of something else, nor in one that names nothing', async () => {
+describe('his chat message', () => {
+  it('waits half a minute for its row, but a test that runs for it shows at once', async () => {
+    await handBack(JOB);
     await endTurn();
-    await he('Make the list bigger');
-    await answers('Make the list bigger');
-    await endTurn();
-    h.userSent('a turn that names nothing');
-    expect(await rows()).toEqual([]);
-    await endTurn();
-    await post('Add Show more');
-    expect(await rows()).toEqual([['Add Show more', undefined]]);
+    await he(Q);
+    const now = async () => (await _superInboxDrained(), runningWork(root, await rota())).map((r) => [r.title, r.step]);
+    expect(await now()).toEqual([]);
+    start('t1');
+    expect(await now()).toEqual([[Q, 'background']]);
+    expect(await rows()).toEqual([[Q, 'background']]);
   });
 
-  it('a child given out for his older message brings that one back, not his newest', async () => {
+  // The bridge does not wait for the record: the member can start a test before his message is in it.
+  it('counts as open for a test that starts before it is written down', async () => {
+    start('t1');
     await endTurn();
-    await he('Fix the login');
-    const kid = 'sess-kid-1';
-    noteMadeFor(kid, turnWorkOf(session));
-    await writeSuper(root, 'm:rota', (s) => { s.children[kid] = { sessionId: kid, brief: 'Login fix', adopted: false, startedAt: Date.now(), row: 'done', rowAt: Date.now() }; });
-    await answers('Fix the login');
-    await endTurn();
-    await he('What time is it?');
-    await answers('What time is it?');
-    await endTurn();
-    const n = delivered.length;
-    await writeSuper(root, 'm:rota', (s) => { s.queue.push({ id: 'q-kid-00000001', sessionId: kid, kind: 'done', state: 'pending', createdAt: Date.now(), text: 'fixed' }); });
-    await pumpSuper(root, 'm:rota');
-    await arrived(n);
-    expect(await rows()).toEqual([['Fix the login', undefined]]);
+    void he(Q);
+    start('t2');
+    expect(await rows()).toEqual([[JOB, 'background'], [Q, undefined], ['npm test t2', 'background']]);
   });
 
-  it('written into a running turn, his message joins the job; a server\'s continue goes on with both', async () => {
-    await he('Also add a chart', true);
-    expect(await rows()).toEqual([['Also add a chart', undefined], [JOB, undefined]]);
-    h.markLimited();
+  it('is the one open job of a test that starts before it is written down', async () => {
+    await handBack(JOB);
     await endTurn();
-    h.userSent('continue');
-    superOwnerSpoke(session, Date.now(), [], [], false, false, 'continue');
-    expect(await rows()).toEqual([['Also add a chart', undefined], [JOB, undefined]]);
-  });
-
-  it('his answer on a card goes on with the job the card was about', async () => {
-    h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: 'Both funnels lose people at the price page. The web one loses twice as many.' }] } });
-    const r = await verb(session, 'ask', { ask: { questions: [{ question: 'Which funnel goes first?', header: 'Funnel', options: [{ label: 'Web' }, { label: 'App' }], multiSelect: false }] }, for: 'owner', noShow: true });
-    expect(r.status, JSON.stringify(r.json)).toBe(200);
-    const id = (await rota()).queue.find((q) => q.kind === 'ask')?.id as string;
-    await endTurn();
-    await he(`[super answer] item=${id}\nWeb`);
-    expect(await rows()).toEqual([[JOB, undefined]]);
-  });
-
-  it('after a restart: the job the record still holds open', async () => {
-    await endTurn();
-    resetMemberWork();
-    h.userSent('go on');
-    expect(await rows()).toEqual([[JOB, undefined]]);
+    void he(Q);
+    start('t1');
+    expect(await rows()).toEqual([[Q, 'background']]);
   });
 });

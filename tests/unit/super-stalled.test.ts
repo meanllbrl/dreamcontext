@@ -213,20 +213,18 @@ describe('the nudge, then the owner', () => {
     expect(await nudges()).toBe(1);
   }, 20_000);
 
-  it('main\'s job is a Working row through every turn on it, and while the member\'s own check runs', async () => {
+  it('main\'s job is a Working row until it is handed back, and its check is its step while it runs', async () => {
     const { request, h } = await rotaOnTheJob();
-    const rows = async () => runningWork(root, await rota()).map((r) => [r.key, r.step]);
+    const rows = async () => (await _superInboxDrained(), runningWork(root, await rota())).map((r) => [r.key, r.step]);
     h.userSent('a wake turn, no batch');
     expect(await rows()).toEqual([[`msg:${request}`, undefined]]);
     h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'bg0', task_type: 'local_bash', description: 'npm test' }] });
     h.observe({ type: 'result', subtype: 'success', is_error: false });
     expect(await rows()).toEqual([[`msg:${request}`, 'background']]);
     h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
-    // Its result is not read yet: the job stays. Read in the turn that end wakes, it is over.
-    expect(await rows()).toEqual([[`msg:${request}`, 'background']]);
-    h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: 'The check passed.' }] } });
+    // Its end takes the step away; the job is a row until it is handed back.
     expect(await rows()).toEqual([[`msg:${request}`, undefined]]);
-    h.observe({ type: 'result' });
+    await writeSuper(root, 'm:rota', (s) => { const q = s.queue.find((x) => x.id === request); if (q) { q.state = 'done'; q.doneAt = Date.now(); } });
     expect(await rows()).toEqual([]);
   });
 

@@ -125,7 +125,8 @@ describe('background work keeps a child working (field: 6 done events in 18 minu
     h.observe({ type: 'result' });
     await advance(DONE_SETTLE_MS + 5_000);
     expect(await items('done', 'c1')).toHaveLength(1);
-    expect((await readSuperState(root)).children.c1.row).toBe('done');
+    // Told at once; its row works until that Monitor ends (owner 2026-12-26).
+    expect((await readSuperState(root)).children.c1.row).toBe('working');
     expect(delivered).toHaveLength(1);
     expect(delivered[0].text).toMatch(/child=c1 event=done[^\n]*background=1/);
     // The Monitor ends and the CLI opens its notification turn, which ends: a new done.
@@ -134,6 +135,7 @@ describe('background work keeps a child working (field: 6 done events in 18 minu
     h.observe({ type: 'result' });
     await advance(DONE_SETTLE_MS + 5_000);
     expect(await items('done', 'c1')).toHaveLength(2);
+    expect((await readSuperState(root)).children.c1.row).toBe('done');
     expect(delivered).toHaveLength(2);
     expect(delivered[1].text).toMatch(/child=c1 event=done/);
     expect(delivered[1].text).not.toMatch(/background=/);

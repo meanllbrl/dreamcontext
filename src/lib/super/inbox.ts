@@ -42,8 +42,8 @@ import { superRestoreHold } from './restore.js';
 import { sanitizeModel } from '../claude-args.js';
 import { makeRoom } from './room.js';
 import { bringLiveCard, floatLiveChildren } from './live.js';
-import { itemWork, joinTurnWork, madeFor, memberWorkOf, msgWork, resetMemberWork, resumeTurnWork, setTurnWork, wireMemberWork, worksFor, type Works } from './member-work.js';
-import { runningShape, runningWork, setRunningTurnSource } from './running-work.js';
+import { resetMemberWork, wireMemberWork } from './member-work.js';
+import { openJobs, runningShape, runningWork } from './running-work.js';
 import { _resetResuming, isResuming, noteResuming } from './resuming.js';
 import { BACKGROUND_CUT_TEXT, REASK_TEXT, STEP_LEFT_TEXT, addToOutbox, firstPromptsLost, keepQuestionsAcrossRelaunch, keepWorkAcrossRelaunch } from './outbox.js';
 import { liveTranscriptPath } from '../transcript-locate.js';
@@ -1860,14 +1860,6 @@ export function superOwnerSpoke(sessionId: string, now = Date.now(), told: reado
   leases.set(key, now);
   // A turn an owner message is in (or steered into) is the owner's from now on (plan-r10 1).
   turnOrigins.set(sessionId, 'owner');
-  // What the turn works on (member-work.ts): his answer on a card goes on with what was asked about,
-  // a server's continue or a receipt with what the turn before it was on, his words with themselves.
-  const asked = ownWords ? /^\s*\[super answer\] item=([A-Za-z0-9_-]{1,64})/.exec(text)?.[1] : undefined;
-  const ref = superOwnerMsgRef(sessionId);
-  const opens = midTurn ? joinTurnWork : setTurnWork;
-  if (madeFor(asked).length) opens(sessionId, worksFor(madeFor(asked)));
-  else if (ownWords && !ownerCardNote(text)) opens(sessionId, { said: ref ? [msgWork(ref)] : [] });
-  else if (!midTurn) resumeTurnWork(sessionId);
   // Written while the super was idle (`midTurn` false: the bridge had no turn in flight): the
   // turn it starts is his, and its end ends the lease. Written into a running turn, it may be
   // folded in or race that turn's `result` and run as its own turn after it: no registry edge
@@ -5307,7 +5299,6 @@ async function pumpOnce(key: string): Promise<void> {
     // A member's own question rides this turn: its ring waits for the turn's end (K9).
     for (const q of items) { const f = superFirst.get(q.id); if (f) f.batch = batch; }
     turnOrigins.set(session, turnOrigin);
-    setTurnWork(session, deliveredWork(state, items, owedNow));
     openBatch.set(session, { batch, inboxId: inbox.id, root: key, ...(solo && items[0].kind === 'recap' ? { recap: true as const } : {}) });
     // Where this turn comes from, for its unread verdict (okunmadi-sayisi C2): an owed turn answers
     // his messages it names; a recap, hand-over or fresh session is never news; the rest is an event.
@@ -5475,44 +5466,6 @@ export function memberTurnOrigin(sessionId: string): SuperWorkOrigin {
   if (ref && ref.superId !== 'main' && superHasOpenMainRequest(ref.root, ref.superId)) return 'main:restart';
   return 'owner';
 }
-
-/** What a member's session works on when this process did not see it start (a restart): main's open
- *  request, else his newest post message it holds, else his newest message still unanswered. */
-function unseenWork(s: Pick<SuperState, 'queue' | 'owed'>, session: string): string[] {
-  const origin = memberTurnOrigin(session);
-  if (isMainWork(origin)) { const q = jobOfTurn(s, origin); return q ? [itemWork(q.id)] : []; }
-  const post = s.queue.filter((q) => q.kind === 'thread-job' && q.state === 'delivered').sort((x, y) => y.createdAt - x.createdAt)[0];
-  if (post) return [itemWork(post.id)];
-  const msg = openDebts(s).filter((d) => d.kind === 'msg' && !d.others).sort((x, y) => y.at - x.at)[0];
-  return msg ? [msgWork(msg.ref)] : [];
-}
-
-/** The works a delivered turn is about: every item's own, never the first one's alone. */
-function deliveredWork(s: SuperState, items: readonly SuperQueueItem[], owed: readonly SuperOwed[]): Partial<Works> {
-  const of = (q: SuperQueueItem): readonly string[] => {
-    if (q.kind === 'request' || q.kind === 'thread-job') return [itemWork(q.id)];
-    const origin = turnOriginOf(s, [q]);
-    if (isMainWork(origin)) {
-      const id = origin.slice('main:'.length);
-      const job = s.queue.some((x) => x.id === id) ? id : jobOfTurn(s, origin)?.id;
-      return job ? [itemWork(job)] : [];
-    }
-    const ref = q.origin ?? s.children[q.sessionId]?.origin;
-    return ref ? [msgWork(ref)] : [];
-  };
-  const works = items.flatMap((q): Works[] => {
-    // A child's event goes back to what the child was given for, an answer to what its question was about.
-    const known = [madeFor(q.sessionId), madeFor(q.kind === 'reply' ? q.answers : undefined)].filter((refs) => refs.length);
-    return q.kind !== 'request' && q.kind !== 'thread-job' && known.length ? known.map(worksFor) : [worksFor(of(q))];
-  });
-  return {
-    own: [...works.flatMap((w) => w.own), ...owed.filter((d) => d.kind !== 'room').map((d) => msgWork(d.ref))],
-    more: works.flatMap((w) => w.more),
-  };
-}
-
-// The member's Agenda says what it works on (running-work.ts).
-setRunningTurnSource((session, s, now) => memberWorkOf(session, () => unseenWork(s, session), now));
 
 /** Which session the owner is looking at right now (the notch's presence; set at its load). */
 let watchedSession: () => string | null = () => null;
@@ -7512,7 +7465,13 @@ export function noteOwnerWrote(sessionId: string, text: string, now = Date.now()
 
 export function wireSuperInbox(): void {
   if (unsubscribe) return;
-  const offWork = wireMemberWork();
+  // The jobs a member's session has open when a background task of its own starts (member-work.ts).
+  // Read inside a write, never from `lastStates` (as `superSaid`): his message may still be on its
+  // way into the record, and the task would go to the job before it.
+  const offWork = wireMemberWork((session, tell) => {
+    const key = superKeyOfSession(session);
+    if (key && idOf(key) !== 'main') void track(writeSuper(key, (s) => { tell(openJobs(s).map((j) => j.key)); }));
+  });
   const offStatus = onChatChange(onChange);
   const offOwner = onOwnerWaitChange((entry) => {
     const root = superKeyOfChild(entry.sessionId);
