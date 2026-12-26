@@ -939,6 +939,22 @@ export function isAuthFailure(frame: Record<string, unknown>, text: string): boo
   return bool(frame.is_api_error_message) && /(^|\s)\/login\b/.test(text);
 }
 
+/**
+ * A step's result without the bytes of its pictures. A screenshot the agent looked at comes back
+ * as base64 text (100 KB to 1 MB each, 10 to 23 MB in one real chat), and the window kept every one
+ * for as long as the chat was open, though no row draws it: an opened step printed the base64 as
+ * text. The block stays, saying what it was; the replay already cuts such a value short
+ * (`HISTORY_MAX_VALUE_CHARS`).
+ */
+export function withoutPictureBytes(content: unknown): unknown {
+  if (!Array.isArray(content)) return content;
+  return content.map((b) => {
+    const source = isRecord(b) && b.type === 'image' && isRecord(b.source) ? b.source : null;
+    if (!source || typeof source.data !== 'string') return b;
+    return { ...(b as object), source: { ...source, data: `[picture, ${Math.max(1, Math.round((source.data.length * 3) / 4096))} KB]` } };
+  });
+}
+
 function fromAssistant(obj: Record<string, unknown>): ChatEvent {
   const message = isRecord(obj.message) ? obj.message : {};
   const content = message.content;
@@ -965,7 +981,7 @@ function fromAssistant(obj: Record<string, unknown>): ChatEvent {
     return {
       kind: 'tool-result',
       toolUseId: block.tool_use_id,
-      content: 'content' in block ? block.content : undefined,
+      content: 'content' in block ? withoutPictureBytes(block.content) : undefined,
       isError: bool(block.is_error),
       agentResult: fromToolUseResult(obj),
       parentToolUseId,

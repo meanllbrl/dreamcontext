@@ -96,7 +96,7 @@ describe('superRecordStore', () => {
     const mine = rec('new');
     writeSuperRecord('acme-app', 'main', mine, fresh);
     dropSuperRecords('acme-app', old);
-    expect(readSuperRecord('acme-app', 'main')).toBe(mine);
+    expect(readSuperRecord('acme-app', 'main')).toEqual(mine);
     dropSuperRecords('acme-app', fresh, 'main');
     expect(readSuperRecord('acme-app', 'main')).toBeNull();
   });

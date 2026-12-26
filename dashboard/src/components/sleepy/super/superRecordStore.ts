@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { shareUnchanged } from '../../../lib/shareUnchanged';
 import type { SuperId, SuperStateView } from '../../../lib/superTypes';
 
 /**
@@ -49,6 +50,11 @@ export type SuperRecordUpdate =
  * Write a super's record (the value, or an updater over the one held now, like a state setter).
  * Null deletes the key. The writing pane becomes the key's owner. Answers the record held after
  * the write. Listeners hear only a real change (a new record object or a death).
+ *
+ * The held record shares every part the write did not change with the one before it. A long-lived
+ * window keeps many older records reachable (its callbacks and past renders point at them): in a
+ * minute of work 74 whole copies were alive, none sharing a row, and an owner's window open for
+ * hours held about 200 of a 450 KB record.
  */
 export function writeSuperRecord(vault: string | null, superId: SuperId, next: SuperRecordUpdate, pane: object): SuperStateView | null {
   const key = keyOf(vault, superId);
@@ -63,9 +69,11 @@ export function writeSuperRecord(vault: string | null, superId: SuperId, next: S
     if (held.pane !== pane) records.set(key, { record: value, pane });
     return value;
   }
-  records.set(key, { record: value, pane });
+  // Always a new record object, as a write has always been; only its parts are shared.
+  const record = prev ? { ...shareUnchanged(prev, value) } : value;
+  records.set(key, { record, pane });
   emit();
-  return value;
+  return record;
 }
 
 /** The pane's death: every record of this vault the pane wrote goes. A record another pane has

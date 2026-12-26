@@ -1,7 +1,7 @@
-import { useEffect, useReducer, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import { useI18n } from '../../../context/I18nContext';
-import type { ChatSession } from '../chatSession';
-import { jobProgress, type JobProgress } from './jobSteps';
+import type { ChatItem, ChatSession } from '../chatSession';
+import { jobProgress, sameProgressItems, type JobProgress } from './jobSteps';
 import { pollMs } from '../../../lib/windowActivity';
 import type { AgentFace } from '../../../../../src/lib/agents/figure.js';
 import { AgentAvatar } from '../../agents/AgentAvatar';
@@ -91,11 +91,18 @@ export function MemberDoneRow({ member, brief, failed, onOpen }: { member: Today
 /** Born this recently, a row wears its trace. */
 export const BORN_MS = 6000;
 
-/** Re-render on the session's changes (one subscription per row). */
-function useSessionModel(session: ChatSession | undefined): JobProgress | null {
+/** The job's progress, live (one subscription per row). The row redraws when its steps change, not
+ *  on every token its chat streams. */
+function useSessionProgress(session: ChatSession | undefined): JobProgress | null {
   const [, bump] = useReducer((n: number) => n + 1, 0);
-  useEffect(() => (session ? session.subscribe(bump) : undefined), [session]);
-  return session ? jobProgress(session.getModel().items) : null;
+  const read = useRef<{ items: readonly ChatItem[]; progress: JobProgress } | null>(null);
+  useEffect(() => (session ? session.subscribe(() => {
+    if (!read.current || !sameProgressItems(read.current.items, session.getModel().items)) bump();
+  }) : undefined), [session]);
+  if (!session) return null;
+  const items = session.getModel().items;
+  if (!read.current || !sameProgressItems(read.current.items, items)) read.current = { items, progress: jobProgress(items) };
+  return read.current.progress;
 }
 
 /**
@@ -131,7 +138,7 @@ function JobRow({ job, title, now, open, onToggle, onOpen, canOpen, ask, touch =
   const { t } = useI18n();
   const menu = touch ? phoneRowMenu({ job: { canOpen: canOpen && !!onOpen } }) : [];
   const gestures = usePhoneMessageGestures({ enabled: menu.length > 0, pressOk: '.today-job-btn' });
-  const prog = useSessionModel(job.session);
+  const prog = useSessionProgress(job.session);
   const born = now - job.startedAt < BORN_MS && !prog?.now && !job.member;
   const said = job.asking ? job.askLine ?? t('super.today.asking') : job.asksSuper ? t('super.today.asksSuper') : born ? t('super.today.starting') : prog?.now || job.lastLine || job.brief || t('super.steps.working');
   const line = job.member ? `${job.member.name} · ${said}` : said;
@@ -197,7 +204,7 @@ function JobRow({ job, title, now, open, onToggle, onOpen, canOpen, ask, touch =
 /** One of several agents under a line: its name, live state and time, one indented row. */
 function AgentSubRow({ job, now, onOpen, canOpen }: { job: TodayJob; now: number; onOpen: () => void; canOpen: boolean }) {
   const { t } = useI18n();
-  const prog = useSessionModel(job.session);
+  const prog = useSessionProgress(job.session);
   const born = now - job.startedAt < BORN_MS && !prog?.now;
   const line = job.asking ? job.askLine ?? t('super.today.asking') : born ? t('super.today.starting') : prog?.now || job.lastLine || job.brief || t('super.steps.working');
   return (
