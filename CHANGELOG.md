@@ -2,6 +2,15 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.33] - 2026-12-26
+
+Local build: the new team sync. It no longer stops or asks you about what two people changed: the other files keep flowing and the next sleep joins the rest.
+
+- **One question no longer stops everything.** A file two people changed in a way code cannot join is set aside, and all the other files still sync.
+- **Your version stays with you.** The team's version stays beside it and both are kept until the next sleep joins them.
+- **Nothing anyone wrote is dropped.** Two edits of the same section of a task are joined, and a heading that stands twice in a file keeps both sections.
+- **A sync cannot hang.** Every step has a time limit, and a sync that was cut off is finished by the next one.
+
 ## [0.50.32] - 2026-12-26
 
 Local build: a design an agent shows you opens on the screens that changed, not on the whole board.
