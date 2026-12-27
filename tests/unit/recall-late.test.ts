@@ -4,7 +4,7 @@
  * PreToolUse of the same turn, else the next prompt) delivers what it picked.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,6 +30,16 @@ beforeEach(() => {
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Until the handed-off judge's whole answer is in its file: a fixed wait was too short on a busy machine. */
+async function answered(call: LateJudgeCall): Promise<void> {
+  const until = Date.now() + 9_000;
+  while (Date.now() < until) {
+    if (existsSync(call.out) && readFileSync(call.out, 'utf-8').endsWith('}\n')) return;
+    await sleep(25);
+  }
+  throw new Error('the judge never answered');
+}
 
 /** A judge that answers `{"c0": 2, "c1": 1}` with a reason after `secs` seconds. */
 function slowJudge(secs: number): string {
@@ -79,7 +89,7 @@ describe.runIf(posix)('runJudge hand-off', () => {
     const late = await lateCall(1, 200);
     expect(Date.now() - t0).toBeLessThan(900);
     expect(existsSync(late.out)).toBe(true);
-    await sleep(1600);
+    await answered(late);
     const take = (await import('node:fs')).readFileSync(late.out, 'utf-8');
     expect(take).toContain('"result"');
   });
@@ -112,7 +122,7 @@ describe.runIf(posix)('takeLateRecall', () => {
     const call = await lateCall(1, 100);
     expect(writeLateRecall('s1', record(call), home)).toBe(true);
     expect(takeLateRecall('s1', { home }).status).toBe('pending');
-    await sleep(1500);
+    await answered(call);
     const got = takeLateRecall('s1', { home });
     expect(got.status).toBe('ready');
     if (got.status !== 'ready') return;
@@ -126,7 +136,7 @@ describe.runIf(posix)('takeLateRecall', () => {
 
   it('a PreToolUse of another turn never takes it', async () => {
     const call = await lateCall(0.3, 50);
-    await sleep(700);
+    await answered(call);
     writeLateRecall('s2', record(call, 'turn-a'), home);
     expect(takeLateRecall('s2', { home, promptId: 'turn-b' }).status).toBe('none');
     expect(takeLateRecall('s2', { home, promptId: 'turn-a' }).status).toBe('ready');
@@ -207,7 +217,7 @@ describe.runIf(posix)('the watchdog', () => {
 describe.runIf(posix)('delivery', () => {
   it('a main-agent tool call of the turn carries the late block and marks the files in context', async () => {
     const call = await lateCall(0.3, 50);
-    await sleep(700);
+    await answered(call);
     writeLateRecall('s5', record(call, 'p9'), home);
     expect(lateRecallForCall({ session_id: 's5', prompt_id: 'p9', agent_id: 'a1' }, home)).toBeNull();
     const text = lateRecallForCall({ session_id: 's5', prompt_id: 'p9' }, home)!;
@@ -220,7 +230,7 @@ describe.runIf(posix)('delivery', () => {
 
   it('a pick already in context is not delivered again', async () => {
     const call = await lateCall(0.3, 50);
-    await sleep(700);
+    await answered(call);
     writeLateRecall('s6', record(call, null), home);
     markSessionRecall('s6', ['knowledge/checkout-flow', 'task/fix-webhook'], [], home);
     expect(lateRecallForCall({ session_id: 's6' }, home)).toBeNull();
