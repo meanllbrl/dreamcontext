@@ -144,6 +144,8 @@ export interface FeedHanded {
   /** The newest state line, and when it was written. */
   line?: string;
   stateAt?: string;
+  /** Still `queued` and its agent was busy: what it waits behind ('' = not said here). */
+  behind?: string;
   /** The member or global agent it was handed to is gone. */
   noAgent?: true;
   /** Each state line, oldest first: "queued", "on it 14:02", "answered 14:20". */
@@ -561,8 +563,10 @@ function handedOf(entries: readonly ThreadEntry[]): FeedHanded[] {
     const ev = e.event as ThreadHandoffEvent;
     if (ev !== 'queued' && ev !== 'on-it' && ev !== 'answered' && ev !== 'refused') continue;
     h.events.push({ event: ev, at: e.at, line: e.text, id: e.id });
-    // An answered or refused hand-off stays so: a late "on it" never walks it back.
-    if (h.state === 'answered' || h.state === 'refused') continue;
+    // An answered or refused hand-off stays so: a late "on it" never walks it back. One that
+    // stopped and was answered after all is answered.
+    if (h.state === 'answered' || (h.state === 'refused' && ev !== 'answered')) continue;
+    if (ev === 'queued' && e.behind !== undefined) h.behind = e.behind;
     h.state = ev;
     h.line = e.text;
     h.stateAt = e.at;

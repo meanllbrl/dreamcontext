@@ -687,6 +687,7 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(project ? { project } : {}),
       ...(isRequest || isThreadJob ? cleanRelayedOwner(q.owner) : {}),
       ...(thread ? { thread } : {}),
+      ...(isRequest && typeof q.post === 'string' && splitRef(q.post) !== null ? { post: q.post } : {}),
       ...(result ? { result } : {}),
       ...(acceptedAt !== undefined && acceptedAt >= 0 ? { acceptedAt } : {}),
       ...(doneAt !== undefined && doneAt >= 0 ? { doneAt } : {}),
@@ -893,6 +894,7 @@ function sanitizeTeam(raw: unknown): SuperTeamJob[] {
       ...(nonNegative(j.progressAt) !== undefined ? { progressAt: nonNegative(j.progressAt) } : {}),
       ...(isWhereTarget(j.target) ? { target: j.target } : {}),
       ...(typeof j.task === 'string' && TASK_SLUG_RE.test(j.task) ? { task: j.task } : {}),
+      ...(typeof j.post === 'string' && splitRef(j.post) !== null ? { post: j.post } : {}),
     });
   }
   // Over the cap the oldest follow-ups go first; a member's current root never does (plan-r10 1b).

@@ -797,6 +797,12 @@ export interface ThreadEntry {
   /** Phone view only, never stored: how many of this entry's hand-offs went to a project not on the
    *  phone (left out of `handoffs`). They reached their target; the phone just cannot show where. */
   handedAway?: number;
+  /** A `queued` line whose agent was busy: the first words of what this message waits behind, or ''
+   *  when they are not this post's to show. Absent: it starts at once. */
+  behind?: string;
+  /** A `user` entry: the message's own id (say-once.ts), so the same message sent again after a
+   *  server died in the middle finishes this entry's hand-offs instead of making a second one. */
+  sayId?: string;
 }
 
 /** One run's thread, as a channel list renders it. */

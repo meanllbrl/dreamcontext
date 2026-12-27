@@ -87,6 +87,8 @@ export interface FeedHanded {
   state: FeedHandedState;
   line?: string;
   stateAt?: string;
+  /** Its agent was busy when it came: what it waits behind ('' = not said here). */
+  behind?: string;
   /** The agent it was handed to is gone. */
   noAgent?: true;
   events: { event: ThreadHandoffEvent; at: string; line: string; id: string }[];
@@ -192,6 +194,8 @@ export interface ThreadDetail {
   entries: ThreadEntry[];
   replies: (FeedReply | FeedHidden)[];
   handed: (FeedHanded | FeedHidden)[];
+  /** A run post: his messages that still wait behind the run's turn (entry ids). */
+  waiting?: string[];
 }
 
 export type TargetKind = 'super' | 'member' | 'global';
@@ -481,6 +485,8 @@ export function targetName(target: string, targets: readonly ThreadTarget[] = []
 export function handedLine(h: FeedHanded, t: Translate, targets: readonly ThreadTarget[] = []): string {
   const head = t(h.intent === 'fyi' ? 'threads.handed.fyi' : 'threads.handed.job').replace('{name}', targetName(h.target, targets));
   const parts = [head];
+  // Its agent has it and has not begun: what it waits behind, or that it starts now.
+  if (h.state === 'queued') parts.push(h.behind ? t('threads.handed.waits').replace('{what}', () => h.behind ?? '') : t(h.behind === undefined ? 'threads.handed.starting' : 'threads.handed.waitsTurn'));
   for (const e of h.events) {
     if (e.event === 'queued') continue;
     if (e.event === 'refused') parts.push(e.line ? `${t('threads.handed.refused')}: ${e.line}` : t('threads.handed.refused'));
@@ -927,7 +933,7 @@ export type ThreadsLine =
  * the run said something after it. `away`: handed to a project not on this phone (the phone hides
  * where; its answer lives there). `nowhere`: words that reached no one (an older record).
  */
-export type OwnerWent = { to: 'run'; answered: boolean } | { to: 'away' } | { to: 'nowhere' };
+export type OwnerWent = { to: 'run'; answered: boolean; /** It waits behind the turn the run is in. */ waits?: true } | { to: 'away' } | { to: 'nowhere' };
 
 /**
  * Everything under a post as one timeline: the owner's own words (`user` entries), a run's later
@@ -946,7 +952,7 @@ export function threadsLines(detail: ThreadDetail): ThreadsLine[] {
       const went: OwnerWent | undefined = handed ? undefined
         : (e.handedAway ?? 0) > 0 ? { to: 'away' }
         : detail.post.source === 'run'
-          ? { to: 'run', answered: detail.entries.some((x) => x.kind === 'agent' && x.id > e.id) }
+          ? { to: 'run', answered: detail.entries.some((x) => x.kind === 'agent' && x.id > e.id) && !detail.waiting?.includes(e.id), ...(detail.waiting?.includes(e.id) ? { waits: true as const } : {}) }
           : { to: 'nowhere' };
       timed.push({ kind: 'owner', key: e.id, at: e.at, text: e.text, ...(went ? { went } : {}) });
     }
@@ -971,6 +977,7 @@ export function threadsLines(detail: ThreadDetail): ThreadsLine[] {
 export function ownerWentLine(went: OwnerWent, authorName: string, t: Translate): string {
   if (went.to === 'nowhere') return t('threads.went.nowhere');
   if (went.to === 'away') return t('threads.went.away');
+  if (went.waits) return t('threads.went.runWaits').replace('{name}', authorName);
   return t(went.answered ? 'threads.went.runAnswered' : 'threads.went.run').replace('{name}', authorName);
 }
 

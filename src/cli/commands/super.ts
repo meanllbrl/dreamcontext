@@ -476,10 +476,12 @@ export function registerSuperCommand(program: Command): void {
     .option('--origin <ref>', ORIGIN_HELP)
     .option('--target <place>', 'Where the owner wants the result: draft | test | live | device; a done short of it opens a last-step debt')
     .option('--task <slug>', 'The task this job works for: its "Constraints & Decisions" section (the owner\'s decision ledger) rides the job whole')
+    .option('--post <ref>', 'The Threads post this job comes from (a member\'s plan the owner said yes to): it joins what he said under that post, so one yes is one job. `none` when the member holds open jobs of his (`postJobs` in `super state`) and this is other work; left out then, it is refused `post_jobs_open` with the list')
     .option('--outward <step>', 'An outward step the owner approved that this job must run (his message: his turn or --origin; or --card): it rides the request, and the member passes exactly it to its child (`delegate --for <item> --outward`)')
     .option('--card <id>', CARD_HELP)
-    .action((member: string, job: string, o: { brief?: string; origin?: string; model?: string; effort?: string; light?: boolean; target?: string; task?: string; outward?: string; card?: string }) => run('team-ask', {
+    .action((member: string, job: string, o: { brief?: string; origin?: string; model?: string; effort?: string; light?: boolean; target?: string; task?: string; post?: string; outward?: string; card?: string }) => run('team-ask', {
       member, text: job, brief: o.brief,
+      ...(o.post !== undefined ? { post: o.post } : {}),
       ...(o.target !== undefined ? { target: o.target } : {}),
       ...(o.task !== undefined ? { task: o.task } : {}),
       ...(o.origin !== undefined ? { origin: o.origin } : {}),

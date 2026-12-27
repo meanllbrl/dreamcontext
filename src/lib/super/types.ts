@@ -1361,6 +1361,9 @@ export interface SuperQueueItem {
    *  and its intent (job: work, then answer; fyi: note or learn it, answer one line). Server-written
    *  by the `say` route only; the post's text rides `text`, quoted as data. */
   thread?: { ref: string; handoff: string; intent: 'job' | 'fyi' };
+  /** A `request` that comes from a post in Threads (`team ask --post`): that post's ref, the one
+   *  link between the Super Agent's job and what the owner said under the post. */
+  post?: string;
   /** A `migration` item's due agentTask ids (the installed CLI's list). Server-written. */
   migration?: string[];
 }
@@ -1757,6 +1760,8 @@ export interface SuperTeamJob {
   others?: true;
   /** Where the owner wants its result (`team ask --target`, where.ts K1): a done short of it opens a step debt. */
   target?: WhereTarget;
+  /** The Threads post it comes from (`team ask --post`): its ref. */
+  post?: string;
   /** The task it works for (`team ask --task`): its decision ledger rode the brief (K3). */
   task?: string;
   /** The model and effort this job runs on: its own (`team ask --model/--effort`), else the
