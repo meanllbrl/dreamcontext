@@ -5,7 +5,7 @@ import { createProgram } from '../../src/cli/program.js';
 import { waitingFiles } from '../../src/lib/git-sync/sync-health.js';
 import { AUTO_SYNC_ARGS, noteSyncOutcome, parseOutcome } from '../../src/lib/brain-auto-sync.js';
 import { listInboxRows } from '../../src/lib/owner-inbox.js';
-import { CODE, JSON_FILE, bothChanged, cleanUp, git, has, json, noNetwork, read, remote, sync, temp, twoMacs, write } from '../setup/two-macs.js';
+import { CODE, JSON_FILE, bothChanged, cleanUp, code, git, has, json, noNetwork, read, remote, sync, temp, twoMacs, write } from '../setup/two-macs.js';
 
 /** What a sync tells, and what it leaves on this Mac. */
 
@@ -31,22 +31,24 @@ describe('a file that waits is named', () => {
 });
 
 describe('a held file that comes to hold a secret', () => {
-  it('is told of it, and no longer once the secret is gone', async () => {
+  // The second one always had a line that only looks like a key: it is no reason to keep the file waiting.
+  it.each([['plain', JSON_FILE, ''], ['with an ordinary `secret:` line', CODE, "const say = { secret: 'A password is not written here.' };\n"]])('is told of it, and no longer once the secret is gone: %s', async (_, file, line) => {
     const m = await twoMacs();
     const home = temp('dc-tells-home-');
     const tell = () => { noteSyncOutcome(m.b, { action: 'pushed', note: null, held: waitingFiles(m.b)! }, { home }); return listInboxRows(m.b, home).map((r) => [r.ref, JSON.parse(r.detail!).note]); };
-    await bothChanged(m, [JSON_FILE]);
+    const text = (v: string) => (file === CODE ? code(v) : json(v)) + line;
+    await bothChanged(m, [file]);
+    write(m.b, file, text('30 (B)'));
     await sync(m.b);
-    expect(waitingFiles(m.b)).toEqual([{ path: JSON_FILE, reason: 'both-changed' }]);
+    expect(waitingFiles(m.b)).toEqual([{ path: file, reason: 'both-changed' }]);
     expect(tell()).toEqual([]);
-    write(m.b, JSON_FILE, json(`ghp_${'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'}`));
-    write(m.a, JSON_FILE, json('50 (A)'));
-    await sync(m.a);
+    write(m.b, file, text(`ghp_${'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'}`));
     await sync(m.b);
-    expect(waitingFiles(m.b)).toEqual([{ path: JSON_FILE, reason: 'kept-out' }]);
-    expect(tell()).toEqual([['kept-out', 'knowledge/data.json']]);
-    write(m.b, JSON_FILE, json('30 (B)'));
+    expect(waitingFiles(m.b)).toEqual([{ path: file, reason: 'kept-out' }]);
+    expect(tell()).toEqual([['kept-out', file.replace('_dream_context/', '')]]);
+    write(m.b, file, text('30 (B)'));
     await sync(m.b);
+    expect(waitingFiles(m.b)).toEqual([{ path: file, reason: 'both-changed' }]);
     expect(tell()).toEqual([]);
   });
 });

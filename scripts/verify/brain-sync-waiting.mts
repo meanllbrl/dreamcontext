@@ -68,6 +68,7 @@ try {
         two.write(m.b, two.JSON_FILE, two.json(`ghp_${'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'}`));
         two.write(m.a, two.JSON_FILE, two.json('50 (A)'));
         await two.sync(m.a);
+        two.write(m.b, two.NOTE, two.note('Something to send, or no sync is due.'));
         clock += 25 * 3_600_000;
         console.log(`Secret: ${JSON.stringify(await background())} ${JSON.stringify(inbox.listInboxRows(m.b, HOME).map((x) => [x.ref, x.detail]))}`);
       }

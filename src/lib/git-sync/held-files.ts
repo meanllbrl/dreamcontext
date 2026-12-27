@@ -47,6 +47,8 @@ export interface HeldFile {
   branch: string;
   since: string;
   reason: HeldReason;
+  /** `kept-out` since a key was typed into it while it waited: over once that key is gone, whatever else looks like one. */
+  keyTyped?: boolean;
   /** The version both sides started from (null: none). It stays what it was when the hold was made. */
   baseSha: string | null;
   /** The team's version in the remote commit last fetched (null: the team deleted it). */
@@ -934,9 +936,12 @@ function rereadHolds(contextRoot: string, top: string, branch: string, team: str
       }
       if (next.teamSha !== h.teamSha) Object.assign(next, { teamWas: teamSince(past, next, h.teamWas), teamAt: lastChangeAt(top, team!, next.path) });
     }
-    if (h.reason === 'kept-out' && !holdsSecret(join(top, h.path), h.path)) next.reason = 'both-changed';
-    // A key typed into a file that waits: sleep leaves it alone, and he is told, until it is gone.
-    else if (h.reason !== 'kept-out' && holdsSecret(join(top, h.path), h.path, true)) next.reason = 'kept-out';
+    if (h.reason === 'kept-out') {
+      if (!holdsSecret(join(top, h.path), h.path, h.keyTyped)) { next.reason = 'both-changed'; delete next.keyTyped; }
+    } else if (holdsSecret(join(top, h.path), h.path, true)) {
+      // A key typed into a file that waits: sleep leaves it alone, and he is told, until it is gone.
+      Object.assign(next, { reason: 'kept-out', keyTyped: true });
+    }
     if (next.mineSha !== h.mineSha) next.mineAt = mineChangedAt(top, h.path, diskEntry(join(top, h.path)));
     const equal = next.mineSha === next.teamSha;
     if (teamHas !== null && equal && h.equalOnce && (teamHas.get(h.path)?.sha ?? null) === next.mineSha) {

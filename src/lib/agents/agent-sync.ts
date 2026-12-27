@@ -457,14 +457,15 @@ function legacySharedKeys(gitCwd: string, contextRoot: string, inMerge: boolean,
   return out;
 }
 
-/** Does the file on this disk hold what the staging pass keeps back? `sure`: a key itself, never a line that only looks like one. */
+/** Does the file on this disk hold what the staging pass keeps back: a key, or in an agent's file also a line
+ *  that only looks like one (`token: "…"`; in any other file that is an ordinary line)? `sure`: a key itself, in any file. */
 export function holdsSecret(abs: string, repoPath: string, sure = false): boolean {
   let text: string;
   try {
     if (!lstatSync(abs).isFile()) return false;
     text = readFileSync(abs, 'utf-8');
   } catch { return false; }
-  return scrubContent(repoPath, text).some((h) => h.severity === 'block' || (!sure && h.rule === 'generic-secret-assignment'));
+  return scrubContent(repoPath, text).some((h) => h.severity === 'block' || (!sure && h.rule === 'generic-secret-assignment' && isAgentPath(repoPath)));
 }
 
 /** Repo-relative paths held back for a secret right now (their open owner-inbox rows). */
