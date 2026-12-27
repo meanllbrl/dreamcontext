@@ -534,12 +534,17 @@ describe('a child whose turn ended with shells still open is done, and says so (
     hs[0].observe({ type: 'result' });
     await advance(DONE_SETTLE_MS + 3_000, 1_000);
     expect(await ofKind('done', 'c1')).toHaveLength(1);
-    expect((await state()).children.c1.row).toBe('done');
+    // Told at once; its row works until that shell closes (owner 2026-12-26).
+    expect((await state()).children.c1.row).toBe('working');
     const told = doneTexts(delivered);
     expect(told).toHaveLength(1);
     expect(told[0]).toMatch(/child=c1[^\n]*event=done[^\n]*background=1/);
     expect(told[0]).toContain('Still open in the background: 1 shell: tail -n 0 -f /tmp/cds/tokall.log');
     expect(told[0]).toContain(BACKGROUND_DONE_LINE);
+    roster(hs[0], []);
+    await advance(BACKGROUND_WAKE_MS + 2 * STALE_SWEEP_MS, 5_000);
+    expect((await state()).children.c1.row).toBe('done');
+    expect(doneTexts(delivered)).toHaveLength(1);
   });
 
   it('a job still running buys no wait: done goes, and the turn it wakes later is a second done (nothing lost)', async () => {
@@ -688,7 +693,7 @@ describe('a child whose turn ended with shells still open is done, and says so (
     expect(parkBackgroundCount({ backgroundTasks: 1, lastTurn }, 1)).toBe(1);
   });
 
-  it('super state shows the open count, and `background` only until its done went', async () => {
+  it('super state shows the open count, and the row works on after its done went (owner 2026-12-26)', async () => {
     const { hs } = await boot(['c1']);
     roster(hs[0], [{ desc: 'Run the load test' }]);
     hs[0].observe({ type: 'result' });
@@ -696,7 +701,8 @@ describe('a child whose turn ended with shells still open is done, and says so (
     expect(openShellCount(e)).toBe(1);
     expect(backgroundBusy(e)).toBe(true);
     await advance(DONE_SETTLE_MS + 3_000, 1_000);
-    expect((await state()).children.c1.row).toBe('done');
+    expect(await ofKind('done', 'c1')).toHaveLength(1);
+    expect((await state()).children.c1.row).toBe('working');
   });
 
   // Every tool: a Codex child's background terminal and an Antigravity sub-agent reach the same

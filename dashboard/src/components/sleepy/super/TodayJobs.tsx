@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { useI18n } from '../../../context/I18nContext';
+import type { RunningRow } from '../../../lib/superTypes';
 import type { ChatItem, ChatSession } from '../chatSession';
 import { jobProgress, sameProgressItems, type JobProgress } from './jobSteps';
 import { pollMs } from '../../../lib/windowActivity';
@@ -41,9 +42,35 @@ export interface TodayJob {
   lastLine?: string;
   /** A member job asking the Super (not him): the line says so, in gray. */
   asksSuper?: boolean;
+  /** The step only the server knows (`runningStep`): its check waits in line, its own background
+   *  work still runs, or it has not started and says behind what. */
+  step?: { line: string; waits?: boolean };
   /** The stage card its ↩ names when no agenda row does (C3): a loose job's chat card, a
    *  member's team card. Filled in one place, where SuperSurface builds the jobs. */
   cardId?: string;
+}
+
+/** The grey line of a running row's `step`, or nothing (its own words say what it does). */
+export function runningStep(r: Pick<RunningRow, 'step' | 'behind'>, t: (k: string) => string): TodayJob['step'] {
+  if (r.step === 'queue') return { line: t('super.today.inQueue') };
+  if (r.step === 'background') return { line: t('super.today.inBackground') };
+  if (r.step === 'waits') return { line: r.behind ? t('super.today.waitsBehind').replace('{title}', () => r.behind!) : t('super.today.waitsTurn'), waits: true };
+  return undefined;
+}
+
+/** A running row that is no child of the window's own (a thread run, a message), or any row on the
+ *  phone, as a Working row. */
+export function runningJob(r: RunningRow, t: (k: string) => string, asking = false): TodayJob {
+  const step = runningStep(r, t);
+  return { sid: r.key, title: r.title, startedAt: r.startedAt, asking, ...(r.lastLine ? { lastLine: r.lastLine } : {}), ...(step ? { step } : {}) };
+}
+
+/** What a working row says, the first that holds. */
+export function jobLine(job: Pick<TodayJob, 'asking' | 'askLine' | 'asksSuper' | 'step' | 'lastLine' | 'brief'>, born: boolean, now: string | null | undefined, t: (k: string) => string): string {
+  if (job.asking) return job.askLine ?? t('super.today.asking');
+  if (job.asksSuper) return t('super.today.asksSuper');
+  if (job.step) return job.step.line;
+  return born ? t('super.today.starting') : now || job.lastLine || job.brief || t('super.steps.working');
 }
 
 /** ↩ on a job row (C1): the word it reads and what it stages. Absent = no ↩ on that row. */
@@ -140,7 +167,8 @@ function JobRow({ job, title, now, open, onToggle, onOpen, canOpen, ask, touch =
   const gestures = usePhoneMessageGestures({ enabled: menu.length > 0, pressOk: '.today-job-btn' });
   const prog = useSessionProgress(job.session);
   const born = now - job.startedAt < BORN_MS && !prog?.now && !job.member;
-  const said = job.asking ? job.askLine ?? t('super.today.asking') : job.asksSuper ? t('super.today.asksSuper') : born ? t('super.today.starting') : prog?.now || job.lastLine || job.brief || t('super.steps.working');
+  const said = jobLine(job, born, prog?.now, t);
+  const quiet = job.asksSuper || (job.step?.waits && !job.asking);
   const line = job.member ? `${job.member.name} · ${said}` : said;
   const steps = prog?.steps ?? [];
   const name = title ?? job.title;
@@ -152,7 +180,7 @@ function JobRow({ job, title, now, open, onToggle, onOpen, canOpen, ask, touch =
   const press = canOpen && onOpen ? onOpen : steps.length ? onToggle : undefined;
   const time = born ? t('super.today.now') : elapsed(now - job.startedAt, t);
   const lineEl = (
-    <span className="today-line" data-live={job.asking || job.asksSuper ? undefined : 'true'} data-quiet={job.asksSuper ? 'true' : undefined}>
+    <span className="today-line" data-live={job.asking || quiet ? undefined : 'true'} data-quiet={quiet ? 'true' : undefined}>
       {touch ? <><span>{line}</span><span className="today-time">{time}</span></> : line}
     </span>
   );
@@ -206,7 +234,7 @@ function AgentSubRow({ job, now, onOpen, canOpen }: { job: TodayJob; now: number
   const { t } = useI18n();
   const prog = useSessionProgress(job.session);
   const born = now - job.startedAt < BORN_MS && !prog?.now;
-  const line = job.asking ? job.askLine ?? t('super.today.asking') : born ? t('super.today.starting') : prog?.now || job.lastLine || job.brief || t('super.steps.working');
+  const line = jobLine(job, born, prog?.now, t);
   return (
     <button type="button" className="today-agent" data-testid="today-agent" data-sid={job.sid} data-asking={job.asking ? 'true' : undefined} onClick={canOpen ? onOpen : undefined}>
       <span className="today-mark">{jobMarkKind(job) === 'ask' ? <span className="today-ask-dot" aria-hidden /> : <JobRing small />}</span>

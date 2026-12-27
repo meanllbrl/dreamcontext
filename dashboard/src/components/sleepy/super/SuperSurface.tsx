@@ -81,7 +81,7 @@ import { cardFileOf, pageOf, panelActionsOf } from './panelActions';
 import { revealCardFile } from '../../../lib/reveal';
 import { useApi } from '../../../context/VaultContext';
 import { localDay } from './agendaGroups';
-import { TodayTerminals, terminalAsks, type TodayJob, type TodayMember } from './TodayJobs';
+import { runningJob, runningStep, TodayTerminals, terminalAsks, type TodayJob, type TodayMember } from './TodayJobs';
 import { useAccessCards } from '../../../api/access';
 import { usePageTabs } from './usePageTabs';
 import { presentName, slideLabels, stepIndex, type PageTab } from './presentTabs';
@@ -1658,6 +1658,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const othersItems: OthersItem[] = othersIds.map(pillItem);
   // The page's Today column: the running jobs (newest first), each with its live chat when the
   // window has it; a job waiting on the owner says so instead of a step.
+  const runningBy = new Map((state.runningNow ?? []).map((r) => [r.key, r]));
   const todayJobs: TodayJob[] = props.page ? Object.values(state.children)
     .filter((ch) => childIsLive(state, ch.sessionId, props.sessionFor(ch.sessionId) ? chatStatus(props.sessionFor(ch.sessionId)).kind : null))
     .map((ch) => ({
@@ -1670,7 +1671,12 @@ export function SuperSurface(props: SuperSurfaceProps) {
       // Only what is HIS to answer (needsOwner, the very items Waiting on you lists): a question
       // still with the Super is no "waiting on your answer" he could act on (field 2026-11-26).
       asking: asking.has(ch.sessionId),
+      // What its own chat cannot say: its check waits in line, or its turn ended and its work goes on.
+      ...(runningBy.has(ch.sessionId) ? { step: runningStep(runningBy.get(ch.sessionId)!, t) } : {}),
     })) : [];
+  // What no child stands for: a member's thread runs, his message under a post, his message in the
+  // chat. A later message in line says behind what it waits.
+  if (props.page) for (const r of state.runningNow ?? []) if (r.kind !== 'child') todayJobs.push(runningJob(r, t));
   // AI Team jobs the Super gave (C8, frame c1): a running one is a Working row with the member's
   // photo; one asking the Super says so in gray (his own questions are Waiting rows already).
   const teamCards = new Map<string, string>();

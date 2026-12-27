@@ -185,6 +185,7 @@ import { titleFromBrief } from '../../lib/super/remote-view.js';
 import { ledgerPath, readLedger, testMinutesToday, type LedgerRow, type TestMinutes } from '../../lib/run-ledger.js';
 import { noteStageVerb, STAGE_VERBS, type StageVerbEvent } from '../../lib/super/stage-events.js';
 import { padMove } from '../../lib/super/pad-move.js';
+import { wireMemberRuns } from '../member-runs.js';
 import { realPath } from '../../lib/real-path.js';
 import { briefText, briefingBlock } from '../../lib/rules-delivery.js';
 import { threadChannelVerb, threadPostVerb, threadReplyVerb } from '../../lib/threads/handoff.js';
@@ -3492,9 +3493,9 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     // `teamLive` is the owner window's (member text, unfenced): the agent reads each team job's
     // status and last line from `team` below, fenced (D10).
     // His hand marks are heard only in the fenced block on his next message (owner-marks.ts).
-    // `teamToday` is the owner window's too (member text). `later` stays (filtered by the clock): a
+    // `teamToday` and `runningNow` are the owner window's too (member text, his words). `later` stays (filtered by the clock): a
     // line he put off is not chased.
-    const { teamLive: _ownerOnly, teamToday: _ownerToday, ownerMarks: _marks, ownerMarkSeq: _markSeq, ...view } = superStateView(root, settled) as ReturnType<typeof superStateView> & Pick<SuperState, 'ownerMarks' | 'ownerMarkSeq'>;
+    const { teamLive: _ownerOnly, teamToday: _ownerToday, runningNow: _runningNow, ownerMarks: _marks, ownerMarkSeq: _markSeq, ...view } = superStateView(root, settled) as ReturnType<typeof superStateView> & Pick<SuperState, 'ownerMarks' | 'ownerMarkSeq'>;
     // A line no job keeps true, unchanged for PAD_STALE_MS (pad.ts): keep it or close it. An
     // earlier day's Done line is gone even before the next write drops it.
     const pad = (view.pad ?? []).filter((p) => !padRolledOff(p, now)).map((p) => (padStale(p, now) ? { ...p, stale: true, staleMin: Math.floor((now - p.at) / 60_000) } : p));
@@ -5753,6 +5754,7 @@ async function settleApprovals(root: string, state: SuperState): Promise<SuperSt
 // The window's view reads each team card's status through the same live jobs (team.ts imports no
 // server code).
 setTeamLiveSource(liveSayJob);
+wireMemberRuns();
 setTeamJobWatcher(watchTeamJob);
 setTeamFollowUpNote(noteFollowUp);
 
@@ -6360,7 +6362,7 @@ async function recordEnded(contextRoot: string, sid: string, guard?: (s: SuperSt
     // A result it owed a member (`team answer --after`) is kept now: no done of it will come.
     if (x.reportTo) {
       const e = getChat(sid);
-      promised = { member: x.reportTo.member, request: x.reportTo.request, child: sid, event: x.row === 'done' ? 'done' : 'gone', text: (e?.lastAssistantText[e.lastAssistantText.length - 1] ?? '').trim() };
+      promised = { member: x.reportTo.member, request: x.reportTo.request, child: sid, event: x.row === 'done' || x.toldEnd !== undefined ? 'done' : 'gone', text: (e?.lastAssistantText[e.lastAssistantText.length - 1] ?? '').trim() };
       delete x.reportTo;
     }
     x.endedAt = now;

@@ -1213,12 +1213,11 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
 }
 
 /** What waits on the owner everywhere a count is drawn (the tile, the phone chip, the Agenda
- *  button and pill): Waiting on you plus what the Super left unanswered. One rule, so no surface
- *  reads "nothing" while a line is unanswered. */
+ *  button and pill): the rows of Waiting on you, nothing else. What the Super still owes him an
+ *  answer to is the Super's next work (Still open, SuperAgenda `upNext`): it asks nothing of him,
+ *  and a pink number over a closed "Still open" pointed at no row (owner 2026-12-26). */
 export function agendaWaitingCount(state: Pick<SuperState, 'queue' | 'pad' | 'owed'> & Partial<Pick<SuperState, 'later' | 'children'>>, look: JobLook, now = Date.now()): number {
-  return superNotepad(state, look, now).waiting.filter((r) => r.laterUntil === undefined).length
-    // A last step a job is on now, or one that rests, is not in Waiting on you (todayGroups).
-    + superUnanswered(state, now).filter((r) => !r.resting && (r.untold || !r.step?.runs.length)).length;
+  return superNotepad(state, look, now).waiting.filter((r) => r.laterUntil === undefined).length;
 }
 
 // ─── Writing about one agenda line (owner 2026-10-23) ────────────────────────────

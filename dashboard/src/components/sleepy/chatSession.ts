@@ -3187,7 +3187,8 @@ export function createChatSession(
     if (ev.kind === 'super-digest') {
       if (!superMirror) return;
       const d = readSuperDigest(ev.body);
-      if (!d || d.key === superDigest?.key) return;
+      // The running rows move without the key (their lines, every few seconds).
+      if (!d || (d.key === superDigest?.key && JSON.stringify(d.running) === JSON.stringify(superDigest?.running))) return;
       superDigest = d;
       for (const fn of [...digestListeners]) {
         try { fn(d); } catch (err) { console.warn('[chat] digest listener failed:', err); }

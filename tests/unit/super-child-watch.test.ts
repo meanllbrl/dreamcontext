@@ -284,6 +284,50 @@ describe('a phone open of a Super child is a watch-only mirror (AC12)', () => {
   });
 });
 
+describe('a job an AI Team member gave out is watched the same way', () => {
+  const MEMBER = '22222222-3333-4444-8555-666666666666';
+  /** A member's own record in `ctx`, holding `child`. */
+  async function seedMember(ctx: string, child: string): Promise<void> {
+    mkdirSync(join(ctx, 'state', '.super', 'members'), { recursive: true });
+    writeFileSync(join(ctx, 'state', '.super', 'members', 'rota.json'), JSON.stringify({
+      ...emptySuperState(), session: MEMBER, enabled: true, member: 'rota',
+      children: { [child]: { sessionId: child, brief: 'job', adopted: false, startedAt: 1 } },
+    }));
+    await readSuperState(ctx, 'm:rota');
+  }
+  afterEach(() => { rmSync(join(root, 'state', '.super'), { recursive: true, force: true }); });
+
+  it('its lines come live, the phone\'s words do not reach it, the Mac keeps the chat', async () => {
+    await seed(true, { children: {} });
+    await seedMember(root, CHILD);
+    const { mac, child } = startChild();
+    const o = await open(`resume=${CHILD}&reattach=passive`);
+    expect(o.status).toBe(101);
+    await vi.waitFor(() => expect(watchOnly(o)).toBe(true));
+    child.stdout.emit('data', Buffer.from(`${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'working on it' }] } })}\n`));
+    await vi.waitFor(() => expect(o.frames.some((f) => f.type === 'assistant')).toBe(true));
+    const before = child.stdin.write.mock.calls.length;
+    o.ws.send(JSON.stringify({ type: 'user', text: 'from the phone' }));
+    await new Promise((r) => setTimeout(r, 150));
+    expect(child.stdin.write.mock.calls.length).toBe(before);
+    expect(findLiveChat(CHILD)?.holder?.()).toBe(mac);
+    expect(spawned).toHaveLength(1);
+    o.ws.close();
+  });
+
+  it('a member\'s job of ANOTHER project stays shut, in every way to name it', async () => {
+    await seed(true, { children: {} });
+    await seedMember(join(dir, 'other-proj', '_dream_context'), OTHER);
+    startChild(OTHER);
+    for (const q of [`resume=${OTHER}`, `sessionId=${OTHER}`, `resume=${OTHER}&reattach=1`, `resume=${OTHER}&reattach=passive`, `resume=${OTHER.toUpperCase()}`]) {
+      const o = await open(q);
+      expect(o.status, q).toBe(403);
+      expect(o.frames, q).toEqual([]);
+    }
+    expect(spawned).toHaveLength(1);
+  });
+});
+
 describe('phone-held: ONE definition', () => {
   it('a phone holder socket, or a phone open in flight; a laptop holder or a watcher is not', async () => {
     await seed(false, { children: {} });

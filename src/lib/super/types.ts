@@ -9,6 +9,7 @@
  */
 
 import { both } from '../telegram/both.js';
+import type { RunningRow } from './running-work.js';
 import type { OwnerCardKind, OwnerWaitKind } from './owner-wait.js';
 import type { CardSpec } from '../cards/public.js';
 import { parseViewBlock } from '../chat-view-spec.js';
@@ -928,6 +929,10 @@ export interface SuperChild {
   /** The end (epoch ms) of the FIRST turn held as a wait since the last result: WAIT_RESULT_MAX_MS
    *  counts from it, so a chain of wake turns never restarts the limit. Cleared with a done. */
   waitSince?: number;
+  /** The end (epoch ms) of a turn whose result went to the Super while the child's own background
+   *  work still ran: the row keeps working (telling a result is not the end of the job) and rests
+   *  in `done`, untold, once that work closes with no newer turn. */
+  toldEnd?: number;
   /** The task this job belongs to (`super brief --task`, `delegate --task`): a slug under state/. */
   task?: string;
   /** Why the row is `stuck`: an error turn, a working turn silent past the stale bar, or a child
@@ -3086,6 +3091,8 @@ export interface SuperStateView extends SuperState {
   /** The owner window's Today rows for AI Team jobs (team.ts `teamTodayRows`): live ones and the
    *  ones that ended today. Never in the Super's own `super state`. Absent: none. */
   teamToday?: TeamTodayRow[];
+  /** What this Super works on now, whatever started it (running-work.ts). Absent: nothing. */
+  runningNow?: RunningRow[];
   /** Queue items whose banner the server posted (lib/super/owner-question.ts): the job bar posts
    *  no second one. Absent: none. */
   bannered?: string[];
