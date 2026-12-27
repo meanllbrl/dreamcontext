@@ -29,6 +29,7 @@ export const PRODUCT_MKDTEMP_PREFIXES: readonly string[] = [
   'dc-device-',
   'dc-held-',
   'dc-icon-',
+  'dc-join-',
   'dc-media-',
   'dc-mockup-shot-',
   'dc-page-pdf-',
