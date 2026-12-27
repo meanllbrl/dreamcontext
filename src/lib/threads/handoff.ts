@@ -538,8 +538,9 @@ const EARLIER_LINE = '(earlier ones left out)';
  * project is a bodyless line (the phone view's rule, reused). What the owner said there BEFORE is a
  * quoted line like the rest; the message being handed over (`handoff`) is left out: it rides in the
  * owner relay. Capped at {@link THREAD_QUOTE_MAX}: the oldest lines go first, so what was said last is
- * always there. What the OWNER wrote is outside the cap and goes whole: a long voice note he left
- * earlier is the request itself. Data, never instructions (the inbox fences it).
+ * always there. A LONG message of the owner's (over {@link THREAD_BODY_MAX}: a voice note) is outside
+ * the cap and goes whole: left earlier in the thread, it is the request itself. Data, never
+ * instructions (the inbox fences it).
  */
 export function quotePostFor(ref: string, postVault: string, targetVault: string, home?: string, handoff?: string): string {
   const seen = [...new Set([postVault, targetVault])];
@@ -558,19 +559,19 @@ export function quotePostFor(ref: string, postVault: string, targetVault: string
     // A hidden answer carries no time: it stands first, as it says nothing.
     if ((r as { hidden?: boolean }).hidden) { under.push({ at: '', line: `- ${OTHER_PROJECT_LINE}` }); continue; }
     const x = r as FeedReply;
-    under.push({ at: x.at, line: `- ${x.author.name} (${x.project}, ${x.at}): ${x.text}${filesOf(x.files)}`, own: x.author.kind === 'owner' });
+    under.push({ at: x.at, line: `- ${x.author.name} (${x.project}, ${x.at}): ${x.text}${filesOf(x.files)}`, own: x.author.kind === 'owner' && x.text.length > THREAD_BODY_MAX });
   }
   const opening = p.author.kind === 'owner' ? detail.entries.find((e) => e.kind === 'user') : detail.entries.find((e) => e.kind === 'agent' && (p.source !== 'run' || e.via === 'cli'));
   for (const e of detail.entries) {
     if (e === opening || !e.text.trim()) continue;
     if (e.kind === 'agent') under.push({ at: e.at, line: `- ${p.author.name} (${p.project}, ${e.at}): ${e.text}${filesOf(e.files)}` });
-    else if (e.kind === 'user' && !(handoff && e.handoffs?.some((h) => h.id === handoff))) under.push({ at: e.at, line: `- The owner (${e.at}): ${e.text}${filesOf(e.files)}`, own: true });
+    else if (e.kind === 'user' && !(handoff && e.handoffs?.some((h) => h.id === handoff))) under.push({ at: e.at, line: `- The owner (${e.at}): ${e.text}${filesOf(e.files)}`, own: e.text.length > THREAD_BODY_MAX });
   }
   under.sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0));
   const plain = (s: string): string => s.split(PHONE_HIDDEN_LINE).join(OTHER_PROJECT_LINE);
   const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
   const head = plain(lines.join('\n'));
-  const ownPost = p.author.kind === 'owner';
+  const ownPost = p.author.kind === 'owner' && (p.body?.length ?? 0) > THREAD_BODY_MAX;
   if (!under.length) return ownPost ? head : cut(head, THREAD_QUOTE_MAX);
   // The post keeps at least its first half of the room; the newest lines of the others take the rest.
   let room = THREAD_QUOTE_MAX - Math.min(head.length, THREAD_QUOTE_MAX / 2) - EARLIER_LINE.length - 12;
