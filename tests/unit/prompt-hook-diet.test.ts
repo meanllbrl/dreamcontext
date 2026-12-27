@@ -95,6 +95,7 @@ describe('recallQuery: the owner words, nothing a machine wrote (MM-1)', () => {
     // Also with the app's real block after his mention.
     const real = '\n<dc-browser variant=has>\napp text\n</dc-browser>';
     expect(recallQuery(`what does the <dc-browser> note do in search${real}`)).toMatch(/note do in search$/);
+    expect(recallQuery(`the <dc-browser note is searched, fix that${real}`)).toMatch(/fix that$/);
     const first = `<dc-browser> note is searched, fix that${real}`;
     expect(promptOwnerText(first)).toContain('note is searched, fix that');
     expect(promptOwnerText(first)).not.toContain('app text');
