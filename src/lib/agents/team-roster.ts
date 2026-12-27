@@ -570,7 +570,7 @@ const SERVER_LINE_RE = /If you start a dev server, pin its url \(a `dream-view` 
 const MACHINE_BLOCK_RE = /\[SYSTEM NOTIFICATION - NOT USER INPUT\][^\n]*(?:\n(?!\s*\n)(?!<task-notification>)[^\n]*)*|<task-notification>[\s\S]*?(?:<\/task-notification>|$)|<voice-take\b[^>\n]{0,300}>|<system-reminder>[\s\S]*?(?:<\/system-reminder>|$)|(?:Another Claude session sent a message:\s*)?<agent-message\b[\s\S]*?(?:<\/agent-message>|$)|That "other Claude session" is an agent[^\n]*|<dreamcontext-owner-rules>[\s\S]*?(?:<\/dreamcontext-owner-rules>|$)/g;
 /** A closed block of the app's own (the browser note, a mode note, …), wherever it stands in the message. Its body
  *  never crosses another opening of the same tag: a tag he only names ahead of the real block keeps his words. */
-const APP_BLOCK_RE = new RegExp(`<(${APP_BLOCK_TAGS})(?:\\s[^>]{0,300})?>(?:(?!<\\1[\\s>])[\\s\\S])*?<\\/\\1>`, 'g');
+const APP_BLOCK_RE = new RegExp(`<(${APP_BLOCK_TAGS})(?:\\s[^<>]{0,300})?>(?:(?!<\\1[\\s>])[\\s\\S])*?<\\/\\1>`, 'g');
 /** Text minus every block a machine wrote. */
 const withoutMachineBlocks = (text: string, by: string): string => text.replace(APP_BLOCK_RE, by).replace(MACHINE_BLOCK_RE, by);
 /**
