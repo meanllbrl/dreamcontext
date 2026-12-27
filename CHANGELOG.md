@@ -2,6 +2,25 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.36] - 2026-12-27
+
+Local build: memory searches on your message, not on the text the app adds to it.
+
+- **The app's own notes are left out of the memory search.** The browser note, server notes and the full-session line no longer steer which files an agent gets.
+- **A command line is no longer read as naming a connected project,** so its unrelated files stay out of the chat.
+- **When a turn is too long for whole memory entries, their file paths still arrive.**
+
+## [0.50.35] - 2026-12-27
+
+Local build: your members' running work and long voice notes, and a second dashboard no longer doubles timed jobs.
+
+- **A second dashboard runs none of the app's timed jobs.** Timed jobs, wakes, Telegram and Slack bots and clean-up run only in the server the app itself started.
+- **Your words under a member's post are taken at once.** The status line shows within seconds, a second message starts beside the first, and a waiting reply survives a restart.
+- **A member's running work shows on its Agenda and Stage,** and opens read only on the phone.
+- **The team sync only speaks up for a key in a file.** A file two people changed raises nothing; a file with a key in it says it was not shared.
+- **A chat opened from History shows the last answer first** and says it is loading; what you write meanwhile stays.
+- **A long voice note goes whole in Threads,** and a long message comes folded with Show more on the phone.
+
 ## [0.50.34] - 2026-12-26
 
 Local build: the phone stays connected to the Mac, and an agent's post in Threads reaches you.

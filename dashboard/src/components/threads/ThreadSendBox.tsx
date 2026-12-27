@@ -92,11 +92,13 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
       (err: unknown) => { sendFailed(m.id, sayErrorKey(err)); },
     );
   }, [say]);
+  /** Why the last voice note's words stayed here: its bubble says this, never "not reachable". */
+  const [keptWhy, setKeptWhy] = useState('');
   /** `apart`: a voice note's words or a message that waited for its voice chip, never the field's. */
   const send = useCallback((text: string, apart = false) => {
     setMenuOpen(false);
     // Too long is said while the words are still in the field, where he can shorten them.
-    if (text.length > SAY_TEXT_MAX) { hostRef.current?.setNote({ kind: 'error', text: t('threads.say.tooLong') }); return false; }
+    if (text.length > SAY_TEXT_MAX) { hostRef.current?.setNote({ kind: 'error', text: t('threads.say.tooLong') }); if (apart) setKeptWhy(t('threads.say.tooLong')); return false; }
     const intent: HandoffIntent = intentFor(text, pendingRef.current, Date.now());
     // A voice note that goes meanwhile does not use up what he chose for the message he is writing.
     if (!apart || intent !== 'job') pendingRef.current = null;
@@ -107,6 +109,7 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
         ? t(live.current.loaded ? 'threads.panel.noOne' : 'threads.panel.targetsNotReady').replace('{name}', unknown)
         : refused?.reason ?? t('threads.panel.unavailable').replace('{name}', refused?.name ?? '');
       hostRef.current?.setNote({ kind: 'error', text: note });
+      if (apart) setKeptWhy(note);
       // Not the field's, and the field is free: he can mend the words there.
       if (apart && threadBucketDraft(scratchId) === '') { hostRef.current?.restoreLastSent(); return undefined; }
       // Nothing left the box: the composer keeps the field (or the note's bubble) as it is.
@@ -337,7 +340,7 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
       {/* His voice notes sent first, while their words are written out (or kept with Try again
           when they could not be): the chat draws them at its end (ChatPane), so the box that
           sends them draws them here, right above itself, at the end of the thread or channel. */}
-      <div className="th-pending" ref={listRef} data-testid="threads-pending-voice"><PendingBubbles items={unsent} actions={unsentActions} reasonFirst /><PendingVoiceBubbles session={composer.host} reasonFirst /></div>
+      <div className="th-pending" ref={listRef} data-testid="threads-pending-voice"><PendingBubbles items={unsent} actions={unsentActions} reasonFirst /><PendingVoiceBubbles session={composer.host} reasonFirst unsent={keptWhy || t('threads.say.failed')} /></div>
       <AppApiScope vault={boxVault}>{composerEl}</AppApiScope>
       {!glass && <button type="button" className={`th-sendcar${menuOpen ? ' is-open' : ''}`} aria-haspopup="menu" aria-expanded={menuOpen}
         aria-label={t('threads.send.menu')} title={t('threads.send.menu')} onClick={() => setMenuOpen((o) => !o)} data-testid="threads-send-caret">▾</button>}

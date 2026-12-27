@@ -632,13 +632,14 @@ export function useConfirmAgentSync() {
   });
 }
 
-export function useOwnerInbox() {
+export function useOwnerInbox(enabled = true) {
   const api = useApi();
   return useQuery({
     queryKey: ['agents', 'inbox'],
     queryFn: () => api.get<{ rows: OwnerInboxRow[] }>('/agents/inbox').then((r) => r.rows),
+    enabled,
     retry: 0,
-    // Hub-bound (the agents and automations kinds): no timer (W2 C10).
+    // Hub-bound (its own `inbox` kind beside the agents'): no timer (W2 C10).
   });
 }
 

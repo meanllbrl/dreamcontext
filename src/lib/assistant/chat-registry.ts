@@ -543,7 +543,7 @@ export const BACKGROUND_SILENT_MS = 10 * 60_000;
 
 /** A heavy step a chat waits on or runs: its check id (`--wait h…`) and its command, when known.
  *  `shells`: the command lines each step seen hangs under, one list per shell (child-shells.ts). */
-export interface HeavyStep { at: number; id?: string; what?: string; shells?: string[][] }
+export interface HeavyStep { at: number; id?: string; what?: string; shells?: string[][]; /** The builder process of the step (running-work.ts reads from it whether the step still waits in line). */ pid?: number }
 
 /** How long one sighting of a heavy step holds. The park sweep looks every minute; a `--wait` loop
  *  has a gap between two calls, and a look can be late on a loaded Mac. */
@@ -676,6 +676,14 @@ const SERVER_PROGRAM = /(?:^|[;&|(]\s*|\b(?:nohup|exec)\s+)\s*(?:[A-Za-z_][\w]*=
 export function onChatChange(fn: (c: ChatChange) => void): () => void {
   listeners.add(fn);
   return () => { listeners.delete(fn); };
+}
+
+/** A chat's background roster moved (`backgroundShells`): a task started, ended or was stopped.
+ *  Told in the same tick as the frame, before the turn a task's end wakes. */
+const rosterListeners = new Set<(e: Readonly<ChatEntry>) => void>();
+export function onRosterChange(fn: (e: Readonly<ChatEntry>) => void): () => void {
+  rosterListeners.add(fn);
+  return () => { rosterListeners.delete(fn); };
 }
 
 /** A question or permission of a chat was answered through its window (the Mac card, the
@@ -1227,6 +1235,7 @@ export function registerChat(init: {
       return !persistentBackground({ ...r, command: shells[i]?.command });
     }).length;
     if (jobs > 0) e.backgroundJobs = jobs; else delete e.backgroundJobs;
+    for (const fn of [...rosterListeners]) { try { fn(e); } catch { /* a listener's failure is its own */ } }
   };
   const resultText = (raw: unknown): string => typeof raw === 'string' ? raw : Array.isArray(raw) ? raw.map((x) => (x && typeof x === 'object' && typeof (x as { text?: unknown }).text === 'string' ? (x as { text: string }).text : '')).join('\n') : '';
   /** The tasks this server asked the CLI to stop (`stop_task`: the window's Stop, the idle server sweep). */
@@ -1698,6 +1707,7 @@ export function _resetChatRegistry(): void {
   waiters.clear();
   deathTimers.clear();
   listeners.clear();
+  rosterListeners.clear();
   ownerListeners.clear();
   unheard.clear();
   waitOrigins.clear();

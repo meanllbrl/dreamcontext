@@ -65,9 +65,19 @@ export function transcriptTail(items: readonly HistoryEntry[], bytes = KEPT_TRAN
   return out.reverse();
 }
 
+/** Told when a transcript is kept, whoever read it ({@link onTranscriptKept}). */
+const keptSubs = new Set<(vault: string, claudeId: string) => void>();
+/** A chat still waiting on its own read draws what another read of the same conversation brought. */
+export function onTranscriptKept(fn: (vault: string, claudeId: string) => void): () => void {
+  keptSubs.add(fn);
+  return () => { keptSubs.delete(fn); };
+}
+const tellKept = (vault: string, claudeId: string) => { for (const fn of [...keptSubs]) fn(vault, claudeId); };
+
 export function keepSuperTranscript(vault: string, claudeId: string, items: readonly HistoryEntry[], s: StorageLike | null = store(), superSlot = 'main'): void {
   if (!vault || !claudeId || !items.length) return;
   keep(transcriptKey(vault, superSlot), { claudeId, items: transcriptTail(items) }, s);
+  tellKept(vault, claudeId);
 }
 
 /** The kept tail of THIS conversation; a copy of another one (an older session) is not it. */
@@ -85,6 +95,7 @@ const chatTranscriptKey = (vault: string, claudeId: string) => `chat-transcript:
 export function keepChatTranscript(vault: string, claudeId: string, items: readonly HistoryEntry[], opts: { appChat?: boolean } = {}, s: StorageLike | null = store()): void {
   if (!vault || !claudeId || !items.length) return;
   keep(chatTranscriptKey(vault, claudeId), { appChat: !!opts.appChat, items: transcriptTail(items) }, s);
+  tellKept(vault, claudeId);
 }
 
 /** The kept tail and whether its chat is an app chat (untrusted model text: drawn under the

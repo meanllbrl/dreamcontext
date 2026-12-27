@@ -4,13 +4,12 @@
  * (`superDigestFor`). Pure.
  *
  * MIRRORED from dashboard/src/components/sleepy/super/phoneDigest.ts `digestToNotepadInput` +
- * superHandover.ts `superNotepad` / `agendaWaitingCount` / `superUnanswered` (needsOwner,
+ * superHandover.ts `superNotepad` / `agendaWaitingCount` (needsOwner,
  * queueHead, isQuestionOpen, the pad's day rules): change both or neither. Pinned by
  * tests/unit/apps-widget-dc.test.ts, which feeds the same digests to both and requires equal rows
  * and counts.
  */
 import type { SuperDigest } from './phone-mirror.js';
-import { owedVisible } from './owed.js';
 import { shownQuestion } from './question-text.js';
 import type { WidgetDoc, WidgetSize } from '../apps/widget/doc.js';
 import { cutWidgetDoc } from '../apps/widget/doc.js';
@@ -19,7 +18,7 @@ import { cutWidgetDoc } from '../apps/widget/doc.js';
 export interface AgendaWidgetRow { key: string; text: string; line: string }
 
 export interface AgendaWidgetRows {
-  /** What the Agenda button counts, in its order: the unanswered lines first, then Waiting on you (Later left out). */
+  /** What the Agenda button counts, in its order: Waiting on you (Later left out). */
   waiting: AgendaWidgetRow[];
   waitingCount: number;
   /** The Super's own Now lines. */
@@ -95,17 +94,8 @@ export function agendaRowsFromDigest(d: SuperDigest, superTitle: string, now: nu
       nowRows.push({ key: `n:${p.id}`, text: p.text, line: '' });
     }
   }
-  // One row per job (its last step stands for its result); a step a job is on now, or one that rests
-  // since an earlier day with no place said, waits on nobody, unless its result was never told.
-  const shown = (d.owed ?? []).filter((o) => owedVisible(o, now));
-  const steps = new Set(shown.filter((o) => o.kind === 'step' && o.child).map((o) => o.child!));
-  const untold = new Set(shown.filter((o) => o.kind === 'result' && o.child).map((o) => o.child!));
-  const unanswered: AgendaWidgetRow[] = shown
-    .filter((o) => (o.kind === 'result' ? !(o.child && steps.has(o.child))
-      : o.kind !== 'step' || (!!o.child && untold.has(o.child)) || !(o.runs || (o.where === 'unknown' && o.at < dayStart))))
-    .sort((a, b) => a.seq - b.seq)
-    .map((o) => ({ key: `o:${o.id}`, text: o.gist, line: '' }));
-  const counted = [...unanswered, ...waiting.filter((r) => !r.later).map(({ later: _l, ...r }) => r)];
+  // What the Super still owes him an answer to is its own next work (Still open), never counted here.
+  const counted = waiting.filter((r) => !r.later).map(({ later: _l, ...r }) => r);
   return { waiting: counted, waitingCount: counted.length, now: nowRows };
 }
 

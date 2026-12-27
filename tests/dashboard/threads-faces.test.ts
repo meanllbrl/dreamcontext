@@ -18,6 +18,7 @@ const t = (k: string) => ({
   'threads.you': 'You',
   'threads.went.run': 'Went to {name}: it picks this run back up and answers here',
   'threads.went.runAnswered': 'Went to {name}, who picked this run back up',
+  'threads.went.runWaits': 'Went to {name}: it waits for the answer being written now',
   'threads.went.nowhere': 'This reached no one. Type @ to hand it to someone.',
   'threads.went.away': 'Handed to a project not on this phone. Its answer is in that project.',
 } as Record<string, string>)[k] ?? k;
@@ -88,6 +89,7 @@ describe('his own lines', () => {
     expect(ownerWentLine({ to: 'run', answered: false }, 'Quill', t)).toBe('Went to Quill: it picks this run back up and answers here');
     const answered = threadsLines(detail('run', true)).find((l) => l.kind === 'owner');
     expect(answered).toMatchObject({ went: { to: 'run', answered: true } });
+    expect(ownerWentLine({ to: 'run', answered: false, waits: true }, 'Quill', t)).toBe('Went to Quill: it waits for the answer being written now');
   });
 
   it('words with a hand-off carry no extra line; words that reached no one say so', () => {

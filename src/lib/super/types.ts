@@ -8,7 +8,9 @@
  * one, change the other; `tests/unit/super-types-mirror.test.ts` pins the pair.
  */
 
+import { OWNER_TEXT_MAX_CHARS } from '../automations/types.js';
 import { both } from '../telegram/both.js';
+import type { RunningRow } from './running-work.js';
 import type { OwnerCardKind, OwnerWaitKind } from './owner-wait.js';
 import type { CardSpec } from '../cards/public.js';
 import { parseViewBlock } from '../chat-view-spec.js';
@@ -928,6 +930,10 @@ export interface SuperChild {
   /** The end (epoch ms) of the FIRST turn held as a wait since the last result: WAIT_RESULT_MAX_MS
    *  counts from it, so a chain of wake turns never restarts the limit. Cleared with a done. */
   waitSince?: number;
+  /** The end (epoch ms) of a turn whose result went to the Super while the child's own background
+   *  work still ran: the row keeps working (telling a result is not the end of the job) and rests
+   *  in `done`, untold, once that work closes with no newer turn. */
+  toldEnd?: number;
   /** The task this job belongs to (`super brief --task`, `delegate --task`): a slug under state/. */
   task?: string;
   /** Why the row is `stuck`: an error turn, a working turn silent past the stale bar, or a child
@@ -1361,6 +1367,9 @@ export interface SuperQueueItem {
    *  and its intent (job: work, then answer; fyi: note or learn it, answer one line). Server-written
    *  by the `say` route only; the post's text rides `text`, quoted as data. */
   thread?: { ref: string; handoff: string; intent: 'job' | 'fyi' };
+  /** A `request` that comes from a post in Threads (`team ask --post`): that post's ref, the one
+   *  link between the Super Agent's job and what the owner said under the post. */
+  post?: string;
   /** A `migration` item's due agentTask ids (the installed CLI's list). Server-written. */
   migration?: string[];
 }
@@ -1670,6 +1679,8 @@ export const MAX_OPEN_REQUESTS = 20;
 /** The longest `request` text / `reply` text / `result` a record keeps. */
 export const MAX_REQUEST_TEXT = 16_000;
 export const MAX_REQUEST_RESULT = 4_000;
+/** A `thread-job`'s quoted post: the owner's own words in it go whole (a long voice note). */
+export const MAX_THREAD_JOB_TEXT = MAX_REQUEST_TEXT + OWNER_TEXT_MAX_CHARS;
 
 /**
  * One member as `GET /api/agent/sessions?summary=1` lists it (plan-r10 1, 1f; Wave 3 reads it):
@@ -1757,6 +1768,8 @@ export interface SuperTeamJob {
   others?: true;
   /** Where the owner wants its result (`team ask --target`, where.ts K1): a done short of it opens a step debt. */
   target?: WhereTarget;
+  /** The Threads post it comes from (`team ask --post`): its ref. */
+  post?: string;
   /** The task it works for (`team ask --task`): its decision ledger rode the brief (K3). */
   task?: string;
   /** The model and effort this job runs on: its own (`team ask --model/--effort`), else the
@@ -3081,6 +3094,8 @@ export interface SuperStateView extends SuperState {
   /** The owner window's Today rows for AI Team jobs (team.ts `teamTodayRows`): live ones and the
    *  ones that ended today. Never in the Super's own `super state`. Absent: none. */
   teamToday?: TeamTodayRow[];
+  /** What this Super works on now, whatever started it (running-work.ts). Absent: nothing. */
+  runningNow?: RunningRow[];
   /** Queue items whose banner the server posted (lib/super/owner-question.ts): the job bar posts
    *  no second one. Absent: none. */
   bannered?: string[];

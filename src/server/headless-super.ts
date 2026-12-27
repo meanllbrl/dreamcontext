@@ -142,7 +142,7 @@ export function wakeSuperHeadlessDetail(o: HeadlessSuperOpts): Promise<HeadlessW
 
 /**
  * The inbox wakes a stopped Super holding team mail (owner 2026-11-22, the window closed), and tells the
- * owner its one "could not start" line through the Super bot or a banner. The desktop server only.
+ * owner its one "could not start" line through the Super bot or a banner. The app's own server only.
  */
 export function wireSuperWake(opts: { wake: boolean }): void {
   if (opts.wake) setSuperWaker((o) => wakeSuperHeadlessDetail({ contextRoot: o.root, sessionId: o.sessionId, member: o.member, cause: o.cause, vault: superVaultName(o.root) }));

@@ -138,7 +138,12 @@ export function startTranscriptIndex(opts: { home?: string; sweepMs?: number; li
   const capFresh = () => { while (fresh.size > TRANSCRIPT_FRESH_MAX) fresh.delete(fresh.keys().next().value as string); };
   const runList = async (): Promise<void> => {
     let mtimeMs: number;
-    try { mtimeMs = (await fsp.stat(base)).mtimeMs; } catch { return; }
+    try { mtimeMs = (await fsp.stat(base)).mtimeMs; } catch {
+      // No projects folder yet (a Mac where Claude has not run): an empty listing, so the first
+      // folders to appear count as new. Taken as old, their chats answered empty until a sweep.
+      listed ??= { mtimeMs: -1, names, real, fresh };
+      return;
+    }
     if (listed && listed.mtimeMs === mtimeMs) return;
     let list: string[];
     try { list = await fsp.readdir(base); } catch { return; }

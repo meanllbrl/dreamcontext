@@ -96,7 +96,7 @@ export async function sweepResumeRecords(deps: ResumeWakerDeps = {}): Promise<Ar
 
 let timer: ReturnType<typeof setInterval> | null = null;
 
-/** Boot sweep, then one every minute; one at a time. Desktop server only. */
+/** Boot sweep, then one every minute; one at a time. The app's own server only (desktop.ts `isAppServer`). */
 export function startResumeWaker(deps: ResumeWakerDeps = {}): () => void {
   let sweeping = false;
   const run = () => {

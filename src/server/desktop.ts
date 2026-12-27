@@ -20,12 +20,15 @@ export function isDesktop(): boolean {
 }
 
 /**
- * May this server hold the Mac's one phone connection (its address, tunnel, App hosts, widgets)?
+ * Is this THE server of the app on this Mac? The one rule for whatever may exist once per Mac: the
+ * phone connection (its address, tunnel, App hosts, widgets), the Super's timed jobs and wakes, the
+ * Telegram and Slack bots, the boot repair of the Super records, the worktree clean-up.
  * Only the server the app itself started. An agent's shell inherits DREAMCONTEXT_DESKTOP=1, so a
- * `dreamcontext dashboard` it opens looks like the app and used to take the address from it. A
- * trial home (a temp folder) has its own address, or none, and is free to.
+ * `dreamcontext dashboard` it opens looks like the app: it took the address from it, and ran the
+ * same timed job in the same conversation beside it (26 Dec). A trial home (a temp folder) has its
+ * own everything and is free to. `isDesktop()` stays the gate of what a server does for its own page.
  */
-export function ownsPhoneConnection(env: NodeJS.ProcessEnv = process.env, ppid: number = process.ppid, home?: string): boolean {
+export function isAppServer(env: NodeJS.ProcessEnv = process.env, ppid: number = process.ppid, home?: string): boolean {
   return env.DREAMCONTEXT_DESKTOP === '1' && (ppid === Number(env.DREAMCONTEXT_PARENT_PID) || isScratchHome(home));
 }
 

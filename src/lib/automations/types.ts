@@ -797,6 +797,12 @@ export interface ThreadEntry {
   /** Phone view only, never stored: how many of this entry's hand-offs went to a project not on the
    *  phone (left out of `handoffs`). They reached their target; the phone just cannot show where. */
   handedAway?: number;
+  /** A `queued` line whose agent was busy: the first words of what this message waits behind, or ''
+   *  when they are not this post's to show. Absent: it starts at once. */
+  behind?: string;
+  /** A `user` entry: the message's own id (say-once.ts), so the same message sent again after a
+   *  server died in the middle finishes this entry's hand-offs instead of making a second one. */
+  sayId?: string;
 }
 
 /** One run's thread, as a channel list renders it. */
@@ -814,8 +820,13 @@ export interface ThreadRunSummary {
 /** Per entry. A post is a summary, not a document: the document rides as a
  *  `files[]` path. */
 export const THREAD_TEXT_MAX_CHARS = 2000;
+/** His own words are never a summary: a 20 minute voice note is about 20,000 characters, and it goes
+ *  whole (owner 2026-12-26: a 2:30 note was refused at the agents' cap). The owner ledger's cap. */
+export const OWNER_TEXT_MAX_CHARS = 64 * 1024;
 /** Hard ceiling on one serialized entry block, after text truncation. */
 export const THREAD_ENTRY_MAX_BYTES = 8 * 1024;
+/** The same ceiling for an entry of his ({@link OWNER_TEXT_MAX_CHARS}, escaped). */
+export const OWNER_ENTRY_MAX_BYTES = 512 * 1024;
 /** Per day file. A further append that day is REFUSED with an error, never
  *  dropped silently — a post the agent believes it made is worse than one it
  *  knows it could not. */
