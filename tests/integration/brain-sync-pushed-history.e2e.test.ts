@@ -29,6 +29,11 @@ describe('a secret in an earlier version of an unpushed commit', () => {
       if (end === 'sleep') {
         const old = new Date(Date.now() - 3 * 60 * 60_000);
         utimesSync(join(m.b, CODE), old, old);
+        // With the key in it the file is kept out: sleep leaves it alone.
+        expect((await prepareHeld(ctx(m.b))).drafts).toEqual([]);
+        // The key gone, it waits for sleep again.
+        write(m.b, CODE, code('30 (B)'));
+        utimesSync(join(m.b, CODE), old, old);
         const d = (await prepareHeld(ctx(m.b))).drafts[0]!;
         expect(await settleHeld(ctx(m.b), d.id, { take: 'team', how: 'theirs' })).toEqual({ ok: true, state: 'applied' });
       } else write(m.b, CODE, code('20 (A)'));

@@ -1226,6 +1226,8 @@ export interface SuperStateView extends SuperState {
   teamLive?: Record<string, { status: TeamJobStatus; lastLine: string; sessionId?: string; resumable?: boolean; prevSessionId?: string }>;
   /** AI Team jobs on the owner's Today (server team.ts `teamTodayRows`). Absent: none. */
   teamToday?: TeamTodayRow[];
+  /** What this Super works on now, whatever started it. Absent: nothing (or an older server). */
+  runningNow?: RunningRow[];
   /** Queue items whose banner the server posted (lib/super/owner-question.ts): the job bar posts
    *  no second one. Absent: none. */
   bannered?: string[];
@@ -1471,6 +1473,7 @@ export function readSuperStateView(v: unknown): SuperStateView | null {
     team,
     ...(teamLive ? { teamLive } : {}),
     ...(readTeamToday(v.teamToday).length ? { teamToday: readTeamToday(v.teamToday) } : {}),
+    ...(readRunning(v.runningNow).length ? { runningNow: readRunning(v.runningNow) } : {}),
     ...(readLater(v.later).length ? { later: readLater(v.later) } : {}),
     ...(Array.isArray(v.bannered) ? { bannered: v.bannered.filter((b): b is string => typeof b === 'string') } : {}),
     // The pane is rotating into a fresh session ("New session"): absent or not `true` = false.
@@ -1502,7 +1505,7 @@ export function readTeamToday(raw: unknown): TeamTodayRow[] {
 // ─── The phone's agenda digest (src/lib/super/phone-mirror.ts `superDigest`) ───────────
 
 /** Mirrors `SUPER_DIGEST_FIELDS` in src/lib/super/phone-mirror.ts (super-types-mirror test). */
-export const SUPER_DIGEST_FIELDS = ['pad', 'waiting', 'ownerBatches', 'mainBatches', 'names', 'owed', 'later', 'key'] as const;
+export const SUPER_DIGEST_FIELDS = ['pad', 'waiting', 'ownerBatches', 'mainBatches', 'names', 'owed', 'later', 'running', 'key'] as const;
 
 /** What a phone mirror is told of the Super Agent's agenda (a `super_digest` frame): enough to
  *  draw the desktop's `SuperAgenda` and fold the event turns, never the record. */
@@ -1534,6 +1537,9 @@ export interface SuperDigestWire {
   /** Rows in Later now (keys and when they return): the phone leaves those pad lines out of
    *  Waiting. Absent in a digest from an older server. */
   later?: Array<{ key: string; until: number }>;
+  /** What the Super works on now (server running-work.ts), newest first. Absent in a digest from an
+   *  older server. */
+  running?: RunningRow[];
   key: string;
 }
 
@@ -1544,6 +1550,36 @@ function digestTitle(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   const flat = raw.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim();
   return Array.from(flat).slice(0, DIGEST_MAX_TITLE).join('').trim();
+}
+
+/** One thing a Super works on now. MIRRORED from src/lib/super/running-work.ts `RunningRow`. */
+export interface RunningRow {
+  /** A child's session id; else `run:…`, `msg:…`, `turn:…`. */
+  key: string;
+  kind: 'child' | 'run' | 'message' | 'turn';
+  /** '' on a child in the window's own state: it is named there as everywhere else. */
+  title: string;
+  startedAt: number;
+  step?: 'queue' | 'background' | 'waits';
+  behind?: string;
+  lastLine?: string;
+}
+const RUNNING_KINDS = ['child', 'run', 'message', 'turn'] as const;
+const RUNNING_STEPS = ['queue', 'background', 'waits'] as const;
+const flatLine = (raw: unknown, max: number): string => (typeof raw === 'string' ? Array.from(raw.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, max).join('') : '');
+
+/** The running rows of a digest or a state view, checked and cut. */
+export function readRunning(v: unknown): RunningRow[] {
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((r): RunningRow[] => {
+    if (!isRecord(r) || typeof r.key !== 'string' || !r.key || !oneOf(RUNNING_KINDS, r.kind) || typeof r.startedAt !== 'number') return [];
+    const behind = flatLine(r.behind, 160);
+    const lastLine = flatLine(r.lastLine, 200);
+    return [{
+      key: r.key, kind: r.kind, title: flatLine(r.title, 160), startedAt: r.startedAt,
+      ...(oneOf(RUNNING_STEPS, r.step) ? { step: r.step } : {}), ...(behind ? { behind } : {}), ...(lastLine ? { lastLine } : {}),
+    }];
+  });
 }
 
 /** A `super_digest` frame's body, or null when it is not one. Drops what it does not know. */
@@ -1595,6 +1631,7 @@ export function readSuperDigest(v: unknown): SuperDigestWire | null {
     // Checked and capped; only open ones travel (the phone draws and never drops them).
     ...(Array.isArray(v.owed) ? { owed: readOwed(v.owed, 40).filter((d) => d.closed === undefined) } : {}),
     ...(Array.isArray(v.later) ? { later: v.later.filter((e): e is { key: string; until: number } => isRecord(e) && typeof e.key === 'string' && e.key.length <= 160 && typeof e.until === 'number').slice(0, 200).map((e) => ({ key: e.key, until: e.until })) } : {}),
+    ...(Array.isArray(v.running) ? { running: readRunning(v.running) } : {}),
     key: v.key,
   };
 }

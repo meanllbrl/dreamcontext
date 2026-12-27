@@ -26,10 +26,11 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { _resetChatRegistry, getChat, registerChat, type ChatEntry, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
-import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
-import { emptySuperState, type SuperState } from '../../src/lib/super/types.js';
+import { SUPER_STATE_REL, readSuperState, resetSuperIndex, superKey } from '../../src/lib/super/store.js';
+import { DONE_SETTLE_MS, emptySuperState, type SuperState } from '../../src/lib/super/types.js';
+import { runningWork } from '../../src/lib/super/running-work.js';
 import {
-  NUDGE_UNDELIVERED_MS, _resetSuperInbox, _superInboxDrained, jobOfTurn, notStalledReason, ownerItems, setGrantEnvForTest, setMemberGateForTest, superTurnEnded, wireSuperInbox, writeSuper,
+  BACKGROUND_WAKE_MS, NUDGE_UNDELIVERED_MS, _resetSuperInbox, _superInboxDrained, jobOfTurn, notStalledReason, ownerItems, reconcileRows, setGrantEnvForTest, setMemberGateForTest, superTurnEnded, wireSuperInbox, writeSuper,
 } from '../../src/lib/super/inbox.js';
 import { mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
 import { summarizeMember } from '../../src/lib/super/member-summary.js';
@@ -174,6 +175,75 @@ describe('the nudge, then the owner', () => {
     });
     await silentTurn(h, session, 'The deploy did not start because of GitHub billing.');
     expect((await rota()).queue.filter((q) => q.kind === 'nudge')).toHaveLength(1);
+  });
+
+  /** Rota's child ends its turn with its check still in the machine's line; the server settles that
+   *  end by itself and the member hears its result. */
+  async function childWithOpenCheck(request: string): Promise<ChatHandle> {
+    const kid = 'sess-rota-kid-2';
+    const k = registerChat({ sessionId: kid, conversationId: kid, vault: 'acme', mode: 'basic' });
+    await writeSuper(root, 'm:rota', (s) => {
+      s.children[kid] = { sessionId: kid, brief: 'deploy', adopted: false, startedAt: Date.now() - 60_000, row: 'working', rowAt: Date.now(), workOrigin: `main:${request}` };
+    });
+    k.userSent('go');
+    k.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'bg0', task_type: 'local_bash', description: 'dreamcontext builder heavy -- npm test' }] });
+    k.observe({ type: 'result', subtype: 'success', is_error: false });
+    const told = async () => (await rota()).queue.some((q) => q.sessionId === kid && q.kind === 'done');
+    await vi.waitFor(async () => { await _superInboxDrained(); expect(await told()).toBe(true); }, { timeout: DONE_SETTLE_MS + 6_000, interval: 100 });
+    await writeSuper(root, 'm:rota', (s) => { for (const q of s.queue) if (q.sessionId === kid && q.kind === 'done') q.state = 'delivered'; });
+    return k;
+  }
+
+  it('Trinity 26 Dec: a member whose child waits in the test queue is not stopped: no nudge, no wait on the owner', async () => {
+    const { session, request, h } = await rotaOnTheJob();
+    const k = await childWithOpenCheck(request);
+    await silentTurn(h, session, 'The last trial is still in the shared queue.');
+    await silentTurn(h, session, 'The last trial is still in the shared queue.');
+    const s = await rota();
+    expect(notStalledReason(s, getChat(session))).toBe('a child still runs');
+    expect(s.queue.filter((q) => q.kind === 'nudge' || q.wait?.kind === 'stalled')).toHaveLength(0);
+    // That check closes and wakes nobody: the child rests, and only now has the member stopped.
+    k.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2 * BACKGROUND_WAKE_MS });
+    // The sweep's tick, on the record's own key.
+    await reconcileRows(superKey(root, 'm:rota'));
+    await new Promise((r) => setTimeout(r, 5));
+    await _superInboxDrained();
+    const nudges = async () => (await rota()).queue.filter((q) => q.kind === 'nudge').length;
+    expect(await nudges()).toBe(1);
+  }, 20_000);
+
+  it('main\'s job is a Working row until it is handed back, and its check is its step while it runs', async () => {
+    const { request, h } = await rotaOnTheJob();
+    const rows = async () => (await _superInboxDrained(), runningWork(root, await rota())).map((r) => [r.key, r.step]);
+    h.userSent('a wake turn, no batch');
+    expect(await rows()).toEqual([[`msg:${request}`, undefined]]);
+    h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'bg0', task_type: 'local_bash', description: 'npm test' }] });
+    h.observe({ type: 'result', subtype: 'success', is_error: false });
+    expect(await rows()).toEqual([[`msg:${request}`, 'background']]);
+    h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
+    // Its end takes the step away; the job is a row until it is handed back.
+    expect(await rows()).toEqual([[`msg:${request}`, undefined]]);
+    await writeSuper(root, 'm:rota', (s) => { const q = s.queue.find((x) => x.id === request); if (q) { q.state = 'done'; q.doneAt = Date.now(); } });
+    expect(await rows()).toEqual([]);
+  });
+
+  it('a stall already on his list closes when a child of the member works', async () => {
+    const { session, request, h } = await rotaOnTheJob();
+    const kid = 'sess-rota-kid-3';
+    const k = registerChat({ sessionId: kid, conversationId: kid, vault: 'acme', mode: 'basic' });
+    await writeSuper(root, 'm:rota', (s) => {
+      s.children[kid] = { sessionId: kid, brief: 'deploy', adopted: false, startedAt: Date.now() - 60_000, row: 'done', rowAt: Date.now() - 30_000, workOrigin: `main:${request}` };
+    });
+    await silentTurn(h, session);
+    await writeSuper(root, 'm:rota', (d) => { const q = d.queue.find((x) => x.kind === 'nudge'); if (q) q.state = 'delivered'; });
+    await silentTurn(h, session);
+    const stall = async () => (await rota()).queue.find((q) => q.own && q.wait?.kind === 'stalled')?.state;
+    expect(await stall()).toBe('escalated');
+    k.userSent('go on');
+    await new Promise((r) => setTimeout(r, 5));
+    await _superInboxDrained();
+    expect(await stall()).toBe('done');
   });
 
   it('a nudge undeliverable for two minutes hands the stall to the owner', async () => {

@@ -18,6 +18,8 @@ import {
   NOTIFY_BODY_MAX_CHARS,
   THREAD_DAY_MAX_ENTRIES,
   THREAD_ENTRY_MARKER,
+  OWNER_ENTRY_MAX_BYTES,
+  OWNER_TEXT_MAX_CHARS,
   THREAD_ENTRY_MAX_BYTES,
   THREAD_FILES_MAX,
   THREAD_RESULT_MAX_CHARS,
@@ -190,6 +192,10 @@ export function newThreadEntryId(now: number = Date.now()): string {
 
 // ─── Read ────────────────────────────────────────────────────────────────────
 
+/** The caps of one entry: a `user` entry is his own words, whole; anything else is a summary. */
+const textMax = (kind: ThreadEntryKind): number => (kind === 'user' ? OWNER_TEXT_MAX_CHARS : THREAD_TEXT_MAX_CHARS);
+const entryMax = (kind: ThreadEntryKind): number => (kind === 'user' ? OWNER_ENTRY_MAX_BYTES : THREAD_ENTRY_MAX_BYTES);
+
 /** Git's conflict hunk markers. A thread mid-conflict must stay READABLE. */
 const CONFLICT_MARKER = /^(<{7}|={7}|>{7}|\|{7})/;
 
@@ -257,12 +263,12 @@ export function plainTitle(raw: string): string {
   return raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-/** Threads (C1): the post fields, read back with the writer's caps. A teammate's or a hand-edited
- *  entry never passed the writer here, so every field is checked again and a bad one is dropped. */
 /** A message's own id, as its window made it. */
 const SAY_ID_SHAPE = /^[A-Za-z0-9-]{16,64}$/;
 const sayIdField = (role: string, id: string | undefined): { sayId?: string } => (role === 'user' && id && SAY_ID_SHAPE.test(id) ? { sayId: id } : {});
 
+/** Threads (C1): the post fields, read back with the writer's caps. A teammate's or a hand-edited
+ *  entry never passed the writer here, so every field is checked again and a bad one is dropped. */
 function parsePostFields(r: Record<string, unknown>): Partial<ThreadEntry> {
   const out: Partial<ThreadEntry> = {};
   if (typeof r.title === 'string') {
@@ -274,7 +280,6 @@ function parsePostFields(r: Record<string, unknown>): Partial<ThreadEntry> {
   if (typeof r.channel === 'string' && POST_TOKEN.test(r.channel)) out.channel = r.channel;
   if (typeof r.replyTo === 'string' && POST_REF_SHAPE.test(r.replyTo)) out.replyTo = r.replyTo;
   if (typeof r.handoff === 'string' && POST_TOKEN.test(r.handoff)) out.handoff = r.handoff;
-  if (r.kind === 'user' && typeof r.sayId === 'string' && SAY_ID_SHAPE.test(r.sayId)) out.sayId = r.sayId;
   if (r.kind === 'user' && Array.isArray(r.handoffs)) {
     const list: ThreadHandoff[] = [];
     for (const h of r.handoffs.slice(0, HANDOFFS_MAX)) {
@@ -288,6 +293,8 @@ function parsePostFields(r: Record<string, unknown>): Partial<ThreadEntry> {
     }
     if (list.length > 0) out.handoffs = list;
   }
+  if (r.kind === 'system' && typeof r.behind === 'string') out.behind = plainTitle(r.behind).slice(0, THREAD_POST_TITLE_MAX_CHARS);
+  if (r.kind === 'user' && typeof r.sayId === 'string' && POST_TOKEN.test(r.sayId)) out.sayId = r.sayId;
   return out;
 }
 
@@ -677,7 +684,7 @@ export function appendThreadEntry(contextRoot: string, slug: string, input: Appe
 
   // NULs stripped and length capped, the same discipline `resumeWithMessage`
   // applies: this text ends up in a synced file and in a rendered surface.
-  const text = input.text.replace(/\0/g, '').slice(0, THREAD_TEXT_MAX_CHARS);
+  const text = input.text.replace(/\0/g, '').slice(0, textMax(input.kind));
 
   const entry: ThreadEntry = {
     id: input.id ?? newThreadEntryId(now.getTime()),
@@ -700,7 +707,7 @@ export function appendThreadEntry(contextRoot: string, slug: string, input: Appe
   }
 
   const block = `${THREAD_ENTRY_MARKER}\n\`\`\`json\n${JSON.stringify(entry)}\n\`\`\`\n\n`;
-  if (Buffer.byteLength(block, 'utf-8') > THREAD_ENTRY_MAX_BYTES) {
+  if (Buffer.byteLength(block, 'utf-8') > entryMax(input.kind)) {
     throw new AutomationError('That entry is too large to append.');
   }
 
@@ -824,10 +831,12 @@ export interface PostEntryInput {
   handoff?: string;
   /** `role: 'user'` only. */
   handoffs?: ThreadHandoff[];
-  /** `role: 'user'` only: the message's own id. */
+  /** `role: 'user'` only: the message's own id (`ThreadEntry.sayId`). */
   sayId?: string;
   /** `role: 'system'` only. */
   event?: ThreadHandoffEvent;
+  /** A `queued` line only (`ThreadEntry.behind`). */
+  behind?: string;
   /** Default: `super` for an agent entry, `dashboard` for the owner's and the server's. */
   via?: ThreadVia;
   now?: Date;
@@ -855,6 +864,11 @@ export function readPostRecord(root: string, author: string, postId: string, hom
   return readPostsFolder(dir).filter((e) => e.runId === postId);
 }
 
+/** The owner's message with this id of its own (`ThreadEntry.sayId`) in one author's folder, or undefined. */
+export function findSaid(root: string, author: string, sayId: string, home?: string): ThreadEntry | undefined {
+  try { return readPostsFolder(postAuthorDir(root, author, home)).find((e) => e.kind === 'user' && e.sayId === sayId); } catch { return undefined; }
+}
+
 /**
  * Is this record a POST (or a reply post)? Its first entry is the author's own words. An overlay
  * record (the owner's text and hand-off lines under a legacy RUN post, first entry `user`) is not:
@@ -868,7 +882,7 @@ export function isPostRecord(entries: readonly ThreadEntry[]): boolean {
 /**
  * THE posts writer (C1). A new post (no `postId`): an `agent` entry with a title (or a `replyTo`),
  * its id the ISO stamp of now. A later entry (`postId`): the owner's `user` text or a `system`
- * hand-off line appended to that existing record. Refuses loudly: a body over 2000 characters
+ * hand-off line appended to that existing record. Refuses loudly: an agent's body over 2000 characters
  * ("Long report: attach it with --file"), an unsafe author, a file outside the author's root, a
  * missing post. Writes the never-sync ignore entry before the first file.
  */
@@ -878,8 +892,9 @@ export function appendPostEntry(root: string, author: string, input: PostEntryIn
   const role = input.role ?? 'agent';
   if (role !== 'agent' && role !== 'user' && role !== 'system') throw new AutomationError(`Invalid post entry role "${String(role)}".`);
   const rawText = String(input.text ?? '').replace(/\0/g, '');
-  if (rawText.trim().length > THREAD_POST_BODY_MAX_CHARS) throw new AutomationError(THREAD_POST_LONG_REPORT);
+  if (role !== 'user' && rawText.trim().length > THREAD_POST_BODY_MAX_CHARS) throw new AutomationError(THREAD_POST_LONG_REPORT);
   const text = rawText.trim();
+  if (text.length > textMax(role)) throw new AutomationError(`Keep it under ${textMax(role)} characters.`);
   const files = checkFiles(root, input.files);
   const now = input.now ?? new Date();
 
@@ -940,9 +955,11 @@ export function appendPostEntry(root: string, author: string, input: PostEntryIn
     if (!input.event || !(THREAD_HANDOFF_EVENTS as readonly string[]).includes(input.event)) {
       throw new AutomationError(`A post's system entry is a hand-off event (${THREAD_HANDOFF_EVENTS.join(', ')}).`);
     }
+    if (input.behind !== undefined) fields.behind = plainTitle(input.behind).slice(0, THREAD_POST_TITLE_MAX_CHARS);
   } else if (input.event !== undefined) {
     throw new AutomationError('Only a system entry carries an event.');
   }
+  if (role === 'user' && input.sayId !== undefined) fields.sayId = checkToken(input.sayId, 'message id');
 
   const dayPath = join(dir, `${threadDateStamp(now)}-${readMachineIdentity(home).id}.md`);
   if (existsSync(dayPath)) {
@@ -958,14 +975,13 @@ export function appendPostEntry(root: string, author: string, input: PostEntryIn
     kind: role,
     ...(role === 'system' ? { event: input.event } : {}),
     at: now.toISOString(),
-    text: text.slice(0, THREAD_TEXT_MAX_CHARS),
+    text: text.slice(0, textMax(role)),
     ...(files.length > 0 ? { files } : {}),
     via: input.via ?? (role === 'agent' ? 'super' : 'dashboard'),
-    ...sayIdField(role, input.sayId),
     ...fields,
   };
   const block = `${THREAD_ENTRY_MARKER}\n\`\`\`json\n${JSON.stringify(entry)}\n\`\`\`\n\n`;
-  if (Buffer.byteLength(block, 'utf-8') > THREAD_ENTRY_MAX_BYTES) throw new AutomationError('That entry is too large to append.');
+  if (Buffer.byteLength(block, 'utf-8') > entryMax(role)) throw new AutomationError('That entry is too large to append.');
   if (!safeMemberWrite(root, dayPath, home)) throw new AutomationError(`Refusing to write ${author}'s posts through a symlink.`);
   // Never sync (settled r3-critic-1): the ignore entry lands BEFORE the first post file exists.
   ensurePostsIgnore(root);

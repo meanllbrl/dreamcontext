@@ -119,6 +119,14 @@ describe('append and read', () => {
     expect(e.text).not.toContain('\0');
   });
 
+  it('keeps the owner\'s own words whole: a 20 minute voice note is no summary', () => {
+    const words = 'şöyle "bir" cümle\n'.repeat(1200);
+    const e = appendThreadEntry(contextRoot, 'digest', { runId: RUN, kind: 'user', text: words, via: 'dashboard' });
+    expect(words.length).toBeGreaterThan(20_000);
+    expect(e.text).toBe(words);
+    expect(readThread(contextRoot, 'digest').at(-1)?.text).toBe(words);
+  });
+
   it('refuses a file path outside the brain, and writes NOTHING', () => {
     expect(() => post('x', { files: ['/etc/passwd'] })).toThrow(AutomationError);
     expect(() => post('x', { files: ['../../../etc/passwd'] })).toThrow(AutomationError);

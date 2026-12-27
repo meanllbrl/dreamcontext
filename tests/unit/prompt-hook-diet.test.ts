@@ -7,7 +7,18 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RELAUNCH_FIRST_LEAD, RELAUNCH_PREFIX, TELEGRAM_QUOTED_LABELS, promptOwnerText, recallQuery } from '../../src/lib/agents/team-roster.js';
+import { RELAUNCH_FIRST_LEAD, RELAUNCH_PREFIX, SERVER_NOTE_PREFIX, TELEGRAM_QUOTED_LABELS, promptOwnerText, recallQuery, recallTurn } from '../../src/lib/agents/team-roster.js';
+import { browserNote } from '../../src/server/chat-browser-note.js';
+import { newWorkLead } from '../../src/lib/super/send-rotation.js';
+import { defaultToolId } from '../../src/lib/agent-runtime/index.js';
+import { cleanTurn } from '../../src/lib/owner-turn-text.js';
+import { promptSurface } from '../../src/lib/rules-delivery.js';
+import { refusedCallsText } from '../../src/lib/assistant/chat-registry.js';
+import { HEREDOC_WRITE_TURN_HEAD } from '../../src/lib/heredoc-write.js';
+import { ALLOW_TURN_HEAD, REWRITE_TURN_HEAD, rewriteTurnText } from '../../src/lib/super/inbox.js';
+import { allowTurnText } from '../../src/lib/super/answer.js';
+import { REVIEW_RERUN_TEXT } from '../../src/lib/super/review-gate.js';
+import { isServerContinuationText } from '../../src/lib/usage-readers.js';
 import { FIRST_PROMPT_LEAD, REASK_TEXT, RESUME_TEXT } from '../../src/lib/super/outbox.js';
 import { inboundTurnText } from '../../src/lib/telegram/inbound.js';
 import { readFileSync } from 'node:fs';
@@ -41,6 +52,63 @@ describe('recallQuery: the owner words, nothing a machine wrote (MM-1)', () => {
   it('the mirrored relaunch texts match the outbox (drift)', () => {
     expect(FIRST_PROMPT_LEAD).toBe(RELAUNCH_FIRST_LEAD);
     for (const t of [RESUME_TEXT, REASK_TEXT, FIRST_PROMPT_LEAD]) expect(t.startsWith(RELAUNCH_PREFIX)).toBe(true);
+  });
+  it('a server note into a running session is no query, and the rules still ride', () => {
+    const notes = [
+      refusedCallsText([{ tool: 'Bash', text: 'rm -rf /tmp/x', boundary: null }]),
+      allowTurnText('Bash', 'npm run build'),
+      rewriteTurnText('Bash', 'rm -rf "$ROOT/home"'),
+      REVIEW_RERUN_TEXT,
+      `${HEREDOC_WRITE_TURN_HEAD} into /tmp/notes.md.`,
+    ];
+    for (const t of notes) {
+      expect(t.startsWith(SERVER_NOTE_PREFIX)).toBe(true);
+      expect(isServerContinuationText(t)).toBe(true);
+      expect(recallQuery(t)).toBeNull();
+      expect(promptOwnerText(`${t}\n<owner-language> He writes Turkish. </owner-language>`)).toBeNull();
+      expect(promptSurface(t)).toBe('finished');
+    }
+    for (const h of [ALLOW_TURN_HEAD, REWRITE_TURN_HEAD, HEREDOC_WRITE_TURN_HEAD]) expect(h.startsWith(SERVER_NOTE_PREFIX)).toBe(true);
+    // His own words that merely mention the server's tag still search.
+    expect(recallQuery('why did the [dreamcontext server] note refuse my build?')).not.toBeNull();
+  });
+  it("the app's browser note on a message is not searched, in every variant (21% of 4 days of searches ran on it)", () => {
+    const id = { kind: 'project' as const, name: 'Harbor' };
+    for (const variant of ['has', 'temp', 'panel'] as const) {
+      const note = browserNote(variant, id as unknown as Parameters<typeof browserNote>[1], '/Users/me/harbor');
+      expect(note).toMatch(/^<dc-browser variant=/);
+      expect(recallQuery(`why is the checkout slow?\n${note}`)).toBe('why is the checkout slow?');
+      expect(recallTurn(`why is the checkout slow?\n${note}`)?.search).toBe('why is the checkout slow?');
+      // Nothing of his beside it: no search at all.
+      expect(recallQuery(note!)).toBeNull();
+      expect(peerNamed(recallQuery(`fix the refund screen ${note}`)!, ['dreamcontext'])).toBe(false);
+    }
+  });
+  it('the hook and the sleep packet leave out the same app blocks (one list)', () => {
+    for (const tag of ['dc-browser variant=has', 'dreamcontext-instructions', 'super-models', 'owner-language']) {
+      const text = `fix the refund screen <${tag}>app text here</${tag.split(' ')[0]}> today`;
+      expect(recallQuery(text)).toBe('fix the refund screen today');
+      expect(cleanTurn(text)).toMatchObject({ text: expect.not.stringContaining('app text') });
+    }
+    // His own words about a tag, and an unclosed one, stay.
+    expect(recallQuery('what does the <dc-browser> note do')).toContain('note do');
+    // Also with the app's real block after his mention.
+    const real = '\n<dc-browser variant=has>\napp text\n</dc-browser>';
+    expect(recallQuery(`what does the <dc-browser> note do in search${real}`)).toMatch(/note do in search$/);
+    expect(recallQuery(`the <dc-browser note is searched, fix that${real}`)).toMatch(/fix that$/);
+    const first = `<dc-browser> note is searched, fix that${real}`;
+    expect(promptOwnerText(first)).toContain('note is searched, fix that');
+    expect(promptOwnerText(first)).not.toContain('app text');
+    expect(promptSurface(first)).toBe('owner');
+  });
+  it('the full-session lead ahead of new work is not searched; the work is (drift)', () => {
+    const ladder = { nudgeAt: 200_000 } as unknown as Parameters<typeof newWorkLead>[0]['ladder'];
+    const input = { enabled: true, ctx: 281_000, ladder, keep: false, tool: defaultToolId(), record: null } as unknown as Parameters<typeof newWorkLead>[0];
+    for (const task of ['refund-screen', null]) {
+      const lead = newWorkLead({ ...input, task });
+      expect(lead).toMatch(/^\[dreamcontext\] This session is at/);
+      expect(recallQuery(`${lead}\n\nFix the login bug on the checkout page.`)).toBe('Fix the login bug on the checkout page.');
+    }
   });
   it('a sub-agent or teammate message is not the owner speaking', () => {
     const report = 'Another Claude session sent a message:\n<agent-message from="a1b2c3">\n[Subagent hand-back] The report follows:\n  REVIEW: the checkout flow in src/lib/pay.ts has two Major findings, retry loop and refund race\n</agent-message>\n\nThat "other Claude session" is an agent working inside this same session, so this was not typed by your user.';
@@ -157,6 +225,22 @@ describe('peerNamed (MM-7)', () => {
   it('a name inside another word is not a mention, and a too-short name never is', () => {
     expect(peerNamed('the harbored doubt', ['harbor'])).toBe(false);
     expect(peerNamed('go ab now', ['ab'])).toBe(false);
+  });
+  it("the CLI's own name used as the tool is no mention of a peer vault carrying that name", () => {
+    const peers = ['dreamcontext'];
+    expect(peerNamed('when done: dreamcontext tasks log invoice-fix "shipped"', peers)).toBe(false);
+    expect(peerNamed('Run a full dreamcontext memory consolidation, then `dreamcontext sleep done`', peers)).toBe(false);
+    expect(peerNamed('[dreamcontext] This session is at ~300k context tokens', peers)).toBe(false);
+    expect(peerNamed('slot in $DREAMCONTEXT_AUTOMATION_SLOT; use the dreamcontext CLI as needed', peers)).toBe(false);
+    expect(peerNamed('open the harbor-dreamcontext folder and ask dreamcontext-explore', peers)).toBe(false);
+  });
+  it('the CLI name as the project, beside a command line, still counts', () => {
+    const peers = ['dreamcontext'];
+    expect(peerNamed("dreamcontext'te bu nasıl çalışıyordu", peers)).toBe(true);
+    expect(peerNamed('ask dreamcontext about its recall judge', peers)).toBe(true);
+    expect(peerNamed('run dreamcontext builder heavy, then check how dreamcontext ranks files', peers)).toBe(true);
+    // Any other peer name keeps the plain rule: a command word after it is no exception.
+    expect(peerNamed('harbor tasks are late', ['harbor'])).toBe(true);
   });
 });
 

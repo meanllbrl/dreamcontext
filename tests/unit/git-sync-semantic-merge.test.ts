@@ -610,6 +610,33 @@ describe('git-sync/semantic-merge — whiteboard-md', () => {
     expect(back.group).toBeUndefined();
   });
 
+  it('two items added to one board: both are in the file, so nothing is said to be left out; one item changed twice is', () => {
+    const cwd = makeCwd();
+    const at = 'whiteboards/b/b.excalidraw.md';
+    mkdirSync(join(cwd, 'whiteboards', 'b'), { recursive: true });
+    const one = wbEl('a', 1, 'a0');
+    setFixture(at, { base: wbDoc([one]), ours: wbDoc([one, wbEl('mine', 1, 'a1')]), theirs: wbDoc([one, wbEl('team', 1, 'a1')]) });
+    expect(resolveConflicts(cwd, [at]).leftOut).toEqual([]);
+    expect(parseWhiteboard(readFileSync(join(cwd, at), 'utf-8')).elements.map((e) => e.id)).toEqual(['a', 'mine', 'team']);
+    setFixture(at, { base: wbDoc([one]), ours: wbDoc([wbEl('a', 2, 'a0', { x: 5 })]), theirs: wbDoc([wbEl('a', 3, 'a0', { x: 9 })]) });
+    expect(resolveConflicts(cwd, [at]).leftOut.map((l) => l.side)).toEqual(['mine']);
+  });
+
+  it('text written into the board file outside the app is said when the merge drops it, new or old', () => {
+    const cwd = makeCwd();
+    const at = 'whiteboards/b/b.excalidraw.md';
+    mkdirSync(join(cwd, 'whiteboards', 'b'), { recursive: true });
+    const one = wbEl('a', 1, 'a0');
+    const withText = (doc: string) => doc.replace('# Excalidraw Data', 'Remember the launch date\n\n# Excalidraw Data');
+    const [base, mine, team] = [wbDoc([one]), wbDoc([one, wbEl('mine', 1, 'a1')]), wbDoc([one, wbEl('team', 1, 'a2')])];
+    expect(withText(mine)).toContain('launch date');
+    setFixture(at, { base, ours: withText(mine), theirs: team });
+    expect(resolveConflicts(cwd, [at]).leftOut).toEqual([{ path: at, side: 'mine', text: withText(mine) }]);
+    // It stood there before both edits: the merge drops it all the same.
+    setFixture(at, { base: withText(base), ours: mine, theirs: withText(team) });
+    expect(resolveConflicts(cwd, [at]).leftOut.map((l) => l.side)).toEqual(['team']);
+  });
+
   it('resolveConflicts writes the merged board and marks it resolved; a corrupt one is deferred to the agent', () => {
     const cwd = makeCwd();
     mkdirSync(join(cwd, 'whiteboards', 'b'), { recursive: true });

@@ -691,7 +691,7 @@ export async function runPostSleepBrainSync(root: string): Promise<void> {
     if (!cfg?.brainRepo?.autoSync) return;
     const result = await runBrainSync({ cwd: root, mode: 'auto' });
     renderBrainSyncResult(result);
-    noteSyncOutcome(dirname(root), { action: result.action, note: result.note ?? null });
+    noteSyncOutcome(dirname(root), { action: result.action, note: result.note ?? null, held: result.heldFiles });
     // C2 (M3): a merge that touched task files flags the mirrors out of date; the
     // task sync that runs right after this in the same child clears the flag.
     if (result.needsTaskSync) writeBrainLocal(dirname(root), { needsTaskSync: true });

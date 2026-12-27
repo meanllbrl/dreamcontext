@@ -120,9 +120,7 @@ import {
  *  this is scrollback nobody reaches, and the poll that refreshes it every
  *  few seconds pays for every message it carries. */
 const FEED_MAX_MESSAGES = 200;
-/** What one line in the composer may carry. A generous paragraph, not a
- *  document — an ask is a sentence to an agent that already knows its job, and
- *  `THREAD_TEXT_MAX_CHARS` would truncate anything longer in the store anyway. */
+/** What an App's one line to an agent may carry. His own words have `OWNER_TEXT_MAX_CHARS`. */
 const SAY_MAX_CHARS = 2000;
 import {
   AutomationError,
@@ -142,7 +140,7 @@ import {
   type SpawnModelOverride,
   type ThreadEntry,
   type Weekday,
-  THREAD_TEXT_MAX_CHARS,
+  OWNER_TEXT_MAX_CHARS,
   postOf,
 } from '../../lib/automations/types.js';
 import { fromOwnerPage } from './assistant.js';
@@ -2383,8 +2381,8 @@ export function sayToAgent(
   const text = input.text.trim();
   const via = input.via;
   if (!slug || !text) return sayRefusal(400, 'bad_say', 'Body must be { slug, text }.');
-  if (text.length > SAY_MAX_CHARS) {
-    return sayRefusal(400, 'say_too_long', `Keep it under ${SAY_MAX_CHARS} characters.`);
+  if (text.length > OWNER_TEXT_MAX_CHARS) {
+    return sayRefusal(400, 'say_too_long', `Keep it under ${OWNER_TEXT_MAX_CHARS} characters.`);
   }
   const board = readBoard(contextRoot, input.board);
   if (board === undefined) return sayRefusal(400, 'bad_board', 'That whiteboard does not exist in this project.');
@@ -2537,7 +2535,7 @@ export function replyToAgent(
   if (!verdict.approved) return sayRefusal(409, 'reply_unapproved', `${manifest.title} is not approved on this machine yet. Approve it, then reply again.`);
   const text = input.text.replace(/\0/g, '').trim();
   if (!text) return sayRefusal(400, 'bad_text', 'A reply needs something to say.');
-  if (text.length > THREAD_TEXT_MAX_CHARS) return sayRefusal(400, 'bad_text', `Keep it under ${THREAD_TEXT_MAX_CHARS} characters.`);
+  if (text.length > OWNER_TEXT_MAX_CHARS) return sayRefusal(400, 'bad_text', `Keep it under ${OWNER_TEXT_MAX_CHARS} characters.`);
 
   // `runId` becomes BOTH a thread grouping key and a `DREAMCONTEXT_AUTOMATION_RUN` env
   // value on a bypassPermissions child, so it is validated for shape AND for identity.
@@ -2645,8 +2643,8 @@ export async function handleAutomationsThreadReply(
       sendError(res, 400, 'bad_text', 'A reply needs something to say.');
       return;
     }
-    if (text.length > THREAD_TEXT_MAX_CHARS) {
-      sendError(res, 400, 'bad_text', `Keep it under ${THREAD_TEXT_MAX_CHARS} characters.`);
+    if (text.length > OWNER_TEXT_MAX_CHARS) {
+      sendError(res, 400, 'bad_text', `Keep it under ${OWNER_TEXT_MAX_CHARS} characters.`);
       return;
     }
     const board = readBoard(contextRoot, body?.board);

@@ -183,3 +183,30 @@ describe('an invalid merge result keeps ours', () => {
     expect(notes.join(' ')).toMatch(/failed validation/);
   });
 });
+
+describe('what the sync says was left out', () => {
+  it('two cards added to one board are both in it: nothing; one card changed on both sides: the other version', () => {
+    const cwd = tmp('dc-lab-left-');
+    const at = 'lab/boards/growth.md';
+    mkdirSync(join(cwd, 'lab', 'boards'), { recursive: true });
+    setFixture(at, { base: board([card('c-visits', 0)]), ours: board([card('c-visits', 0), card('c-mrr', 3)]), theirs: board([card('c-visits', 0), card('c-churn', 3)]) });
+    expect(resolveConflicts(cwd, [at]).leftOut).toEqual([]);
+    expect(ids(readFileSync(join(cwd, at), 'utf-8')).sort()).toEqual(['c-churn', 'c-mrr', 'c-visits']);
+    setFixture(at, { base: board([card('c-visits', 0)]), ours: board([card('c-visits', 0, { title: 'Mine' })]), theirs: board([card('c-visits', 0, { title: 'Team' })]) });
+    expect(resolveConflicts(cwd, [at]).leftOut.map((l) => l.side)).toEqual(['team']);
+  });
+
+  it('a card a teammate moved while I renamed it, and a card this version cannot read, are said', () => {
+    const cwd = tmp('dc-lab-left-');
+    const at = 'lab/boards/growth.md';
+    mkdirSync(join(cwd, 'lab', 'boards'), { recursive: true });
+    const base = board([card('c-visits', 0)]);
+    const ours = board([card('c-visits', 0, { title: 'Mine' })]);
+    setFixture(at, { base, ours, theirs: board([card('c-visits', 9)]) });
+    expect(resolveConflicts(cwd, [at]).leftOut.map((l) => l.side)).toEqual(['team']);
+    const theirs = board([card('c-visits', 0), card('c-new', 3)]).replace('insight: new', 'hologram: new');
+    expect(theirs).toContain('hologram: new');
+    setFixture(at, { base, ours, theirs });
+    expect(resolveConflicts(cwd, [at]).leftOut.map((l) => l.side)).toEqual(['team']);
+  });
+});

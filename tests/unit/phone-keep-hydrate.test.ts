@@ -100,7 +100,7 @@ describe('the phone keep is read beside the first frame', () => {
 describe('the readers that read a kept copy once', () => {
   const src = (p: string) => readFileSync(join(__dirname, '..', '..', 'dashboard', 'src', p), 'utf8');
   it('a chat seeded while the read runs waits for it first', () => {
-    expect(src('components/sleepy/chatSession.ts')).toMatch(/phoneKeepPending\(\)[\s\S]{0,120}await pendingKeep[\s\S]{0,400}readKeptChatTranscript\(vault, claudeId\)/);
+    expect(src('components/sleepy/chatSession.ts')).toMatch(/readKeptChatTranscript\(vault, claudeId\)[\s\S]{0,900}phoneKeepPending\(\)[\s\S]{0,120}await pendingKeep[\s\S]{0,80}showKept\(\);/);
   });
   it('an avatar reads its kept picture again when the store lands', () => {
     expect(src('components/phone/glass/PhoneChatRow.tsx')).toMatch(/\[kind, keep, keptVersion\]/);

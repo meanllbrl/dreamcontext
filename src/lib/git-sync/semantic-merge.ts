@@ -16,7 +16,7 @@ import { addPath, indexPaths, readOursTheirsBase, takeSide, unmergedStages } fro
 import { isPatternShim } from '../patterns.js';
 import { loadStatuses } from '../overrides.js';
 import { DEFAULT_STATUSES, pickMergedStatus, type StatusDef } from '../task-status.js';
-import { parseWhiteboard, serializeWhiteboard, type Whiteboard } from '../whiteboards/format.js';
+import { foreignText, parseWhiteboard, serializeWhiteboard, type Whiteboard } from '../whiteboards/format.js';
 import { mergeBoardElements, stripTombstones, unionLedgers } from '../whiteboards/merge.js';
 import { mergeGroupOrderJson } from '../whiteboards/group-order.js';
 import { mergeCommentsJson } from '../whiteboards/comments.js';
@@ -927,6 +927,54 @@ export function saysMore(side: string, base: string, merged: string, other = '')
   return lines(side).some((l) => !now!.has(l) && (!before!.has(l) || also!.has(l)));
 }
 
+/**
+ * A board as {@link saysMore} compares it: the board's own fields first, then each item under its id
+ * with one line per field. As a file, the lines that close it stood under its last item, so two items
+ * added to one board read as a text left out (2026-12-26). A lab card's row counts only for the
+ * cards in `moved`: the merge itself moves a card down to make room. Null: it does not read whole as
+ * a board (a card this version does not know is dropped by the reader), so its raw text is compared.
+ */
+function boardLines(cls: MergeClass, text: string, moved: ReadonlySet<string>): string | null {
+  if (text.trim() === '') return '';
+  const fields = (o: object): string[] => Object.entries(o).map(([k, v]) => `"${k}": ${JSON.stringify(v)}`);
+  const item = (id: string, o: object): string[] => [`id: ${id}`, ...fields(o)];
+  if (cls === 'lab-board') {
+    const b = parseBoardText('board', text);
+    if (b.error || b.warnings?.length) return null;
+    const { cards, body, title, order, titleKey } = b;
+    return [...fields({ title, order, titleKey }), ...body.split('\n'), ...cards.flatMap((c) => item(c.id, moved.has(c.id) ? c : { ...c, at: { ...c.at, y: 0 } }))].join('\n');
+  }
+  try {
+    const { elements, frontmatter, embeddedFiles, files, appState } = parseWhiteboard(text);
+    return [...fields(frontmatter), ...fields(appState), ...fields(files), ...(embeddedFiles ?? '').split('\n'), ...elements.flatMap((e) => item(e.id, e))].join('\n');
+  } catch { return null; }
+}
+
+/** The lab cards `side` itself put on another row. */
+function movedCards(side: string, base: string): Set<string> {
+  const was = new Map(parseBoardText('board', base).cards.map((c) => [c.id, c.at.y]));
+  return new Set(parseBoardText('board', side).cards.filter((c) => was.has(c.id) && was.get(c.id) !== c.at.y).map((c) => c.id));
+}
+
+/** Free text in `side`'s whiteboard file that `merged` does not carry, whoever wrote it first: the merged file is written anew. */
+function losesText(cls: MergeClass, side: string, merged: string): boolean {
+  if (cls !== 'whiteboard-md' || side.trim() === '') return false;
+  try {
+    const now = new Set(merged.split('\n').map((l) => l.trim()));
+    return foreignText(side).some((l) => !now.has(l));
+  } catch { return true; }
+}
+
+/** Did the rule for `cls` leave out something `side` wrote? */
+function leftSomething(cls: MergeClass, side: string, base: string, merged: string): boolean {
+  if (cls === 'lab-board' || cls === 'whiteboard-md') {
+    const moved = cls === 'lab-board' ? movedCards(side, base) : new Set<string>();
+    const [s, m] = [boardLines(cls, side, moved), boardLines(cls, merged, moved)];
+    if (s !== null && m !== null) return saysMore(s, boardLines(cls, base, moved) ?? '', m) || losesText(cls, side, merged);
+  }
+  return saysMore(side, base, merged);
+}
+
 export interface ResolveConflictsOptions {
   /**
    * The brain root (`…/_dream_context`) whose `overrides/task.md` declares the
@@ -1279,7 +1327,7 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
 
     if (mergedContent === null) deferredToHuman.push({ path: relPath, class: cls });
     else {
-      if (cls !== 'agent-active' && cls !== 'task-md') for (const [side, text] of [['mine', ours], ['team', theirs]] as const) if (saysMore(text, base, `${mergedContent}\n${beside}`)) leftOut.push({ path: relPath, side, text });
+      if (cls !== 'agent-active' && cls !== 'task-md') for (const [side, text] of [['mine', ours], ['team', theirs]] as const) if (leftSomething(cls, text, base, beside ? `${mergedContent}\n${beside}` : mergedContent)) leftOut.push({ path: relPath, side, text });
       writeFileSync(join(cwd, relPath), mergedContent, 'utf-8');
       addPath(cwd, relPath);
       resolved.push(relPath);

@@ -1,4 +1,12 @@
 /**
+ * The tags of the blocks the APP writes into his message (regex source, one capture-free alternation).
+ * ONE list for every reader of his words: the sleep packet below and the prompt hook's search
+ * (team-roster.ts `promptOwnerText`). They had a list each, and `<dc-browser>` was only on this one: over
+ * 4 days of real turns 21% of the hook's searches ran on the browser note (84% of the text, median).
+ */
+export const APP_BLOCK_TAGS = 'dreamcontext-[a-z-]+|dc-browser|owner-language|owner-voice|telegram-turn|super-(?:owed|ask-still-open|ask-closed|while-you-asked|agent-note|brief|undelivered|agenda-moved|owner-marks|team|tools|models)';
+
+/**
  * Harness blocks that ride inside a typed user record: CLAUDE.md and hook reminders, slash
  * command echoes, local command output, the app's own context blocks, and the blocks the Super
  * Agent's server wraps around his message (`<owner-language>`, `<dc-browser>`, `<super-owed>`, …:
@@ -6,7 +14,7 @@
  * text is not the owner's, so the packet strips them and keeps what is left. Blocks that carry his
  * words (`<owner-relay>`, `<owner-block>`, `<owner-file-…>`) are kept.
  */
-const INJECTED_BLOCK = /<(system-reminder|command-name|command-message|local-command-stdout|local-command-stderr|local-command-caveat|dreamcontext-[a-z-]+|ide_[a-z_]+|dc-browser|owner-language|owner-voice|telegram-turn|super-(?:owed|ask-still-open|ask-closed|while-you-asked|agent-note|brief|undelivered|agenda-moved|owner-marks|team|tools|models))(?:\s[^>]*)?>[\s\S]*?<\/\1>/g;
+const INJECTED_BLOCK = new RegExp(`<(system-reminder|command-name|command-message|local-command-stdout|local-command-stderr|local-command-caveat|ide_[a-z_]+|${APP_BLOCK_TAGS})(?:\\s[^>]*)?>[\\s\\S]*?<\\/\\1>`, 'g');
 /** What the owner typed after a slash command: kept, as `/cmd <args>`. */
 const COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/g;
 /** A turn the server or the app wrote on the user role: never an owner ask. */
