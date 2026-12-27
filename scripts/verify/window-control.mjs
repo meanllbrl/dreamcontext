@@ -13,7 +13,8 @@
  * prose, not JSON); on "GO-STATE" it runs `window state`.
  *
  * WHAT IT PROVES — the loop CLI → /api/window → the chat's socket → AgentSurface → result →
- * CLI, and that each verb changed what the user SEES: `new --split` paints a second pane, the
+ * CLI, and that each verb changed what the user SEES: `new` gives a chat a window and a left row of
+ * its own (one chat per window), `split` brings it beside, `new --split` paints a second pane, the
  * calling chat's own mode switch waits for the turn and then restarts it on the same
  * conversation (a later `state` from the respawned process reads `develop`), a chat cannot
  * close itself, and the CLI outside a chat refuses.
@@ -33,6 +34,8 @@ const SCRATCH = join(tmpdir(), 'dreamcontext-verify-window-control');
 const HOME = join(SCRATCH, 'home');
 const PROJ = join(SCRATCH, 'proj');
 const CLI = join(REPO, 'dist', 'index.js');
+/** A chat's row in the left drawer: its tab. */
+const ROW = '[data-testid="drawer-window-row"]';
 
 const STANDIN = `#!${process.execPath}
 import { spawnSync } from 'node:child_process';
@@ -74,6 +77,18 @@ async function turn(text) {
     steps.push(win('focus', self || 'none'));
     steps.push(win('mode', 'develop'));
     report = { self, steps, env: { url: !!process.env.DREAMCONTEXT_WINDOW_URL, token: !!process.env.DREAMCONTEXT_WINDOW_TOKEN } };
+  } else if (text.includes('GO-OWN')) {
+    // One chat per window: a plain "window new" is a window of its own, still this chat's to read, bring
+    // beside, focus and close.
+    const steps = [win('new', '--prompt', 'hello from its own window')];
+    const made = steps[0].json?.tab || 'none';
+    await sleep(1500);
+    steps.push(win('state'), win('split', '--tab', made));
+    await sleep(800);
+    steps.push(win('state'), win('close', made));
+    await sleep(800);
+    steps.push(win('state'));
+    report = { own: true, steps };
   } else if (text.includes('GO-STATE')) {
     report = { steps: [win('state')] };
   }
@@ -194,7 +209,24 @@ async function run(chromium, base, report) {
   }
   if (!(await vis('.chat-cmp-input').count())) await page.getByRole('button', { name: /Start chat/ }).click().catch(() => {});
   ok('a chat opens against the real WS route', await until(async () => (await vis('.chat-cmp-input').count()) > 0));
-  ok('one pane before', (await vis('.agent-pane').count()) === 1, `panes=${await vis('.agent-pane').count()}`);
+  // The start screen is one message box and no chat yet: its pane and its row come with the first message.
+  ok('one message box before, and no row', (await vis('.chat-cmp-input').count()) === 1 && (await vis(ROW).count()) === 0, `inputs=${await vis('.chat-cmp-input').count()} rows=${await vis(ROW).count()}`);
+  await say('hello');
+  ok('the first message: one pane, one row', await until(async () => (await vis('.agent-pane').count()) === 1 && (await vis(ROW).count()) === 1), `panes=${await vis('.agent-pane').count()} rows=${await vis(ROW).count()}`);
+
+  console.log('\n── a chat its agent opens gets a window of its own');
+  await say('GO-OWN');
+  ok('the stand-in ran every verb and answered', await until(async () => (await echoes()).some((e) => e?.own), 40000));
+  const own = (await echoes()).find((e) => e?.own);
+  if (own) {
+    const [made, apart, beside, joined, closed, last] = own.steps;
+    const find = (st) => st.json?.panes?.find((p) => p.tabs.some((t) => t.tab === made.json?.tab));
+    ok('new: placed in a window of its own', made.status === 0 && typeof made.json?.tab === 'string' && made.json?.placed === 'own window', made.stdout || made.stderr);
+    ok('state: the caller alone in its pane, the new chat marked ownWindow', apart.json?.panes?.length === 2 && find(apart)?.ownWindow === true && apart.json.panes.every((p) => p.tabs.length === 1), apart.stdout || apart.stderr);
+    ok('split --tab brings it beside, in the caller\'s window', beside.status === 0 && beside.json?.placed === 'new pane' && joined.json?.panes?.length === 2 && !!find(joined) && !find(joined).ownWindow, joined.stdout || beside.stderr);
+    ok('close ends it, the caller stays', closed.status === 0 && last.json?.panes?.length === 1 && last.json.panes[0].tabs.some((t) => t.self), last.stdout || closed.stderr);
+  }
+  ok('the window is back to one pane and one row', await until(async () => (await vis('.agent-pane').count()) === 1 && (await vis(ROW).count()) === 1), `panes=${await vis('.agent-pane').count()} rows=${await vis(ROW).count()}`);
 
   console.log('\n── the chat\'s own agent drives its window');
   await say('GO-WINDOW');
@@ -212,10 +244,11 @@ async function run(chromium, base, report) {
     ok('model switch answers from the next turn', model.status === 0 && model.json?.model === 'sonnet', model.stdout || model.stderr);
     ok('a chat cannot close itself (exit 1, named)', closeSelf.status === 1 && /cannot close itself/.test(closeSelf.stderr), closeSelf.stderr);
     ok('focus on its own tab works', focus.status === 0, focus.stdout || focus.stderr);
-    ok('its own mode switch is deferred to the turn end', mode.status === 0 && /turn ends/.test(mode.json?.when ?? ''), mode.stdout || mode.stderr);
+    ok('its own mode switch is deferred to the turn end', mode.status === 0 && /once the current turn .*end/.test(mode.json?.when ?? ''), mode.stdout || mode.stderr);
   }
   ok('the window PAINTS two panes side by side', await until(async () => (await vis('.agent-pane').count()) === 2), `panes=${await vis('.agent-pane').count()}`);
   ok('the panes row carries the split class', (await page.locator('.agent-panes.split').count()) === 1);
+  ok('each chat has its row, both lit', (await vis(ROW).count()) === 2 && (await vis(`${ROW}.is-sel[data-beside]`).count()) === 2, `rows=${await vis(ROW).count()}`);
 
   console.log('\n── after the turn: the deferred mode switch landed');
   await page.waitForTimeout(2500);

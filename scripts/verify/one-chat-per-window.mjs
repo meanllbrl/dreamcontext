@@ -136,6 +136,8 @@ function setupScratch() {
   writeFileSync(join(PROJ, '.mcp.json'), JSON.stringify({ mcpServers: { playwright: { type: 'stdio', command: 'npx', args: ['-y', '@playwright/mcp@latest'] } } }));
   writeFileSync(join(PROJ, 'checkout-draft.html'), CHECKOUT);
   writeFileSync(join(PROJ, 'plan.md'), PLAN);
+  // The terminal draws as text: a headless Chromium paints its GPU canvas blank, and the check reads words.
+  writeFileSync(join(HOME, '.dreamcontext', 'agent-ui.json'), JSON.stringify({ enabled: true, renderer: 'dom', chatView: true, screenMigrated: true }));
 
   const bin = join(HOME, '.local', 'bin', 'claude');
   writeFileSync(bin, STANDIN);

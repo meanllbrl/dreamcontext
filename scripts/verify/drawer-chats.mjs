@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The new shell's drawer lists chats by name (hands-free phone in the new shell, W1).
+ * The Mac drawer's rows are the tabs: one row per chat, by its name (owner, 2026-12-26).
  *
  *   npm run build && node scripts/verify/drawer-chats.mjs
  *
@@ -8,15 +8,18 @@
  * that logs every spawn and answers every message except one holding "HOLD", which keeps its
  * turn running). Three "windows" are three Chromium contexts with the Tauri marker (so each is
  * the Mac's own app window and reads `live-chats`):
- *   - the window under test, on acme (two chat windows, three chats);
+ *   - the window under test, on acme (its saved roster stacks two chats in one window and holds a
+ *     third in another: a roster from before);
  *   - a second window holding initech, whose restored chat runs (so initech is NOT mounted in the
  *     first window but has a running chat there);
  *   - a third window holding globex, handed over to its Super Agent, whose owner chat runs.
  *
- * CHECKS (W1 criteria): rows by name with state, waiting first, each once; 2+ windows nest; a
- * handed-over project not mounted shows its window row and no live rows; mounted, it shows the
- * owner's chat and never the Super's child, and a tap on it from the stage shows that chat; a
- * running chat of a project not mounted opens ADOPTED (`reattach=1`, the stand-in spawned once);
+ * CHECKS: rows by name in window order, each once, with their state; the stacked chats come apart,
+ * each into a window of its own, flat (no window heading, no nesting, no row of the old kind); a
+ * handed-over project shows the owner's chat by name and never the Super's child, not mounted (no
+ * mark: nothing runs here) and mounted, and a tap on it from the stage shows that chat; a
+ * running chat of a project not mounted opens JOINED (`reattach=passive`: the other window keeps it,
+ * the stand-in spawned once, and what is sent here is answered in both windows);
  * close closes the tab and it does not come back, a working chat asks first in the app's own
  * dialog; Past chats opens History and a pick opens in its own project; the live read stops while
  * the drawer is hidden; 1440, 1024 and 390 (mouse) screenshots with no sideways overflow; the
@@ -182,8 +185,21 @@ async function windowCtx(browser, base, vault, { w = 1440, h = 900, watch = fals
   return { ctx, p };
 }
 const proj = (p, vault) => p.locator(`[data-drawer-project="${vault}"]`);
-const chatRow = (p, vault, title) => proj(p, vault).locator('[data-testid="drawer-chat-row"]', { hasText: title });
-const chatTitles = (p, vault) => proj(p, vault).locator('[data-testid="drawer-chat-row"] .ns-dr-t').allTextContents();
+const ROW = '[data-testid="drawer-window-row"]';
+/** The row kind a Mac drew before; a phone still does. */
+const OLD_ROW = '[data-testid="drawer-chat-row"]';
+const chatRow = (p, vault, title) => proj(p, vault).locator(ROW, { hasText: title });
+const chatTitles = (p, vault) => proj(p, vault).locator(`${ROW} .ns-dr-t`).allTextContents();
+/** A row's state as the owner sees it (its end mark) and as a screen reader says it: both must agree. */
+const rowStates = (p, vault) => proj(p, vault).locator(ROW).evaluateAll((els) => els.map((e) => {
+  const mark = e.querySelector('[data-testid="mark-asking"]') ? 'asking' : e.querySelector('[data-testid="mark-working"]') ? 'working' : 'idle';
+  return { name: e.querySelector('.ns-dr-t')?.textContent ?? '', mark, said: e.getAttribute('aria-label') };
+}));
+const stateOf = async (p, vault, title) => (await rowStates(p, vault)).find((r) => r.name === title);
+async function closeRow(p, vault, title) {
+  await chatRow(p, vault, title).hover();
+  await proj(p, vault).locator('.ns-dr-tab', { hasText: title }).locator('[data-testid="drawer-window-close"]').click();
+}
 const overflow = (p) => p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const onScreen = (p) => p.evaluate(() => document.querySelector('.project-instance:not([hidden])')?.getAttribute('data-instance') ?? document.querySelector('.project-instance:not([hidden])')?.dataset?.vault ?? null);
 const shownTabTitle = (p) => p.evaluate(() => {
@@ -231,44 +247,52 @@ try {
   await until(async () => (await chatRow(p, 'initech', 'Initech running chat').count()) > 0, 20_000);
   await shot(p, 'w1-1440-drawer');
 
-  // 1. Rows by name with their state, each chat once; 2+ windows nest.
+  // 1. Rows by name with their state, each chat once, flat, each in a window of its own.
   const acmeTitles = await chatTitles(p, 'acme');
-  check('1: acme\'s chats by name, each once', ['Pricing notes', 'Funnel check', 'Market research'].every((t) => acmeTitles.filter((x) => x === t).length === 1), JSON.stringify(acmeTitles));
-  const states = await proj(p, 'acme').locator('[data-testid="drawer-chat-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-state')));
-  check('1: every row carries its state', states.length === 3 && states.every((s) => ['asking', 'working', 'idle'].includes(s)), JSON.stringify(states));
-  const shape = await proj(p, 'acme').locator('[data-testid="drawer-window-row"], [data-testid="drawer-chat-row"]').evaluateAll((els) => els.map((e) => (e.dataset.testid === 'drawer-window-row' ? `win:${e.dataset.windowId}` : `chat:${e.closest('.ns-dr-chat')?.classList.contains('is-nested') ? 'nested' : 'flat'}:${e.textContent}`)));
+  check('1: acme\'s chats by name, each once', acmeTitles.length === 3 && ['Pricing notes', 'Funnel check', 'Market research'].every((t) => acmeTitles.filter((x) => x === t).length === 1), JSON.stringify(acmeTitles));
+  const states = await rowStates(p, 'acme');
+  check('1: every row carries its state (nothing runs: no mark, no words)', states.length === 3 && states.every((s) => s.mark === 'idle' && s.said === null), JSON.stringify(states));
+  const shape = await proj(p, 'acme').locator(`${ROW}, ${OLD_ROW}`).evaluateAll((els) => els.map((e) => ({ old: e.dataset.testid === 'drawer-chat-row', win: e.dataset.windowId, chat: e.dataset.chat, beside: !!e.dataset.beside, nested: !!e.closest('.is-nested'), name: e.querySelector('.ns-dr-t')?.textContent })));
   report.acmeShape = shape;
-  check('5: two windows keep their rows and their chats nest under them', shape[0] === 'win:main' && shape.filter((s) => s.startsWith('win:')).length === 2 && shape.filter((s) => s.startsWith('chat:nested')).length === 3, JSON.stringify(shape));
+  check('5: one flat row per chat, in window order: no window heading, no nesting', shape.map((s) => s.name).join() === 'Pricing notes,Funnel check,Market research' && shape.every((s) => !s.old && !s.nested && s.chat), JSON.stringify(shape));
+  check('5: each row is its own conversation', shape.map((s) => s.chat).join() === [ID.pricing, ID.funnel, ID.research].join(), JSON.stringify(shape));
+  check('5: the stacked chats came apart, each in a window of its own', new Set(shape.map((s) => s.win)).size === 3 && shape[0]?.win === 'main' && shape[2]?.win === 'w2' && shape.every((s) => !s.beside), JSON.stringify(shape));
 
-  // 2. Handed over, not mounted: its window row and no live rows (globex's chat runs).
-  const globexRows = await proj(p, 'globex').locator('[data-testid="drawer-chat-row"]').count();
-  check('2: a handed-over project not mounted lists no live rows', globexRows === 0, String(globexRows));
-  check('2: …and keeps its window row', (await proj(p, 'globex').locator('[data-testid="drawer-window-row"]').count()) > 0);
+  // 2. Handed over, not mounted: the owner's chat by name, never the child, and no live row (globex's
+  // chat runs in the other window; nothing runs here).
+  const far = await rowStates(p, 'globex');
+  check('2: a handed-over project not mounted lists the owner\'s chat by name, never the Super\'s child', far.map((r) => r.name).join() === 'Globex owner chat', JSON.stringify(far));
+  check('2: …as a quiet row, no live one', far.every((r) => r.mark === 'idle' && r.said === null) && (await proj(p, 'globex').locator(OLD_ROW).count()) === 0, JSON.stringify(far));
   // Each chat once across the drawer: the running initech chat is one row.
   check('1: initech\'s running chat is one row by name', (await chatRow(p, 'initech', 'Initech running chat').count()) === 1);
 
-  // 3. A running chat of a project not mounted opens ADOPTED: same process, no respawn.
+  // 3. A running chat of a project not mounted opens JOINED: same process, no respawn, and the window
+  // that already shows it keeps it.
   const before = spawns().filter((s) => s.sid === ID.initRun).length;
   await chatRow(p, 'initech', 'Initech running chat').click();
   const adopted = await until(async () => (await p.evaluate(() => window.__chatUrls)).some((u) => u.includes(encodeURIComponent('initech')) || u.includes('initech')), 15_000);
   await sleep(2500);
   const urls = await p.evaluate(() => window.__chatUrls);
-  // A restore of the tab may open its passive socket first; the tap's adoption is the evicting one.
-  const initUrl = urls.find((u) => u.includes('vault=initech') && u.includes(ID.initRun) && /[?&]reattach=1\b/.test(u))
-    ?? urls.find((u) => u.includes('vault=initech'));
-  report.initUrls = urls.filter((u) => u.includes('vault=initech'));
-  report.initUrl = initUrl;
+  const initUrls = urls.filter((u) => u.includes('vault=initech') && u.includes(ID.initRun));
+  report.initUrls = initUrls;
   check('3: the tap opened initech here', adopted && (await onScreen(p)) !== 'acme', String(await onScreen(p)));
-  check('3: it attached with reattach=1 (an adoption, not a resume beside it)', !!initUrl && /[?&]reattach=1\b/.test(initUrl), initUrl);
+  check('3: it joined with reattach=passive (never a take-over, never a resume beside it)', initUrls.length > 0 && initUrls.every((u) => /[?&]reattach=passive\b/.test(u)), JSON.stringify(initUrls));
+  await sendIn(p, 'Hello from the second window');
+  const answered = (page) => until(async () => (await page.locator('.project-instance:not([hidden]) .chat-pane').getByText('ECHO Hello from the second window').count()) > 0, 10_000);
+  check('3: a message sent here is answered here', await answered(p));
+  check('3: …and in the window that had it, which was never cut off', await answered(initW.p));
   const after = spawns().filter((s) => s.sid === ID.initRun).length;
   check('3: no respawn: the stand-in for that chat was started once', before === 1 && after === 1, `before ${before} after ${after}`);
   check('3: the chat is still the one live process', (await liveNow()).chats.filter((c) => c.conversationId === ID.initRun).length === 1);
   await shot(p, 'w1-1440-adopted');
 
-  // 4. Close: the tab closes and does not come back as a live row.
+  // 4. Close: the tab closes and does not come back as a live row. The other window goes first: a
+  // chat another window still shows is not this one's to stop.
+  await initW.ctx.close();
+  await sleep(1500);
+  check('4: the other window gone, the chat still runs here', (await liveNow()).chats.some((c) => c.conversationId === ID.initRun));
   await until(async () => (await chatRow(p, 'initech', 'Initech running chat').count()) === 1, 10_000);
-  await chatRow(p, 'initech', 'Initech running chat').hover();
-  await proj(p, 'initech').locator('.ns-dr-chat', { hasText: 'Initech running chat' }).locator('[data-testid="drawer-chat-close"]').click();
+  await closeRow(p, 'initech', 'Initech running chat');
   const gone = await until(async () => (await chatRow(p, 'initech', 'Initech running chat').count()) === 0, 8000);
   await sleep(4000);
   check('4: close closed the tab', gone);
@@ -279,18 +303,17 @@ try {
   await chatRow(p, 'acme', 'Funnel check').click();
   await sleep(2500);
   await sendIn(p, 'HOLD this turn please');
-  const working = await until(async () => (await chatRow(p, 'acme', 'Funnel check').getAttribute('data-state')) === 'working', 10_000);
-  check('4: the held turn reads as working', working, await chatRow(p, 'acme', 'Funnel check').getAttribute('data-state').catch(() => null));
-  await chatRow(p, 'acme', 'Funnel check').hover();
-  await proj(p, 'acme').locator('.ns-dr-chat', { hasText: 'Funnel check' }).locator('[data-testid="drawer-chat-close"]').click();
+  const working = await until(async () => { const s = await stateOf(p, 'acme', 'Funnel check'); return s?.mark === 'working' && /\(.+\)$/.test(s.said ?? ''); }, 10_000);
+  check('4: the held turn reads as working, by its mark and in words', working, JSON.stringify(await rowStates(p, 'acme')));
+  check('4: …and only that row', (await rowStates(p, 'acme')).filter((s) => s.mark === 'working').length === 1, JSON.stringify(await rowStates(p, 'acme')));
+  await closeRow(p, 'acme', 'Funnel check');
   const dialog = p.getByRole('alertdialog');
   check('4: a working chat asks first', await dialog.waitFor({ state: 'visible', timeout: 6000 }).then(() => true, () => false));
   await shot(p, 'w1-1440-confirm');
   await dialog.getByRole('button', { name: 'Keep it open' }).click().catch(() => {});
   await sleep(600);
   check('4: Keep keeps it', (await chatRow(p, 'acme', 'Funnel check').count()) === 1);
-  await chatRow(p, 'acme', 'Funnel check').hover();
-  await proj(p, 'acme').locator('.ns-dr-chat', { hasText: 'Funnel check' }).locator('[data-testid="drawer-chat-close"]').click();
+  await closeRow(p, 'acme', 'Funnel check');
   await p.getByRole('alertdialog').getByRole('button', { name: 'Close chat' }).click().catch(() => {});
   check('4: Close chat closes it', await until(async () => (await chatRow(p, 'acme', 'Funnel check').count()) === 0, 6000));
 
@@ -354,18 +377,17 @@ try {
     await p.setViewportSize({ width: w, height: h });
     await sleep(900);
     if (!(await p.getByTestId('chat-drawer').isVisible().catch(() => false))) { await p.getByTestId('ns-drawer-toggle').click(); await sleep(700); }
-    const rows = await p.locator('[data-testid="drawer-chat-row"]').count();
+    const rows = await p.locator(`${ROW}:visible`).count();
     const over = await overflow(p);
     check(`${w}: chat rows on screen, no sideways overflow`, rows > 0 && over <= 1, `rows ${rows} overflow ${over}`);
     await shot(p, `w1-${w}-drawer`);
   }
 
   // The classic shell: no drawer, no chat row.
-  await initW.ctx.close();
   writeFileSync(join(HOME, '.dreamcontext', 'launcher-ui.json'), JSON.stringify({ view: 'list', shell: 'classic' }));
   const classic = await windowCtx(browser, base, 'acme');
   await sleep(1500);
-  check('7: the classic shell draws no drawer and no chat row', (await classic.p.locator('[data-testid="chat-drawer"], [data-testid="drawer-chat-row"]').count()) === 0);
+  check('7: the classic shell draws no drawer and no chat row', (await classic.p.locator(`[data-testid="chat-drawer"], ${ROW}, ${OLD_ROW}`).count()) === 0);
   check('7: the classic shell keeps its chip strip', await classic.p.locator('.window-chrome-bar').first().isVisible().catch(() => false));
   await shot(classic.p, 'w1-classic');
 } catch (e) {
