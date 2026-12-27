@@ -5,6 +5,7 @@ import { projectLogoUrl } from '../../api/client';
 import { useI18n } from '../../context/I18nContext';
 import { attachedIn, threadsBody } from './threadsBody';
 import { threadFilePath } from './threadsModel';
+import { LongMessage } from './LongMessage';
 import { AnswerBody } from '../sleepy/chat/AnswerBody';
 import { AnswerFiles } from '../sleepy/chat/AnswerFiles';
 import { SentMediaChip } from '../sleepy/chat/SentMediaChip';
@@ -66,7 +67,7 @@ export function ThreadFace({ author, size = 36 }: { author: ThreadRowAuthor; siz
 /**
  * What a Threads message says and carries, the one piece the feed, the thread panel and the phone's
  * conversation draw: the body made safe HERE and only here (`threadsBody`: a post is data, C1) in the
- * chat's own reading style (`AnswerBody`), then its files as the chat draws them (`AnswerFiles`). A
+ * chat's own reading style (`AnswerBody`), folded on the phone when it is long (`LongMessage`), then its files as the chat draws them (`AnswerFiles`). A
  * picture he put in his message (`[Picture 1: <path>]` as the agent reads it) is one of its files. A
  * file, named in the words or attached, is read from the project the post came from and opens there.
  */
@@ -89,7 +90,7 @@ export function ThreadContent({ project, attachedProject = project, body, mentio
   const openNamed = useCallback((p: string) => setOpen({ project, path: threadFilePath(p, true), group: [] }), [project]);
   const inner = (
     <>
-      {shown && <AnswerBody reading onOpenFile={openNamed}><MarkdownPreview content={shown} /></AnswerBody>}
+      {shown && <LongMessage words={shown}><AnswerBody reading onOpenFile={openNamed}><MarkdownPreview content={shown} /></AnswerBody></LongMessage>}
       <AnswerFiles paths={paths} title={title ?? ''} onOpen={(path, group) => setOpen({ project, path, group })} />
     </>
   );

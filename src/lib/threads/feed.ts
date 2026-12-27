@@ -155,7 +155,7 @@ export interface FeedHanded {
 export interface FeedSaid {
   kind: 'owner' | 'agent';
   at: string;
-  /** What was said, cut to {@link SAID_TEXT_MAX} (the phone's conversation draws it as a bubble). */
+  /** What was said: his words whole, an agent's cut to {@link SAID_TEXT_MAX} (the phone's conversation draws it as a bubble). */
   text?: string;
 }
 
@@ -791,7 +791,7 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
         handed,
         said: b.own
           .filter((e) => e !== b.first && ((e.kind === 'user' && e.text.trim() !== '') || (b.source === 'run' && e.kind === 'agent')))
-          .map((e): FeedSaid => ({ kind: e.kind === 'user' ? 'owner' : 'agent', at: e.at, text: e.text.slice(0, SAID_TEXT_MAX) })),
+          .map((e): FeedSaid => ({ kind: e.kind === 'user' ? 'owner' : 'agent', at: e.at, text: e.kind === 'user' ? e.text : e.text.slice(0, SAID_TEXT_MAX) })),
         last: lastVisible.at,
         lastId: lastVisible.id,
         ...(b.run ? { run: b.run } : {}),

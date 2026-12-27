@@ -113,7 +113,9 @@ async function homeAndPlaces() {
   await settle();
   const seat = await page.evaluate(() => { const s = document.querySelector('[data-testid="threads-feed"]').getBoundingClientRect(); const n = document.querySelector('[data-testid="threads-new-line"]').getBoundingClientRect(); return { top: n.top - s.top, h: s.height }; });
   check('it opens at the New line', seat.top >= -2 && seat.top < seat.h, JSON.stringify(seat));
-  check('a 30-line post shows its last line', await page.locator(id('threads-post'), { hasText: 'Thirty lines' }).getByText('point 30', { exact: true }).evaluate((e) => e.getClientRects().length > 0));
+  check('a 30-line post is folded, with Show more', await page.locator(id('threads-post'), { hasText: 'Thirty lines' }).locator(id('threads-long-toggle')).isVisible());
+  // Opened, so the walk below still passes posts taller than the screen.
+  await page.evaluate(() => { for (const p of document.querySelectorAll('[data-testid="threads-post"]')) if (/tall one/.test(p.textContent)) p.querySelector('[data-testid="threads-long-toggle"]').click(); });
   check('the bar stays in a channel', !(await barAway(page)));
   await app.shot(page, 'result-2-channel');
   const tall = await page.evaluate(() => { const s = document.querySelector('[data-testid="threads-feed"]'); return [...s.querySelectorAll('[data-testid="threads-post"]')].filter((e) => /tall one/.test(e.textContent)).map((e) => +(e.offsetHeight / s.clientHeight).toFixed(1)); });

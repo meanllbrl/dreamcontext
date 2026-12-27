@@ -332,6 +332,19 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 .threads-window[data-phone] .th-phonestrip .pg-filter-chip { height: 44px; min-width: 44px; justify-content: center; }
 .threads-window[data-phone] .th-msg { padding: var(--space-4) 16px; }
 .threads-window[data-phone] .th-stream .th-msg { padding: var(--space-2) 16px; }
+/* A long message, folded (LongMessage.tsx writes `data-long` and the cut; the phone only). The
+   press reaches 44px with no height of its own. */
+.th-long-btn { display: none; }
+.threads-window[data-phone] .th-long[data-long]:not([data-open]) .th-long-clip {
+  max-height: var(--th-fold); overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 44px), transparent calc(100% - 8px));
+  mask-image: linear-gradient(to bottom, black calc(100% - 44px), transparent calc(100% - 8px));
+}
+.threads-window[data-phone] .th-long[data-long] .th-long-btn {
+  display: flex; align-items: center; min-height: 44px; margin: -6px 0; padding: 0 var(--space-4) 0 0;
+  border: 0; background: none; color: var(--color-accent-ink); font: inherit; font-size: var(--font-size-base); font-weight: var(--font-weight-semibold); cursor: pointer;
+}
+.threads-window.th-lift .th-long[data-long] .th-long-btn { display: none; }
 .threads-window[data-phone] .th-bar { margin: 8px 12px 12px; }
 .threads-window[data-phone] .th-sendmenu { left: 12px; right: 12px; width: auto; }
 /* On the upright tablet's window a post is two lines in the feed (its thread has the whole text) and

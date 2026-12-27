@@ -820,8 +820,13 @@ export interface ThreadRunSummary {
 /** Per entry. A post is a summary, not a document: the document rides as a
  *  `files[]` path. */
 export const THREAD_TEXT_MAX_CHARS = 2000;
+/** His own words are never a summary: a 20 minute voice note is about 20,000 characters, and it goes
+ *  whole (owner 2026-12-26: a 2:30 note was refused at the agents' cap). The owner ledger's cap. */
+export const OWNER_TEXT_MAX_CHARS = 64 * 1024;
 /** Hard ceiling on one serialized entry block, after text truncation. */
 export const THREAD_ENTRY_MAX_BYTES = 8 * 1024;
+/** The same ceiling for an entry of his ({@link OWNER_TEXT_MAX_CHARS}, escaped). */
+export const OWNER_ENTRY_MAX_BYTES = 512 * 1024;
 /** Per day file. A further append that day is REFUSED with an error, never
  *  dropped silently — a post the agent believes it made is worse than one it
  *  knows it could not. */

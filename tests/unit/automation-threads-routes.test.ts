@@ -394,7 +394,7 @@ describe('POST /api/automations/:slug/thread/reply — the refusal ladder, in or
 
   it('400 bad_text on empty, whitespace-only and over-long', async () => {
     makeRepliable();
-    for (const text of ['', '   ', 'x'.repeat(2001)]) {
+    for (const text of ['', '   ', 'x'.repeat(65_537)]) {
       const { status, body } = await reply({ text, runId: NEWEST });
       expect(status()).toBe(400);
       expect(body().error).toBe('bad_text');
