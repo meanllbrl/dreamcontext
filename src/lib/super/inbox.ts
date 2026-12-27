@@ -7406,8 +7406,11 @@ export function wireSuperInbox(): void {
  * subscribe, fill the glance's head cache, give each handed-over vault's children that are not
  * registered yet the re-adoption grace (they re-register under their pin id as the window
  * restores its tabs), and reconcile the rows (which arms the sweep for any that work).
+ * `repair: false` (a server that is not the app's own, desktop.ts `isAppServer`): it only reads.
+ * The app's chats are not in its registry, so the repair would take each one for cut off or gone,
+ * write that into the shared record and open it a second time.
  */
-export async function startSuperInbox(contextRoots: readonly string[], opts: { parked?: (sessionId: string) => boolean } = {}): Promise<void> {
+export async function startSuperInbox(contextRoots: readonly string[], opts: { parked?: (sessionId: string) => boolean; repair?: boolean } = {}): Promise<void> {
   await primeSuperIndex(contextRoots, superSanitizeOpts());
   wireSuperInbox();
   // Which children are parked (it survives a restart): their exit reads `parked` (K2).
@@ -7417,6 +7420,7 @@ export async function startSuperInbox(contextRoots: readonly string[], opts: { p
     let s: SuperState;
     try { s = await readHead(root); } catch { return; }
     seedOwnerHead(s.enabled ? ownerHead(s) : null);
+    if (opts.repair === false) return;
     seedLaterTick(root, s);
     if (!s.enabled) return;
     // The app's start shows the agenda (owner 2026-10-22 23:44): back from its pill or Others.
@@ -7463,7 +7467,7 @@ export async function startSuperInbox(contextRoots: readonly string[], opts: { p
   };
   await Promise.all(contextRoots.map(async (root) => {
     await bootMain(root);
-    await startMemberSupers(root, opts);
+    if (opts.repair !== false) await startMemberSupers(root, opts);
   }));
 }
 
