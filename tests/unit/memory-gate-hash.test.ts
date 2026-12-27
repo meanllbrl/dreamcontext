@@ -175,7 +175,9 @@ describe('the import closure (class: memory-hash-coverage)', () => {
     // left the closure).
     // 710 with the 26 Dec team sync (+11, all src/lib/git-sync and brain-auto-sync): the snapshot's
     // sync line, sleep and the sleep packet call them, so none can be excluded.
-    expect(n).toBeLessThan(720);
+    // 721 with 0.50.35: super/member-work and super/running-work (a member's running work), both on
+    // the Super state the hook's process reads.
+    expect(n).toBeLessThan(725);
   });
 });
 
