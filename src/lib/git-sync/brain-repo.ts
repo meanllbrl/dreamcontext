@@ -247,6 +247,19 @@ export function buildBrainGitignore(taskBackend?: SetupConfig['taskBackend']): s
 // ─── full-repo mode: machine-local brain excludes at the PROJECT root ────────
 
 /**
+ * The project's own `tmp/`, where agents leave trial files, reports and pictures: scratch of this Mac
+ * (2026-12-26: 483 files waited to go out with one project's first sync). An ignore line never takes
+ * out what git already has, so a file shared before stays shared. `/tmp/*`, not `/tmp/`: a project
+ * can let a folder of it through with `!/tmp/reports/`.
+ */
+const PROJECT_SCRATCH_ENTRY = '/tmp/*';
+
+/** The project's `.gitignore` already lets something of its `tmp/` through: its own rule stands. */
+function sharesOwnTmp(projectRoot: string): boolean {
+  try { return /^!\/?tmp\//m.test(readFileSync(join(projectRoot, '.gitignore'), 'utf-8')); } catch { return false; }
+}
+
+/**
  * In `full-repo` mode the WHOLE project folder is staged (`git add -A` at the
  * project root), so the project's OWN `.gitignore` must exclude the machine-local
  * brain runtime and secrets under `_dream_context/`. Without this, `git add -A`
@@ -313,6 +326,7 @@ export const FULL_REPO_LOCAL_GITIGNORE_ENTRIES = [
   // audio among them, waited to go out of one project). Rooted: a `tmp/develop/` of the owner's own
   // deeper in the tree is his.
   '/tmp/develop/',
+  PROJECT_SCRATCH_ENTRY,
   // Lab analytics credentials — the example (key names only) still syncs.
   '_dream_context/lab/credentials.json',
   '_dream_context/lab/credentials.*',
@@ -332,7 +346,7 @@ export const FULL_REPO_LOCAL_GITIGNORE_ENTRIES = [
  * must never break a sync.
  */
 export function ensureFullRepoGitignore(projectRoot: string, taskBackend?: SetupConfig['taskBackend']): string[] {
-  const entries = [...FULL_REPO_LOCAL_GITIGNORE_ENTRIES];
+  const entries = FULL_REPO_LOCAL_GITIGNORE_ENTRIES.filter((e) => e !== PROJECT_SCRATCH_ENTRY || !sharesOwnTmp(projectRoot));
   if (taskBackend && taskBackend !== 'local') entries.push('_dream_context/state/*.md');
   try {
     return ensureGitignoreEntries(projectRoot, entries, {

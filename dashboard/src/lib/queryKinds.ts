@@ -101,6 +101,7 @@ export const QUERY_KINDS: readonly QueryKindEntry[] = [
   out(['automations-dispatcher'], 'dispatcher', MACHINE),
   out(['automations-run-job'], 'run job', OWN_JOB),
   on(['agents'], '/agents', { vault: ['automations'], global: ['agents'] }),
+  on(['agents', 'inbox'], '/agents/inbox', { vault: ['automations', 'inbox'], global: ['agents'] }),
   on(['member-media'], '/agents', { vault: ['automations'], global: ['agents'] }),
   on(['global-agents'], '/launcher/global-agents', { global: ['agents'] }),
   on(['agent-teammates'], '/agent/teammates', { vault: ['super', 'automations'], global: ['agents'] }),

@@ -36,6 +36,7 @@ own `.gitignore` must exclude the machine-local brain runtime + secrets (prefixe
 | `state/*.md` (tasks) | tracked (source of truth) | gitignored (local mirror; issues/ClickUp are source of truth) |
 | `state/.config.json`, `.active-version.json`, `.migrations.json` | tracked | tracked |
 | `state/.secrets.json`, `.sleep.json`, `.sleep-history.json`, `.agent-sessions.json` (and `.agent-sessions.*`), `.super-agent.json` (and `.super-agent.json.*`), `.super/`, `.session-digests/`, `.sleep-runs.jsonl`, `.handoff-log.jsonl`, `.session-titles.json`, `.agent-session-map/`, `.active-task`, `.tool-handoff/`, `.run-sessions/`, `.peer-mail/`, `.sleepy-chat.json`, `.conflicts/`, `.brain-merge/`, `.version-check.json`, `.auto-upgrade.json`, `.brain-local.json`, `.lab-prefs.json`, `.tasks-map.json`, `.tasks-sync.*`, `.tasks-queue.json`, `.obsidian/`, `tmp/`, `**/.env`, `**/.DS_Store` | gitignored | gitignored |
+| `_dream_context/tmp/` and the project's own `tmp/` (scratch; what was tracked before stays shared, and a `!/tmp/<folder>/` line in the project's `.gitignore` lets a folder through) | gitignored | gitignored |
 | `lab/**` (insights + cache) | tracked | tracked |
 | `lab/credentials.json` / `lab/credentials.*` (except the tracked `credentials.example.json`) | gitignored | gitignored |
 

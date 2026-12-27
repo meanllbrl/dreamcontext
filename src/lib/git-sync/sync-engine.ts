@@ -15,7 +15,7 @@ import { brainPrefix, holdsSecret } from '../agents/agent-sync.js';
 import { SESSION_FILES_HELD_NOTE, SUPER_RECORD_PULL_NOTE, dropMachineLocalFromPushRange, incomingSuperRecords, joinPushRange, machineLocalInPushRange, superStagePass } from '../super/pull-guard.js';
 import { restoreLeftoverSessionPark } from './session-merge.js';
 import { GitSyncError } from './git-errors.js';
-import { foreignHeldPaths, gateBranch, heldDiff, heldOn, heldPaths, keepBytes, pruneKept, holdOldText, holdUnproven, readHeld, recheckHolds, refreshHolds, unproven, type HeldFile, type NewHold } from './held-files.js';
+import { foreignHeldPaths, gateBranch, heldDiff, heldOn, heldPaths, keepBytes, pruneKept, holdOldText, holdUnproven, readHeld, recheckHolds, refreshHolds, unproven, type HeldFile, type NewHold, type WaitingFile } from './held-files.js';
 import { applyDecisions } from './held-settle.js';
 import { carriesMachineLocal, closeSide, dropMachineLocal, landMerge, openSide, settleUnmerged, takeTeamEntries, type Side } from './side-merge.js';
 import { finishUndo, openedBySync, undoOldMerge, undoTold } from './undo-merge.js';
@@ -185,6 +185,8 @@ export interface SyncResult {
   awaitingSleep?: number;
   /** Files two people changed at the same place, kept as they are on this Mac until the next sleep joins them. */
   held?: number;
+  /** The same files by name, and why each waits. Absent: this run did not get far enough to know. */
+  heldFiles?: WaitingFile[];
 }
 
 const EMPTY_SCRUB = { blocks: [] as ScrubHit[], warns: [] as ScrubHit[] };
@@ -669,7 +671,7 @@ export async function runBrainSync(opts: SyncOptions, depsOverride: Partial<Sync
     }
     const all = readHeld(contextRoot);
     const held = heldOn(all, branch);
-    if (held.length) result = { ...result, held: held.length };
+    result = { ...result, ...(held.length ? { held: held.length } : {}), heldFiles: held.map(({ path, reason }) => ({ path, reason })) };
     pruneKept(contextRoot, all);
     if (!recovered.notes.length) return result;
     return { ...result, note: [result.note, ...recovered.notes].filter(Boolean).join(' ') };

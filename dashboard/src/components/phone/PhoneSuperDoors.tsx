@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../context/I18nContext';
 import type { ApiClient } from '../../api/client';
+import type { OwnerInboxRow } from '../../hooks/useAgents';
 import { agentFileUrl } from '../../api/client';
 import type { PadStatus, SuperDigestWire, SuperId, SuperStateView } from '../../lib/superTypes';
 import { SuperAgenda, type ThreadPress } from '../sleepy/super/SuperAgenda';
 import { SuperScoreEntry, SuperScoreInPlace } from '../sleepy/super/SuperScoreEntry';
-import { agendaWaitingCount, type AgendaRow } from '../sleepy/super/superHandover';
+import type { AgendaRow } from '../sleepy/super/superHandover';
+import { waitingOnYou } from '../sleepy/super/agendaGroups';
 import { digestToNotepadInput } from '../sleepy/super/phoneDigest';
 import { superRoute } from '../sleepy/super/superApi';
 import { whiteboardPath } from '../sleepy/super/SuperContainer';
@@ -31,10 +33,10 @@ import './phoneSuperDoors.css';
 // ─── Agenda ─────────────────────────────────────────────────────────────────────────────
 
 /** The header button's number: what waits on him (pink), else nothing. */
-export function agendaWaiting(digest: SuperDigestWire | null, superTitle: string): number {
+export function agendaWaiting(digest: SuperDigestWire | null, superTitle: string, syncRows: readonly OwnerInboxRow[] = []): number {
   if (!digest) return 0;
   const input = digestToNotepadInput(digest, superTitle);
-  return agendaWaitingCount(input.state, input.look);
+  return waitingOnYou(input.state, input.look, { syncRows });
 }
 
 /** `POST /api/agent/super-stage/pad {id, status}`: his status on a line, from the phone. */
@@ -226,7 +228,9 @@ export type SuperSheetTab = 'agenda' | 'stage';
  * a page, a PDF or a set of pictures opens in the full-screen viewer (`PhonePresent`), what only
  * the Mac can open says so and does not open.
  */
-export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs = NO_JOBS, onJob, vault, onClose, onPadStatus, onLater, onWriteAbout, onThread, threadRowKey, focusSection, scorecard }: {
+export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs = NO_JOBS, onJob, vault, onClose, onPadStatus, onLater, onWriteAbout, onThread, threadRowKey, focusSection, scorecard, syncRows }: {
+  /** The brain sync's rows that wait on him, as the Mac's Today lists them (main's sheet only). */
+  syncRows?: OwnerInboxRow[];
   /** Main's sheet (plan super-yildiz D9): the Stage tab's first row opens the Super's Scorecard. */
   scorecard?: boolean;
   /** Later on a Waiting row (C6, main's sheet only): absent = no Later in the long-press menu. */
@@ -254,7 +258,7 @@ export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs 
 }) {
   const { t } = useI18n();
   const input = useMemo(() => (digest ? digestToNotepadInput(digest, t('super.centre.name')) : null), [digest, t]);
-  const waiting = input ? agendaWaitingCount(input.state, input.look) : 0;
+  const waiting = input ? waitingOnYou(input.state, input.look, { syncRows }) : 0;
   const entries = useMemo(() => stageEntries(stage), [stage]);
   const running = useMemo(() => phoneRunning(digest, jobs, t), [digest, jobs, t]);
   const shown = stageCount(entries);
@@ -324,7 +328,7 @@ export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs 
       )}
     >
       {tab === 'agenda'
-        ? <AgendaTab input={input} running={running} onJob={onJob} onPadStatus={onPadStatus} onLater={onLater} onWriteAbout={onWriteAbout} onThread={onThread} threadRowKey={threadRowKey}
+        ? <AgendaTab input={input} syncRows={syncRows} running={running} onJob={onJob} onPadStatus={onPadStatus} onLater={onLater} onWriteAbout={onWriteAbout} onThread={onThread} threadRowKey={threadRowKey}
             searchOpen={searchOpen} query={query} onSearch={onSearch} onQuery={setQuery} scorecard={scorecard ? title : undefined} />
         : scorecard && scoreOpen
           ? (
@@ -390,8 +394,9 @@ export function ViewerLayer({ onClose, children }: { onClose: () => void; childr
   return <>{children}</>;
 }
 
-function AgendaTab({ input, running, onJob, onPadStatus, onLater, onWriteAbout, onThread, threadRowKey, searchOpen, query, onSearch, onQuery, scorecard }: {
+function AgendaTab({ input, syncRows, running, onJob, onPadStatus, onLater, onWriteAbout, onThread, threadRowKey, searchOpen, query, onSearch, onQuery, scorecard }: {
   input: ReturnType<typeof digestToNotepadInput> | null;
+  syncRows?: OwnerInboxRow[];
   running: ReturnType<typeof phoneRunning>;
   onJob?: (conversationId: string) => void;
   onPadStatus: (id: string, status: PadStatus) => Promise<void>;
@@ -435,6 +440,7 @@ function AgendaTab({ input, running, onJob, onPadStatus, onLater, onWriteAbout, 
         touch
         filter={false}
         working={working}
+        syncRows={syncRows}
         ctl={ctl}
         {...(scorecard !== undefined ? (scoreOpen
           ? { only: <SuperScoreInPlace name={scorecard} phone onBack={() => setScoreOpen(false)} /> }

@@ -144,6 +144,7 @@ import type {
 import { historyRowKey } from './chatSession';
 import { CLICK_KEEPS_FOCUS, paintReplyLines } from './replyLines';
 import './ChatPane.css';
+import { useOwnerInbox } from '../../hooks/useAgents';
 import { PhoneSuperSheet, agendaWaiting, jobRuns, postPhoneLater, postPhonePadStatus, usePhoneAgendaRequest, type AgendaFocus, type SuperSheetTab } from '../phone/PhoneSuperDoors';
 import { fetchRemoteStage } from './super/remoteStage';
 import { agendaAboutBlock, agendaRefName, type AgendaRow } from './super/superHandover';
@@ -2580,7 +2581,11 @@ export function ChatPane({
     const title = row?.title || job?.title;
     emitInstance<OpenSessionDetail>(projectBus, OPEN_SESSION_EVENT, { claudeId: conversationId, ...(title ? { title } : {}) });
   }, [projectBus, phoneJobs, phoneDigest?.running]);
-  const phoneWaiting = useMemo(() => agendaWaiting(phoneDigest, t('super.centre.name')), [phoneDigest, t]);
+  // What stops the brain sync and waits on him, on the phone as on the Mac's Today (main's only).
+  const phoneMain = !!phoneSuper && phoneSuperId === 'main';
+  const phoneInbox = useOwnerInbox(phoneMain).data;
+  const phoneSyncRows = useMemo(() => (phoneMain ? (phoneInbox ?? []).filter((r) => r.kind === 'brain-sync-paused') : []), [phoneMain, phoneInbox]);
+  const phoneWaiting = useMemo(() => agendaWaiting(phoneDigest, t('super.centre.name'), phoneSyncRows), [phoneDigest, t, phoneSyncRows]);
   // The header's button reads this; a pane that is not a Super on the phone withdraws it.
   useEffect(() => { publishSuperDoor(session.id, phoneSuper ? phoneWaiting : null); }, [session.id, phoneSuper, phoneWaiting]);
   useEffect(() => () => publishSuperDoor(session.id, null), [session.id]);
@@ -4449,6 +4454,7 @@ export function ChatPane({
           stage={phoneStage.view}
           stageLoading={phoneStage.loading}
           jobs={phoneJobs}
+          syncRows={phoneSyncRows}
           onJob={openPhoneJob}
           vault={vault}
           onClose={() => { setPhonePage(null); setPhoneFocus(null); }}
