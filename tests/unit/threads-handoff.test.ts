@@ -226,6 +226,10 @@ describe('say refusals before any write', () => {
     const raw = JSON.parse(readFileSync(join(root, SUPER_STATE_REL), 'utf-8')) as { queue: unknown[] };
     const later = sanitizeSuperState(raw).queue.filter((q) => q.kind === 'thread-job').find((q) => q.owner?.own === 'bunu yap');
     expect(later?.text).toContain(words);
+    // Finished, it keeps neither the quote nor the long words: the record stays small.
+    const closed = sanitizeSuperState({ ...raw, queue: (raw.queue as object[]).map((q) => ({ ...q, state: 'done' })) }).queue.filter((q) => q.kind === 'thread-job');
+    expect(closed).toHaveLength(2);
+    expect(JSON.stringify(closed).length).toBeLessThan(4_000);
   });
 
   it('bad mentions are refused', async () => {

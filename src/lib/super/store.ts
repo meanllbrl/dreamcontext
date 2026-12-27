@@ -614,7 +614,10 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
     const teamText = !!team && (q.kind === 'done' || q.kind === 'question');
     // A `start-failed` event (plan delegate-hiz) names the Super's own session and says what happened.
     const isStartFailed = q.kind === 'start-failed';
-    const text = isRequest || isReply || teamText || isNote || isThreadJob || isProjectResult || isStartFailed ? cap(q.text, isThreadJob ? MAX_THREAD_JOB_TEXT : MAX_REQUEST_TEXT) : undefined;
+    // A finished hand-off keeps no quote and only the start of his words: the whole thread would be
+    // stored again with every message under it, past the record's size limit.
+    const finished = isThreadJob && q.state === 'done';
+    const text = finished ? undefined : isRequest || isReply || teamText || isNote || isThreadJob || isProjectResult || isStartFailed ? cap(q.text, isThreadJob ? MAX_THREAD_JOB_TEXT : MAX_REQUEST_TEXT) : undefined;
     if ((isRequest || isReply || isNote || isStartFailed) && !text) continue;
     if (isStartFailed && q.sessionId !== session) continue;
     const answers = (isReply || isMirror || (q.kind === 'question' && !!team)) && typeof q.answers === 'string' && QUEUE_ID_RE.test(q.answers) ? q.answers : undefined;
@@ -688,7 +691,7 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(isRequest && q.light === true ? { light: true as const } : {}),
       ...(isRequest && q.global === true ? { global: true as const } : {}),
       ...(project ? { project } : {}),
-      ...(isRequest || isThreadJob ? cleanRelayedOwner(q.owner) : {}),
+      ...(isRequest || isThreadJob ? cleanRelayedOwner(finished ? shortOwner(q.owner) : q.owner) : {}),
       ...(thread ? { thread } : {}),
       ...(isRequest && typeof q.post === 'string' && splitRef(q.post) !== null ? { post: q.post } : {}),
       ...(result ? { result } : {}),
@@ -2135,6 +2138,9 @@ export function resetSuperIndex(): void {
 }
 
 /** A request's relayed owner message (C5), re-validated whole, or nothing. */
+/** A finished hand-off's words: enough for the lines that still name the job. */
+const shortOwner = (raw: unknown): unknown => (isRecord(raw) && typeof raw.own === 'string' ? { ...raw, own: raw.own.slice(0, 600) } : raw);
+
 function cleanRelayedOwner(raw: unknown): { owner?: NonNullable<SuperQueueItem['owner']> } {
   if (!raw || typeof raw !== 'object') return {};
   const o = raw as Record<string, unknown>;
