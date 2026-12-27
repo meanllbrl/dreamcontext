@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import {
   AGENDA_REF, isMemberCardRef, MAIN_MEMBER_CARD_REF, MAX_PAD, PAD_AUTO_WHY, PAD_ID_RE, PAD_SECTIONS, PAD_STAGES, cleanPadText, MAX_OWNER_MARKS_BYTES, OWNER_MARK_KEY_RE, OWNER_MARK_KINDS, type OwnerMark, CHILD_ROWS, CONTAINER_ID_RE, CONTAINER_KINDS, CONTAINER_PLACES, CONTAINER_SHAPES, MAX_BRIEF, MAX_WAIT_KEY, MAX_CONTAINERS, MAX_DISMISSED, MAX_ENDED_CHILDREN,
-  MAX_OWNER_BATCHES, MAX_MAIN_BATCHES, MAX_COUNT_BATCHES, MAX_OWNER_TEXT, MAX_REQUEST_TEXT, MAX_REQUEST_RESULT, THREAD_HANDOFF_RE, MEMBER_SUPER_PREFIX, TEAM_JOB_CONCLUSIONS, TEAM_SAID_NOTES, type TeamJobConclusion, type TeamSaidNote, parseWorkOrigin, MAX_POOL, MAX_POOL_BYTES, MAX_POOL_PROMPT, MAX_QUEUE, MAX_REF, MAX_TEAM_JOBS, MAX_TITLE,
+  MAX_OWNER_BATCHES, MAX_MAIN_BATCHES, MAX_COUNT_BATCHES, MAX_OWNER_TEXT, MAX_REQUEST_TEXT, MAX_THREAD_JOB_TEXT, MAX_REQUEST_RESULT, THREAD_HANDOFF_RE, MEMBER_SUPER_PREFIX, TEAM_JOB_CONCLUSIONS, TEAM_SAID_NOTES, type TeamJobConclusion, type TeamSaidNote, parseWorkOrigin, MAX_POOL, MAX_POOL_BYTES, MAX_POOL_PROMPT, MAX_QUEUE, MAX_REF, MAX_TEAM_JOBS, MAX_TITLE,
   CONTAINER_SIZES, STOP_WHYS, type SuperStopped, MAX_START_ERROR, MSG_REF_RE, POOL_ID_RE, QUEUE_ID_RE, QUEUE_KINDS, QUEUE_STATES, STUCK_REASONS, TASK_SLUG_RE, TEAM_JOB_ID_RE, VIEW_MODES, askLine, cleanAskOptions, cleanAskSpec, defaultShape, isMediaKind, MAX_HELD,
   MAX_OWED_CLOSED, MAX_OWED_MSG_GIST, MAX_OWED_OPEN, MAX_OWED_SAID, MAX_OWED_SAID_HEAD, MAX_SENT, MEMBER_ITEM_OF, OWED_ID_RE, MAX_ROOM_SETTLED, ROOM_REF_KEEP_MS, SENT_RE, type SuperOwed, type SuperRoomRef,
   MAX_REFUSAL_INPUT, MAX_REFUSAL_REASON, REFUSAL_SOURCES, REFUSAL_WORD_RE, ROUTINE_FACT_RE, MAX_PROGRESS_JOBS, type ProgressJob, GRANT_SIZES, type GrantOffer, type GrantSize, type RefusalFact,
@@ -614,7 +614,7 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
     const teamText = !!team && (q.kind === 'done' || q.kind === 'question');
     // A `start-failed` event (plan delegate-hiz) names the Super's own session and says what happened.
     const isStartFailed = q.kind === 'start-failed';
-    const text = isRequest || isReply || teamText || isNote || isThreadJob || isProjectResult || isStartFailed ? cap(q.text, MAX_REQUEST_TEXT) : undefined;
+    const text = isRequest || isReply || teamText || isNote || isThreadJob || isProjectResult || isStartFailed ? cap(q.text, isThreadJob ? MAX_THREAD_JOB_TEXT : MAX_REQUEST_TEXT) : undefined;
     if ((isRequest || isReply || isNote || isStartFailed) && !text) continue;
     if (isStartFailed && q.sessionId !== session) continue;
     const answers = (isReply || isMirror || (q.kind === 'question' && !!team)) && typeof q.answers === 'string' && QUEUE_ID_RE.test(q.answers) ? q.answers : undefined;

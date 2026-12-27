@@ -2128,7 +2128,7 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
     // The panel browser's lazy door (super-sag-panel C3): up before any Super spawn writes its argv.
     void startPanelEndpoint().catch(() => { /* the Super then spawns without the panel attach */ });
     // What he said under a run that was still waiting when the last server stopped goes on (the app's server;
-    // any other one only when its Threads page is opened).
+    // any other one only when the Agents channel feed is read).
     if (isAppServer()) for (const v of listVaults()) { try { resumeWaitingReplies(join(v.path, '_dream_context')); } catch { /* the Agents page tries again */ } }
     void startSuperInbox(listVaults().map((v) => join(v.path, '_dream_context')), { parked: (sid) => parkedSince(sid) !== null, repair: isAppServer() })
       .catch((err) => console.warn(`[super] boot failed: ${(err as Error).message}`))

@@ -210,6 +210,24 @@ describe('say refusals before any write', () => {
     expect(job?.owner?.own).toBe(words);
   });
 
+  it('a later message hands the thread over: the long note he left earlier still arrives with every word', async () => {
+    const root = vault('orchard', true);
+    register('orchard');
+    const c = { who: { vault: 'orchard', contextRoot: root }, superId: 'main' as const, state: emptySuperState() };
+    const post = await threadPostVerb(c, { title: 'A plan' });
+    if (!post.ok) throw new Error(post.message);
+    const words = Array.from({ length: 700 }, (_, i) => `Cümle ${i}: uzun bir ses kaydı.`).join(' ');
+    const say = async (text: string) => {
+      const out = await sayToThread({ ref: String(post.result.ref), text, via: 'phone', phone: { exposed: ['orchard'] } });
+      if (!out.ok) throw new Error(out.message);
+    };
+    await say(words);
+    await say('bunu yap');
+    const raw = JSON.parse(readFileSync(join(root, SUPER_STATE_REL), 'utf-8')) as { queue: unknown[] };
+    const later = sanitizeSuperState(raw).queue.filter((q) => q.kind === 'thread-job').find((q) => q.owner?.own === 'bunu yap');
+    expect(later?.text).toContain(words);
+  });
+
   it('bad mentions are refused', async () => {
     vault('orchard', true);
     register('orchard');

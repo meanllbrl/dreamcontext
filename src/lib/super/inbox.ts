@@ -92,7 +92,7 @@ import {
   MEMBER_ITEM_OF, type MemberItemOf, type ChildRow, type QueueKind, type StuckReason, type SuperChild, type SuperContainer, type SuperEventKind,
   MAX_HELD, MAX_MAIN_BATCHES, MAX_COUNT_BATCHES, MSG_REF_RE, MAX_OWED_MSG_GIST, PAD_ID_RE, QUEUE_ID_RE, aboutHeads, msgRef as msgRefOf, splitPageContext, type SuperHeldEvent, type SuperOwed, type SuperRoomRef, type SuperId, type SuperQueueItem, type SuperState, type SuperStateView, type SuperWorkOrigin,
   MAX_VAULT_LIVE_CHILDREN, poolWakeFailed, ROUTINE_FACT_RE, SAFETY_REWRITE_REASON, isSafetyRefusal, type GrantOffer, type GrantSize, type RefusalFact,
-  MAX_OWNER_RESULT_TEXT, MAX_REQUEST_RESULT, MAX_REQUEST_TEXT, THREAD_HANDOFF_RE, MAX_PROGRESS_JOBS, TEAM_SAID_NOTES, type ProgressJob, type TeamJobStatus, type SuperTeamJob, type TeamSaidNote, type OwnerCardHandle, type OwnerDeliverOutcome, type OwnerDeliveryState, type OwnerReceiptEntry, type OwnerResultFact,
+  MAX_OWNER_RESULT_TEXT, MAX_REQUEST_RESULT, MAX_REQUEST_TEXT, MAX_THREAD_JOB_TEXT, THREAD_HANDOFF_RE, MAX_PROGRESS_JOBS, TEAM_SAID_NOTES, type ProgressJob, type TeamJobStatus, type SuperTeamJob, type TeamSaidNote, type OwnerCardHandle, type OwnerDeliverOutcome, type OwnerDeliveryState, type OwnerReceiptEntry, type OwnerResultFact,
 } from './types.js';
 
 /**
@@ -3420,7 +3420,7 @@ export async function enqueueThreadJob(root: string, superIdIn: string, item: Th
     s.queue.push({
       id, sessionId: s.session, kind: 'thread-job', state: 'pending', createdAt: Date.now(),
       thread: { ref: item.ref, handoff: item.handoff, intent: item.intent },
-      text: (item.text ?? '').replace(/\0/g, '').slice(0, MAX_REQUEST_TEXT),
+      text: (item.text ?? '').replace(/\0/g, '').slice(0, MAX_THREAD_JOB_TEXT),
       ...(item.owner ? { owner: { ...item.owner } } : {}),
     });
   });
@@ -7566,7 +7566,7 @@ export async function startSuperInbox(contextRoots: readonly string[], opts: { p
   const bootMain = async (root: string): Promise<void> => {
     let s: SuperState;
     try { s = await readHead(root); } catch { return; }
-    if (bootRequests(structuredClone(s))) { try { s = await writeSuper(keyOf(root), (d) => { bootRequests(d); }); } catch { /* the next boot tries again */ } }
+    if (opts.repair !== false && bootRequests(structuredClone(s))) { try { s = await writeSuper(keyOf(root), (d) => { bootRequests(d); }); } catch { /* the next boot tries again */ } }
     seedOwnerHead(s.enabled ? ownerHead(s) : null);
     if (opts.repair === false) return;
     seedLaterTick(root, s);

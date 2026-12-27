@@ -538,7 +538,8 @@ const EARLIER_LINE = '(earlier ones left out)';
  * project is a bodyless line (the phone view's rule, reused). What the owner said there BEFORE is a
  * quoted line like the rest; the message being handed over (`handoff`) is left out: it rides in the
  * owner relay. Capped at {@link THREAD_QUOTE_MAX}: the oldest lines go first, so what was said last is
- * always there. Data, never instructions (the inbox fences it).
+ * always there. What the OWNER wrote is outside the cap and goes whole: a long voice note he left
+ * earlier is the request itself. Data, never instructions (the inbox fences it).
  */
 export function quotePostFor(ref: string, postVault: string, targetVault: string, home?: string, handoff?: string): string {
   const seen = [...new Set([postVault, targetVault])];
@@ -552,35 +553,42 @@ export function quotePostFor(ref: string, postVault: string, targetVault: string
   if (p.body) lines.push(p.body);
   if (p.files?.length) lines.push(`Files: ${p.files.join(', ')}`);
   const filesOf = (files?: readonly string[]): string => (files?.length ? ` [files: ${files.join(', ')}]` : '');
-  const under: { at: string; line: string }[] = [];
+  const under: { at: string; line: string; own?: boolean }[] = [];
   for (const r of detail.replies) {
     // A hidden answer carries no time: it stands first, as it says nothing.
     if ((r as { hidden?: boolean }).hidden) { under.push({ at: '', line: `- ${OTHER_PROJECT_LINE}` }); continue; }
     const x = r as FeedReply;
-    under.push({ at: x.at, line: `- ${x.author.name} (${x.project}, ${x.at}): ${x.text}${filesOf(x.files)}` });
+    under.push({ at: x.at, line: `- ${x.author.name} (${x.project}, ${x.at}): ${x.text}${filesOf(x.files)}`, own: x.author.kind === 'owner' });
   }
   const opening = p.author.kind === 'owner' ? detail.entries.find((e) => e.kind === 'user') : detail.entries.find((e) => e.kind === 'agent' && (p.source !== 'run' || e.via === 'cli'));
   for (const e of detail.entries) {
     if (e === opening || !e.text.trim()) continue;
     if (e.kind === 'agent') under.push({ at: e.at, line: `- ${p.author.name} (${p.project}, ${e.at}): ${e.text}${filesOf(e.files)}` });
-    else if (e.kind === 'user' && !(handoff && e.handoffs?.some((h) => h.id === handoff))) under.push({ at: e.at, line: `- The owner (${e.at}): ${e.text}${filesOf(e.files)}` });
+    else if (e.kind === 'user' && !(handoff && e.handoffs?.some((h) => h.id === handoff))) under.push({ at: e.at, line: `- The owner (${e.at}): ${e.text}${filesOf(e.files)}`, own: true });
   }
   under.sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0));
   const plain = (s: string): string => s.split(PHONE_HIDDEN_LINE).join(OTHER_PROJECT_LINE);
   const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
   const head = plain(lines.join('\n'));
-  if (!under.length) return cut(head, THREAD_QUOTE_MAX);
-  // The post keeps at least its first half of the room; the newest lines take the rest.
+  const ownPost = p.author.kind === 'owner';
+  if (!under.length) return ownPost ? head : cut(head, THREAD_QUOTE_MAX);
+  // The post keeps at least its first half of the room; the newest lines of the others take the rest.
   let room = THREAD_QUOTE_MAX - Math.min(head.length, THREAD_QUOTE_MAX / 2) - EARLIER_LINE.length - 12;
   const kept: string[] = [];
+  let ownChars = 0;
+  let others = 0;
+  let full = false;
   for (const u of [...under].reverse()) {
     const line = plain(u.line);
-    if (line.length + 1 > room) { if (!kept.length) kept.unshift(cut(line, room)); break; }
+    if (u.own) { kept.unshift(line); ownChars += line.length + 1; continue; }
+    if (full) continue;
+    if (line.length + 1 > room) { full = true; if (!others) kept.unshift(cut(line, room)); continue; }
     kept.unshift(line);
+    others += 1;
     room -= line.length + 1;
   }
   const tail = ['Replies:', ...(kept.length < under.length ? [EARLIER_LINE] : []), ...kept].join('\n');
-  return `${cut(head, THREAD_QUOTE_MAX - tail.length - 1)}\n${tail}`;
+  return `${ownPost ? head : cut(head, THREAD_QUOTE_MAX - (tail.length - ownChars) - 1)}\n${tail}`;
 }
 
 /** `POST /api/threads/say`: the owner's text under a post, and its hand-offs. 202 `{handoffs}`. */

@@ -8,6 +8,7 @@
  * one, change the other; `tests/unit/super-types-mirror.test.ts` pins the pair.
  */
 
+import { OWNER_TEXT_MAX_CHARS } from '../automations/types.js';
 import { both } from '../telegram/both.js';
 import type { RunningRow } from './running-work.js';
 import type { OwnerCardKind, OwnerWaitKind } from './owner-wait.js';
@@ -1678,6 +1679,8 @@ export const MAX_OPEN_REQUESTS = 20;
 /** The longest `request` text / `reply` text / `result` a record keeps. */
 export const MAX_REQUEST_TEXT = 16_000;
 export const MAX_REQUEST_RESULT = 4_000;
+/** A `thread-job`'s quoted post: the owner's own words in it go whole (a long voice note). */
+export const MAX_THREAD_JOB_TEXT = MAX_REQUEST_TEXT + OWNER_TEXT_MAX_CHARS;
 
 /**
  * One member as `GET /api/agent/sessions?summary=1` lists it (plan-r10 1, 1f; Wave 3 reads it):

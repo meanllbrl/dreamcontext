@@ -92,6 +92,10 @@ afterEach(async () => {
 describe("a server that is not the app's own", () => {
   it("only reads at its boot: the app's working children are not cut off, reopened or written about", async () => {
     makeVault({ a: kid('a', 'working') });
+    // His message being worked on right now: only the app's server may put it back in line.
+    const state = JSON.parse(readFileSync(join(root, SUPER_STATE_REL), 'utf-8'));
+    state.queue = [{ id: 'q-1', sessionId: SUPER, kind: 'thread-job', state: 'delivered', createdAt: Date.now(), thread: { ref: 'acme:_super:20261227-100000-abcd', handoff: 'h-0123456789ab', intent: 'job' }, text: 'Post' }];
+    writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify(state));
     const before = readFileSync(join(root, SUPER_STATE_REL), 'utf-8');
     const reopened: string[] = [];
     setBootChildReopener(async (_key, sid) => { reopened.push(sid); return 'ok'; });
