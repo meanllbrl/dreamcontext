@@ -78,6 +78,8 @@ export interface DrawerFacts {
   chats?: DrawerChatFact[];
   /** The tab on screen. */
   activeChatId?: string;
+  /** This Mac can run a terminal in the app. */
+  terminal?: true;
   /** The Ekip row's read (plan-r10 1d). */
   members?: EkipSummary[];
   identities?: EkipIdentity[];
@@ -92,7 +94,7 @@ export interface FanoutFacts {
   superOn: boolean;
   team: DrawerTeamRow[];
   /** Each saved window's name and tab count (`?summary=1`'s `perWindow`); absent on an older server. */
-  windows?: Array<{ id: string; name: string; tabs: number }>;
+  windows?: Array<{ id: string; name: string; tabs: number; chats?: Array<{ id: string; title: string; shell?: true }> }>;
   /** The same marks, read from that project's record. */
   superMarks?: { working: number; asking: boolean; waiting?: number };
   /** The Ekip row's read, collapsed projects included. */
@@ -129,6 +131,12 @@ export type DrawerChild =
     /** The rest of the window's tabs (the plain count beside the ring). */
     other: number;
     selected: boolean;
+    /** The chat this row is (owner 2026-12-26: a row per chat, by its name): its conversation id.
+     *  Absent only while a project's chats are not read yet, or from an older server. */
+    chat?: string;
+    /** It shares the screen with another chat (side by side). */
+    beside?: true;
+    shell?: true;
   }
   /** One chat by name: a tab of a mounted project, or a chat the Mac runs in a project this
    *  window has not mounted. `windowId` set = nested under its window's row (2+ windows). */
@@ -154,6 +162,8 @@ export type DrawerChild =
 export type ChatRowState = 'asking' | 'working' | 'idle';
 
 export interface DrawerProjectRow {
+  /** New terminal is in its menu (a mounted project on a Mac that can run one). */
+  terminal?: true;
   name: string;
   logo: boolean;
   logoStamp: number | null;
@@ -429,7 +439,8 @@ export function buildDrawerRows({ projects, activeVault, expanded, facts, fanout
       asleep: p.asleep, otherWindow: p.otherWindow, expanded: isOpen,
     };
     const { source, children } = childrenOf(p, active, facts, fanout);
-    if (isOpen) return { ...base, source, children };
+    const terminal = p.mounted && facts[p.name]?.terminal ? { terminal: true as const } : {};
+    if (isOpen) return { ...base, ...terminal, source, children };
     // Folded, the project row carries what its rows would say: no second count.
     const sum = sumOf(children, source);
     // Folded, its Ekip row folds with the rest (owner 2026-11-03); a question, the Super's or a
@@ -470,7 +481,22 @@ function childrenOf(
   const r = p.mounted ? (mine?.shown ?? p.rollup) : null;
   const windowsOn = onChat && !superSelected && !mine?.member;
   const before = children.length;
-  if (mine?.windows) {
+  if (mine?.windows && mine.chats) {
+    // One row per chat, by its name, in window order then left to right: the rows are the tabs, and
+    // none jumps when its state changes. Side by side, both chats on screen read as selected.
+    for (const w of mine.windows) {
+      const here = mine.chats.filter((c) => c.windowId === w.id);
+      for (const c of here) {
+        const state = stateOfDot(c.info.kind);
+        const live = c.info.kind !== 'saved' && c.info.kind !== 'ended';
+        children.push({
+          kind: 'window', id: w.id, chat: c.altClaudeId ?? c.claudeId ?? c.id, name: c.title,
+          working: state === 'working' ? 1 : 0, asking: state === 'asking' ? 1 : 0, flagged: c.attention ? 1 : 0, other: live && state === 'idle' ? 1 : 0,
+          selected: windowsOn && w.id === mine.activeWindowId, ...(here.length > 1 ? { beside: true as const } : {}), ...(c.shell ? { shell: true as const } : {}),
+        });
+      }
+    }
+  } else if (mine?.windows) {
     // `tabs` counts saved chats too: a window of sleeping tabs is not empty.
     for (const { tabs, ...w } of mine.windows) {
       if (tabs === 0) continue;
@@ -479,7 +505,8 @@ function childrenOf(
   } else if (far?.windows) {
     // Nothing runs while a project is not mounted: no ring, only each window's tab count.
     for (const w of far.windows) {
-      if (w.tabs > 0) children.push({ kind: 'window', id: w.id, name: w.name, working: 0, asking: 0, flagged: 0, other: w.tabs, selected: false });
+      if (w.chats) for (const c of w.chats) children.push({ kind: 'window', id: w.id, chat: c.id, name: c.title, working: 0, asking: 0, flagged: 0, other: 1, selected: false, ...(c.shell ? { shell: true as const } : {}) });
+      else if (w.tabs > 0) children.push({ kind: 'window', id: w.id, name: w.name, working: 0, asking: 0, flagged: 0, other: w.tabs, selected: false });
     }
   } else if ((r?.live ?? 0) > 0 || (far?.tabs ?? 0) > 0) {
     children.push({

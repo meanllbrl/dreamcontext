@@ -113,7 +113,7 @@ export interface SidebarProps {
   setBoardsLandingSlot?(el: HTMLElement | null): void;
 }
 
-interface Menu { kind: 'project' | 'new' | 'window' | 'new-chat'; name?: string; windowId?: string; x: number; y: number }
+interface Menu { kind: 'project' | 'new' | 'window' | 'new-chat'; name?: string; windowId?: string; chat?: string; x: number; y: number }
 
 /** Which Ekip list is open (the phone's sheet): a project's. */
 type TeamOpen = { kind: 'project'; vault: string; x: number; y: number };
@@ -278,10 +278,17 @@ export function ChatDrawer(p: ChatDrawerProps) {
     const ids = windowIds(row);
     if (ids.length < 2) return;
     const el = e.currentTarget;
-    const measure = () => Array.from(el.parentElement?.querySelectorAll<HTMLElement>('[data-window-id]') ?? []).map((r) => {
-      const { top, height } = r.getBoundingClientRect();
-      return { id: r.dataset.windowId ?? '', top, height };
-    });
+    // Two chats side by side are one window: their rows move, and are measured, as one block.
+    const measure = () => {
+      const out: { id: string; top: number; height: number }[] = [];
+      for (const r of Array.from(el.closest('.ns-dr-children')?.querySelectorAll<HTMLElement>('[data-window-id]') ?? [])) {
+        const { top, bottom, height } = r.getBoundingClientRect();
+        const last = out[out.length - 1];
+        if (last && last.id === r.dataset.windowId) last.height = bottom - last.top;
+        else out.push({ id: r.dataset.windowId ?? '', top, height });
+      }
+      return out;
+    };
     let before: string | null = id;
     armPointerDrag({ pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY }, el, {
       win: window,
@@ -692,17 +699,18 @@ export function ChatDrawer(p: ChatDrawerProps) {
       return null;
     }
     const label = c.name === STORED_DEFAULT_NAME ? t('shell.windows.defaultName') : c.name;
-    if (renaming && renaming.vault === row.name && renaming.id === c.id) {
+    const rowKey = c.chat ?? c.id;
+    if (renaming && renaming.vault === row.name && renaming.id === rowKey) {
       // Enter or a click away keeps the name; Esc, or a blank name, leaves it as it was.
       const finish = (keep: boolean) => {
         if (renameDone.current) return;
         renameDone.current = true;
         const value = renaming.value.trim();
         setRenaming(null);
-        if (keep && value && value !== c.name) p.onIntent(row.name, { kind: 'rename-window', windowId: c.id, name: value });
+        if (keep && value && value !== c.name) p.onIntent(row.name, c.chat ? { kind: 'rename-chat', chat: c.chat, name: value } : { kind: 'rename-window', windowId: c.id, name: value });
       };
       return (
-        <div key={`w-${c.id}`} className="ns-dr-row ns-dr-child ns-dr-win is-renaming">
+        <div key={`w-${rowKey}`} className="ns-dr-row ns-dr-child ns-dr-win is-renaming">
           <input className="ns-dr-rename" autoFocus value={renaming.value} maxLength={60}
             aria-label={t('shell.windows.rename')} data-testid="drawer-window-rename"
             onFocus={(e) => e.currentTarget.select()}
@@ -715,21 +723,23 @@ export function ChatDrawer(p: ChatDrawerProps) {
         </div>
       );
     }
-    const openWindowMenu = (x: number, y: number) => openMenu({ kind: 'window', name: row.name, windowId: c.id, x, y });
+    const openWindowMenu = (x: number, y: number) => openMenu({ kind: 'window', name: row.name, windowId: c.id, chat: c.chat, x, y });
+    const close = () => p.onIntent(row.name, c.chat ? { kind: 'end-chat', chat: c.chat, windowId: c.id } : { kind: 'close-window', windowId: c.id });
     const dragHere = winDrag?.vault === row.name ? winDrag : null;
     const order = windowIds(row);
     const landing = dragHere && !windowDropIsNoop(order, dragHere.id, dragHere.before);
     const mark: MarkState = { asking: c.asking, working: c.working > 0, unread: c.flagged };
     const words = markWords(t, mark);
     return (
-      <button key={`w-${c.id}`} type="button" className={`ns-dr-row ns-dr-child ns-dr-win${c.selected ? ' is-sel' : ''}`}
-        data-testid="drawer-window-row" data-window-id={c.id} aria-haspopup="menu" {...askRow(mark.asking)}
-        title={words ? `${label} (${words})` : undefined} aria-label={words ? `${label} (${words})` : undefined}
+      <div key={`w-${rowKey}`} className="ns-dr-chat ns-dr-tab">
+      <button type="button" className={`ns-dr-row ns-dr-child ns-dr-win${c.selected ? ' is-sel' : ''}`}
+        data-testid="drawer-window-row" data-window-id={c.id} data-chat={c.chat} data-beside={c.beside} aria-haspopup="menu" {...askRow(mark.asking)}
+        title={words ? `${label} (${words})` : label} aria-label={words ? `${label} (${words})` : undefined}
         data-dragging={dragHere?.id === c.id ? 'true' : undefined}
         data-drop-before={landing && dragHere.before === c.id ? 'true' : undefined}
         data-drop-after={landing && dragHere.before === null && order[order.length - 1] === c.id ? 'true' : undefined}
         onPointerDown={(e) => startWindowDrag(e, row, c.id)}
-        onClick={() => pick(row.name, { kind: 'open-window', windowId: c.id })}
+        onClick={() => pick(row.name, { kind: 'open-window', windowId: c.id, ...(c.chat ? { chat: c.chat } : {}) })}
         onContextMenu={(e) => { e.preventDefault(); openWindowMenu(e.clientX, e.clientY); }}
         onKeyDown={(e) => {
           // The keyboard's way to the same menu, and F2 to rename (the desktop convention).
@@ -740,12 +750,19 @@ export function ChatDrawer(p: ChatDrawerProps) {
           } else if (e.key === 'F2') {
             e.preventDefault();
             renameDone.current = false;
-            setRenaming({ vault: row.name, id: c.id, value: c.name === STORED_DEFAULT_NAME ? label : c.name });
+            setRenaming({ vault: row.name, id: rowKey, value: c.name === STORED_DEFAULT_NAME ? label : c.name });
           }
         }}>
+        {c.shell && <span className="ns-dr-shell" aria-label={t('shell.drawer.terminal')}>&gt;_</span>}
         <span className="ns-dr-t">{label}</span>
         <StatusMark {...mark} />
       </button>
+      {/* A tab's own ✕ (hover or focus); it takes the end mark's place. A turn still running asks first. */}
+      <button type="button" className="ns-dr-cclose" data-testid="drawer-window-close" tabIndex={-1}
+        aria-label={t('shell.drawer.closeChat').replace('{title}', () => label)} title={t('shell.windows.close')} onClick={close}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+      </button>
+      </div>
     );
   };
 
@@ -909,20 +926,32 @@ export function ChatDrawer(p: ChatDrawerProps) {
             <>
               <button type="button" role="menuitem" className="ns-drawer-menu-item" data-testid="drawer-window-rename-item"
                 onClick={() => {
-                  const win = p.rows.find((r) => r.name === menu.name)?.children.find((c) => c.kind === 'window' && c.id === menu.windowId);
+                  const win = p.rows.find((r) => r.name === menu.name)?.children.find((c) => c.kind === 'window' && c.id === menu.windowId && c.chat === menu.chat);
                   const name = win && win.kind === 'window' ? win.name : '';
                   // Focus goes to the rename field, not back to the row.
                   opener.current = null;
                   setMenu(null);
                   renameDone.current = false;
-                  setRenaming({ vault: menu.name!, id: menu.windowId!, value: name === STORED_DEFAULT_NAME ? t('shell.windows.defaultName') : name });
+                  setRenaming({ vault: menu.name!, id: menu.chat ?? menu.windowId!, value: name === STORED_DEFAULT_NAME ? t('shell.windows.defaultName') : name });
                 }}>
                 {t('shell.windows.rename')}<kbd>F2</kbd>
               </button>
-              {/* Menu-only, with no shortcut: ⌘W stays "close tab". */}
+              {/* The quiet door to side by side (owner 2026-12-26), offered only when a chat of the
+                  same project is on screen to stand beside. */}
+              {(() => {
+                const kids = p.rows.find((r) => r.name === menu.name)?.children ?? [];
+                const shown = kids.some((c) => c.kind === 'window' && c.selected);
+                const here = kids.some((c) => c.kind === 'window' && c.selected && c.id === menu.windowId);
+                return menu.chat && shown && !here ? (
+                  <button type="button" role="menuitem" className="ns-drawer-menu-item" data-testid="drawer-window-beside-item"
+                    onClick={() => { closeMenu(); pick(menu.name!, { kind: 'open-beside', chat: menu.chat! }); }}>
+                    {t('shell.windows.openBeside')}
+                  </button>
+                ) : null;
+              })()}
               <button type="button" role="menuitem" className="ns-drawer-menu-item is-danger" data-testid="drawer-window-close-item"
-                onClick={() => { closeMenu(); p.onIntent(menu.name!, { kind: 'close-window', windowId: menu.windowId! }); }}>
-                {t('shell.windows.close')}
+                onClick={() => { closeMenu(); p.onIntent(menu.name!, menu.chat ? { kind: 'end-chat', chat: menu.chat, windowId: menu.windowId! } : { kind: 'close-window', windowId: menu.windowId! }); }}>
+                {t('shell.windows.close')}<kbd>⌘W</kbd>
               </button>
             </>
           ) : menu.name && (
@@ -933,6 +962,12 @@ export function ChatDrawer(p: ChatDrawerProps) {
               <button type="button" role="menuitem" className="ns-drawer-menu-item" onClick={() => { closeMenu(); p.onMove(menu.name!, 1); }}>
                 {t('shell.drawer.moveDown')}<kbd>⌥↓</kbd>
               </button>
+              {p.rows.find((r) => r.name === menu.name)?.terminal && (
+                <button type="button" role="menuitem" className="ns-drawer-menu-item" data-testid="drawer-project-terminal"
+                  onClick={() => { closeMenu(); pick(menu.name!, { kind: 'new-terminal' }); }}>
+                  {t('shell.drawer.newTerminal')}<kbd>⌃`</kbd>
+                </button>
+              )}
               {/* The member picker (it was the chevron beside "+", owner 2026-11-16): one item, same list. */}
               {(() => {
                 const r = p.rows.find((x) => x.name === menu.name);
@@ -991,7 +1026,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
 }
 
 function windowIds(row: DrawerProjectRow): string[] {
-  return row.children.flatMap((c) => (c.kind === 'window' ? [c.id] : []));
+  return [...new Set(row.children.flatMap((c) => (c.kind === 'window' ? [c.id] : [])))];
 }
 
 /** A folded project's mark: what its rows would say, plus its Super Agent's unread replies.

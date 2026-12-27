@@ -74,7 +74,7 @@ describe('window verbs scoped to the caller\'s window', () => {
     expect(deps).toContain('panes: parkedWin ? unparkPanes(parkedWin.panes, sessionList) : panes,');
     expect(deps).toContain('tabs: windowTabsFor(sessionList.filter(inScope)');
     // A parked caller's moves change its parked window; the shown window is never touched.
-    expect(deps).toMatch(/split: \(sid, paneId\) => \{\s+if \(home\) setChatWindows\(\(prev\) => updateParked\(prev, home,/);
+    expect(deps).toMatch(/return;\s+\}\s+if \(home\) setChatWindows\(\(prev\) => updateParked\(prev, home,/);
     expect(deps).toMatch(/join: \(sid, paneId\) => \{\s+if \(home\) setChatWindows\(\(prev\) => updateParked\(prev, home,/);
     expect(deps).toMatch(/if \(home && chatWindowsRef\.current\.activeId !== home\) \{\s+setChatWindows\(\(prev\) => updateParked\(prev, home, \(ps, ap\) => placeTab\(/);
     // Focus shows the tab, so its window comes forward first.

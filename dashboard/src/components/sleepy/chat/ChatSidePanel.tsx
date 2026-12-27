@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { boardCardFields } from '../../../lib/designShown';
 import { useI18n } from '../../../context/I18nContext';
 import { useApi, useVaultId } from '../../../context/VaultContext';
@@ -50,6 +51,8 @@ import { pdfReaderTakes } from './pdfKeys';
 const NARROW_PX = 760;
 const BROWSER_BUSY_MS = 10_000;
 const DEFAULT_SHARE = 0.55;
+/** Two chats and one panel: the panel takes a little more than either chat. */
+const SHARED_SHARE = 0.4;
 /** The panel's slide (design §VII): in 220 ms, out 180 ms, the product's one curve. */
 const SLIDE_IN_MS = 220;
 const SLIDE_OUT_MS = 180;
@@ -179,7 +182,20 @@ function PresentationBody({ p, width, height, vault, session, slide, pair, onSli
 
 type Motion = 'in' | 'out' | null;
 
-export function ChatSidePanel({ session, enabled, children }: { session: ChatSession; enabled: boolean; children: ReactNode }) {
+/** Room every chat keeps beside the shared panel (`--pane-read-min`'s measure, and a little air). */
+const BESIDE_MIN = 300;
+
+export function ChatSidePanel({ session, enabled: allowed, place = 'own', dock = null, onHasPanel, children }: {
+  session: ChatSession; enabled: boolean;
+  /** 'shared': the window's one panel, drawn in `dock` right of the chats. 'none': another chat's
+   *  panel is up beside this one; what this chat presents waits here with its row's Show. */
+  place?: 'own' | 'shared' | 'none';
+  dock?: HTMLElement | null;
+  onHasPanel?: (sid: string, has: boolean) => void;
+  children: ReactNode;
+}) {
+  const enabled = allowed;
+  const shared = place === 'shared' && !!dock;
   const { t } = useI18n();
   const api = useApi();
   const vault = useVaultId().vault ?? null;
@@ -242,8 +258,24 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  // The shared panel is measured on the whole row, not on this chat's share of it.
+  const [row, setRow] = useState({ width: 0, height: 0, chats: 2 });
+  useEffect(() => {
+    const el = shared ? dock?.parentElement : null;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const read = () => {
+      const next = { width: Math.round(el.clientWidth), height: Math.round(el.clientHeight), chats: el.querySelectorAll(':scope > .agent-pane').length };
+      setRow((s) => (s.width === next.width && s.height === next.height && s.chats === next.chats ? s : next));
+    };
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    const mo = new MutationObserver(read);
+    mo.observe(el, { childList: true });
+    return () => { ro.disconnect(); mo.disconnect(); };
+  }, [shared, dock]);
+  const page = shared ? row : size;
 
-  const sheet = isMobile || (size.width > 0 && size.width < NARROW_PX);
+  const sheet = isMobile || (place === 'own' && size.width > 0 && size.width < NARROW_PX);
   // A full page opens only when one is the layout now: a pick on the desktop never leaves one waiting for a narrower pane.
   const sheetNow = useRef(sheet);
   sheetNow.current = sheet;
@@ -302,12 +334,15 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   // Closed ids are pruned to the stage's; with no stage read yet there is nothing to prune by.
   useEffect(() => { if (stage) writeClosed(key, closed, stage); }, [key, closed, stage]);
 
-  const sideOk = enabled && !sheet && size.width > 0;
+  const sideOk = enabled && place !== 'none' && !sheet && page.width > 0;
   // The Terminal tab (owner 3 Dec): a shell in this panel, never a separate window.
   const termOk = usePanelTerminalOk() && enabled;
   const term = usePanelTerminal(vault ?? '', termOk);
   const termLeave = term.leave;
   termSelRef.current = term.selected;
+  const hasPanel = enabled && !isMobile && (tabsList.length > 0 || browserOpen || term.open);
+  useEffect(() => { onHasPanel?.(session.id, hasPanel); }, [onHasPanel, session.id, hasPanel]);
+  useEffect(() => () => onHasPanel?.(session.id, false), [onHasPanel, session.id]);
   const showTermTab = sideOk && term.open;
   const showBrowserTab = sideOk && browserOpen;
   const active = tabsList.find((p) => p.id === selected) ?? tabsList[tabsList.length - 1] ?? null;
@@ -316,8 +351,16 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   const termShown = showTermTab && (term.selected || (!active && !showBrowserTab));
   const browserShown = !termShown && showBrowserTab && (browserOn || !active);
   const panelOpen = sideOk && (tabsList.length > 0 || showBrowserTab || showTermTab);
-  const bounds = panelBounds(size.width);
-  const panelW = panelOpen ? Math.max(bounds.min, Math.min(want ?? Math.round(size.width * DEFAULT_SHARE), bounds.max)) : 0;
+  const limits = panelBounds(page.width);
+  const bounds = shared ? { min: limits.min, max: Math.max(limits.min, Math.min(limits.max, page.width - row.chats * BESIDE_MIN)) } : limits;
+  const panelW = panelOpen ? Math.max(bounds.min, Math.min(want ?? Math.round(page.width * (shared ? SHARED_SHARE : DEFAULT_SHARE)), bounds.max)) : 0;
+  // The row and the names above it make room for the shared panel through one variable.
+  useLayoutEffect(() => {
+    const surface = shared ? dock?.closest<HTMLElement>('.agent-surface') : null;
+    if (!surface) return undefined;
+    surface.style.setProperty('--shared-panel-w', `${panelW}px`);
+    return () => { surface.style.removeProperty('--shared-panel-w'); };
+  }, [shared, dock, panelW]);
 
   // The slide: the panel stays drawn through its exit, at the width it had. The motion is decided
   // in the render where the panel opens or closes, so the transition rule, the column's new right
@@ -328,7 +371,8 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   const [wasOpen, setWasOpen] = useState(panelOpen);
   if (wasOpen !== panelOpen) {
     setWasOpen(panelOpen);
-    const still = reducedMotion();
+    // The shared panel changes hands or goes: nothing slides through this chat.
+    const still = reducedMotion() || place !== 'own';
     if (panelOpen) { setDrawn(true); setMotion(still ? null : 'in'); }
     else if (drawn) { if (still) setDrawn(false); setMotion(still ? null : 'out'); }
   }
@@ -432,7 +476,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
       if (!host) return;
       const k = keys.current;
       const ae = document.activeElement;
-      const mine = host.contains(ae) || (ae === document.body && document.querySelectorAll('[data-chat-side-panel]').length === 1);
+      const mine = host.contains(ae) || !!(shared && dock?.contains(ae)) || (ae === document.body && document.querySelectorAll('[data-chat-side-panel]').length === 1);
       if (!mine || pdfReaderTakes(e, ae)) return;
       const inPanel = !!(ae as HTMLElement | null)?.closest?.('.super-page-panel, .chat-panel-sheet');
       const stop = () => { e.preventDefault(); e.stopPropagation(); };
@@ -473,7 +517,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [enabled, showBrowser, closeTab, closeBrowser, closeMany, reopen, termClose]);
+  }, [enabled, shared, dock, showBrowser, closeTab, closeBrowser, closeMany, reopen, termClose]);
 
   const shownId = sheetP?.id ?? (panelOpen && !browserShown && !termShown ? active?.id ?? null : null);
   const isShown = useCallback((id: string) => shownId === id, [shownId]);
@@ -498,7 +542,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   const nameOf = (tab: PageTab) => tabsList.find((p) => presentationKey(p.id) === tab.key)?.title ?? '';
   const countOf = (tab: PageTab) => { const cards = tabsList.find((p) => presentationKey(p.id) === tab.key)?.cards ?? []; return cards.length === 1 ? cards[0].design?.screens.length ?? 0 : 0; };
 
-  const rect = { x: size.width - shownW, y: 0, width: shownW, height: size.height };
+  const rect = { x: page.width - shownW, y: 0, width: shownW, height: page.height };
   const panel: PagePanel = {
     rect,
     tabs: { x: rect.x, y: 0, width: shownW, height: PAGE.TABS },
@@ -506,7 +550,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     open: activeKey,
     switch: false,
   };
-  const bodyH = Math.max(0, size.height - PAGE.TABS);
+  const bodyH = Math.max(0, page.height - PAGE.TABS);
 
   const askAbout = (p: ChatPanelPresentation) => {
     const convId = session.scratchId || session.claudeId;
@@ -596,20 +640,22 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     if (commit) writePanelWant('chat', width);
   };
 
+  const slide = (panelOpen || drawn) && shownW > 0 && place !== 'none' ? (
+    <div className="chat-side-slide" data-testid="chat-side-slide">
+      <PagePanelView panel={panel} jobs={[]} waiting={0} tabs={model} nameOf={nameOf} countOf={countOf} side="panel" onSide={() => undefined}
+        today={null} todayLabel="" head={head} reveal={glass ? undefined : reveal} note={revealNote} pageWidth={page.width} onWant={onWant} detached={[]} onBringBack={() => undefined}
+        browser={browserTab} terminal={terminalTab} noToday slot="chat" cardBody={cardBody} />
+    </div>
+  ) : null;
+
   return (
     <ChatPanelContext.Provider value={enabled ? bus : null}>
       <div ref={hostRef} className="chat-side-host" data-chat-side-panel={enabled ? 'true' : undefined} data-panel-open={panelOpen ? 'true' : undefined}
         data-motion={motion ?? undefined} style={{ ['--chat-panel-w' as string]: `${shownW}px` }}>
-        <div className="chat-side-column" style={{ right: panelOpen ? panelW : 0 }} inert={sheetOpen || undefined}>
+        <div className="chat-side-column" style={{ right: panelOpen && !shared ? panelW : 0 }} inert={sheetOpen || undefined}>
           {children}
         </div>
-        {(panelOpen || drawn) && shownW > 0 && (
-          <div className="chat-side-slide" data-testid="chat-side-slide">
-            <PagePanelView panel={panel} jobs={[]} waiting={0} tabs={model} nameOf={nameOf} countOf={countOf} side="panel" onSide={() => undefined}
-              today={null} todayLabel="" head={head} reveal={glass ? undefined : reveal} note={revealNote} pageWidth={size.width} onWant={onWant} detached={[]} onBringBack={() => undefined}
-              browser={browserTab} terminal={terminalTab} noToday slot="chat" cardBody={cardBody} />
-          </div>
-        )}
+        {shared && dock ? slide && createPortal(slide, dock) : slide}
         {sheetP && glass && (
           <PhonePresent ref={sheetRef} p={sheetP} vault={vault} session={key}
             slide={slides[sheetP.id] ?? sheetP.cards[0].path} pair={pairOf(sheetP)}

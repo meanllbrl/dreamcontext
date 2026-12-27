@@ -27,6 +27,9 @@ export interface ChatWindow {
   panes: WinPane[];
   /** The parked window's focused pane id. */
   activePaneId: string;
+  /** The window this one's chat came out of (`oneChatPerPane`): an agent's `window` verbs still
+   *  reach the chats that were tabs beside it. This run only, never saved. */
+  kin?: string;
 }
 
 export interface WindowsState {
@@ -475,4 +478,121 @@ export function historyPickPlan(state: WindowsState, hasTab: boolean, chatsIn: (
   if (chatsIn(state.activeId) === 0) return { kind: 'here' };
   const empty = state.list.find((w) => w.id !== state.activeId && chatsIn(w.id) === 0);
   return empty ? { kind: 'reuse', windowId: empty.id } : { kind: 'new' };
+}
+
+/* ── One chat per window (owner, 2026-12-26): the drawer's rows are the tabs ── */
+
+/** Windows that came out of one another answer to one key. */
+export function kinKey(state: WindowsState, windowId: string): string {
+  return state.list.find((w) => w.id === windowId)?.kin ?? windowId;
+}
+
+type LivePanes = { panes: readonly WinPane[]; activePaneId: string };
+
+/**
+ * The one rule of the chat area: a pane holds ONE of the owner's chats. A chat stacked behind
+ * another, whatever put it there (a roster from before, a new chat, an agent's `window new`, a
+ * restored chip), gets a window of its own right after, so it has its own row and none is hidden.
+ *
+ * With one pane the first chat keeps the window and the shown one is shown in its new window; side
+ * by side, the shown chats stay beside each other. A tab that is not the owner's (`owned` false: a
+ * Super's child) stays where it is. Null when every pane already holds one.
+ */
+export function oneChatPerPane(
+  state: WindowsState,
+  live: LivePanes,
+  tabs: readonly WinTab[],
+  owned: (claudeId: string) => boolean,
+  template: string,
+  mintPaneId: () => string,
+  now = Date.now(),
+): { state: WindowsState; panes: WinPane[]; activePaneId: string } | null {
+  const stacked = (panes: readonly WinPane[]) => panes.some((p) => p.tabs.filter(owned).length > 1);
+  const all = state.list.map((w) => (w.id === state.activeId ? { ...w, panes: parkPanes(live.panes, tabs), activePaneId: live.activePaneId } : w));
+  if (!all.some((w) => stacked(w.panes))) return null;
+  const list: ChatWindow[] = [];
+  let activeId = state.activeId;
+  const known: { id: string; name: string }[] = [...all];
+  for (const w of all) {
+    if (!stacked(w.panes)) { list.push(w); continue; }
+    const holding = w.panes.filter((p) => p.tabs.some(owned));
+    const out: string[] = [];
+    const panes = w.panes.map((p) => {
+      const mine = p.tabs.filter(owned);
+      if (mine.length <= 1) return p;
+      const keep = holding.length > 1 && mine.includes(p.active) ? p.active : mine[0];
+      out.push(...mine.filter((k) => k !== keep));
+      return { ...p, tabs: p.tabs.filter((k) => k === keep || !owned(k)), active: keep };
+    });
+    list.push({ ...w, panes });
+    const shown = holding.length === 1 ? holding[0].active : '';
+    for (const key of out) {
+      const id = newWindowId(known, now);
+      const pid = mintPaneId();
+      const fresh = { id, name: freshWindowName(known, template), panes: [{ id: pid, tabs: [key], active: key }], activePaneId: pid, kin: w.kin ?? w.id };
+      known.push(fresh);
+      list.push(fresh);
+      if (w.id === state.activeId && key === shown) activeId = id;
+    }
+  }
+  return bringLive({ ...state, list, activeId }, tabs);
+}
+
+/** A state whose every window is parked → the selected one's panes made live. */
+function bringLive(state: WindowsState, tabs: readonly WinTab[]): { state: WindowsState; panes: WinPane[]; activePaneId: string } {
+  const on = state.list.find((w) => w.id === state.activeId)!;
+  const panes = unparkPanes(on.panes, tabs);
+  return {
+    state: { ...state, list: state.list.map((w) => (w.id === on.id ? { ...w, panes: [], activePaneId: '' } : w)) },
+    panes,
+    activePaneId: panes.some((p) => p.id === on.activePaneId) ? on.activePaneId : panes[0]?.id ?? '',
+  };
+}
+
+/** "Open beside": a chat leaves its own window and stands right of the one on screen. Null when it
+ *  is already there, or nothing is on screen to stand beside. */
+export function openBeside(state: WindowsState, live: LivePanes, tabs: readonly WinTab[], claudeId: string, mintPaneId: () => string): { state: WindowsState; panes: WinPane[]; activePaneId: string } | null {
+  const sid = tabs.find((t) => t.claudeId === claudeId)?.id;
+  if (!sid || !live.panes.length || live.panes.some((p) => p.tabs.includes(sid))) return null;
+  const list = state.list
+    .map((w) => (w.id === state.activeId ? w : { ...w, panes: w.panes.map((p) => without(p, claudeId)).filter((p) => p.tabs.length > 0) }))
+    // The window it left goes with it, unless it still holds something.
+    .filter((w) => w.id === state.activeId || w.panes.length > 0 || Object.values(state.minimized ?? {}).includes(w.id));
+  const pid = mintPaneId();
+  const at = live.panes.findIndex((p) => p.id === live.activePaneId);
+  const panes = [...live.panes];
+  panes.splice(at < 0 ? panes.length : at + 1, 0, { id: pid, tabs: [sid], active: sid });
+  return { state: { ...state, list }, panes, activePaneId: pid };
+}
+
+/** Out of side by side: a chat on screen goes back to a window of its own, right after this one.
+ *  Null when it stands alone already. */
+export function standAlone(state: WindowsState, live: LivePanes, tabs: readonly WinTab[], sid: string, template: string, mintPaneId: () => string, now = Date.now()): { state: WindowsState; panes: WinPane[]; activePaneId: string } | null {
+  const key = tabs.find((t) => t.id === sid)?.claudeId;
+  if (!key || !live.panes.some((p) => p.tabs.includes(sid))) return null;
+  const panes = live.panes.map((p) => without(p, sid)).filter((p) => p.tabs.length > 0);
+  if (!panes.length) return null;
+  const id = newWindowId(state.list, now);
+  const pid = mintPaneId();
+  const list = [...state.list];
+  list.splice(list.findIndex((w) => w.id === state.activeId) + 1, 0, { id, name: freshWindowName(state.list, template), panes: [{ id: pid, tabs: [key], active: key }], activePaneId: pid, kin: kinKey(state, state.activeId) });
+  return { state: { ...state, list }, panes, activePaneId: panes.some((p) => p.id === live.activePaneId) ? live.activePaneId : panes[0].id };
+}
+
+/**
+ * Which chat's right panel the window shows. One chat: its own. Side by side there is ONE panel:
+ * the chat in use, or, while that one has nothing to show, the one already up, so a click between
+ * the chats never makes the page jump.
+ */
+export function panelOwner(shown: readonly string[], active: string, had: string, hasPanel: (sid: string) => boolean): string {
+  if (shown.length < 2 || hasPanel(active)) return active;
+  if (shown.includes(had) && hasPanel(had)) return had;
+  return shown.find(hasPanel) ?? active;
+}
+
+const NOBODYS_NAME = /^(?:Chat|Window|Sohbet|Pencere)(?: \d+)?$/;
+/** A name the owner gave a window that held one chat is that chat's name now: the row reads the
+ *  chat. Null when the window's name is nobody's. */
+export function ownerWindowName(name: string): string | null {
+  return NOBODYS_NAME.test(name) ? null : name;
 }

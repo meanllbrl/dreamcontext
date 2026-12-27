@@ -36,10 +36,10 @@ const live = (vault: string | null, id: string, state: LiveChatWire['state'] = '
 });
 const chatRows = (cs: DrawerChild[]) => cs.filter((c): c is Extract<DrawerChild, { kind: 'chat' }> => c.kind === 'chat');
 
-describe('the Mac drawer: flat window rows, never a chat row (1 Kasım: back to 0.36.10)', () => {
+describe('the Mac drawer: flat rows, one per chat (26 Aralık: the rows are the tabs)', () => {
   const far = (o: Partial<FanoutFacts>): FanoutFacts => ({ tabs: 1, superOn: false, team: [], windows: [{ id: 'main', name: 'Chat', tabs: 1 }], ...o });
 
-  it('a mounted project with published tabs: its window rows only, however many windows', () => {
+  it('a mounted project with published tabs: one row per chat, in window order', () => {
     const rows = buildDrawerRows({
       projects: [project('acme', { mounted: true })],
       activeVault: 'acme', expanded: ['acme'], fanout: {},
@@ -52,17 +52,18 @@ describe('the Mac drawer: flat window rows, never a chat row (1 Kasım: back to 
     });
     const kids = rows[0].children;
     expect(chatRows(kids)).toEqual([]);
-    // The empty window draws no row; the two with tabs do, flat.
-    expect(kids.map((c) => (c.kind === 'window' ? `win:${c.id}` : c.kind))).toEqual(['super', 'win:main', 'win:w2']);
+    // The empty window draws no row; the two with chats draw one per chat, flat.
+    expect(kids.map((c) => (c.kind === 'window' ? `win:${c.id}` : c.kind))).toEqual(['super', 'win:main', 'win:w2', 'win:w2']);
+    expect(kids.flatMap((c) => (c.kind === 'window' ? [c.name] : []))).toEqual(['T a', 'T b', 'T c']);
   });
 
-  it('one window holding chats keeps its window row (it is not replaced by its chats)', () => {
+  it('one window holding two chats side by side draws both', () => {
     const rows = buildDrawerRows({
       projects: [project('acme', { mounted: true })],
       activeVault: 'acme', expanded: ['acme'], fanout: {},
       facts: { acme: facts({ windows: [win('main', 'Chat', 3)], activeWindowId: 'main', chats: [tab('a', 'ready'), tab('b', 'working')] }) },
     });
-    expect(rows[0].children.map((c) => c.kind)).toEqual(['super', 'window']);
+    expect(rows[0].children.map((c) => c.kind)).toEqual(['super', 'window', 'window']);
   });
 
   it('no chats at all: the New Chat row, as before', () => {
@@ -74,7 +75,7 @@ describe('the Mac drawer: flat window rows, never a chat row (1 Kasım: back to 
     expect(rows[0].children.map((c) => c.kind)).toEqual(['super', 'new-chat']);
   });
 
-  it('folded: the sum counts the window rows, not the tabs by name', () => {
+  it('folded: the sum counts the chats its rows would show', () => {
     const rows = buildDrawerRows({
       projects: [project('acme', { mounted: true })],
       activeVault: 'acme', expanded: [], fanout: {},
@@ -85,7 +86,7 @@ describe('the Mac drawer: flat window rows, never a chat row (1 Kasım: back to 
         }),
       },
     });
-    expect(rows[0].sum).toMatchObject({ working: 1, idle: 1, asking: 0 });
+    expect(rows[0].sum).toMatchObject({ working: 1, idle: 1, asking: 1 });
   });
 
   it('an unmounted project: its window row, never the Mac\'s running chats', () => {

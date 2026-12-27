@@ -11,8 +11,9 @@ import { callFromChat, type CallResult } from '../lib/window-call.js';
  * project chat's spawn (`DREAMCONTEXT_WINDOW_URL`, `DREAMCONTEXT_WINDOW_TOKEN`). The token
  * names THAT chat's socket, so the verb lands in the window showing the chat that ran it.
  * In the new shell a project holds several named chat windows: every verb is scoped to the
- * CALLER's one (its tabs, its panes), even while another is on screen, and never reaches the
- * tabs of another window. From a terminal or a `claude -p` it refuses: there is no window.
+ * CALLER's one (its tabs, its panes) plus the windows of chats that came out of it (one chat per
+ * window: a chat it opens gets its own), even while another is on screen, and never reaches the
+ * tabs of any other window. From a terminal or a `claude -p` it refuses: there is no window.
  *
  * `--tab` takes a tab id from `window state` (a chat's conversation id); omitted, the verb
  * acts on the calling chat itself.
@@ -72,7 +73,7 @@ export function registerWindowCommand(program: Command): void {
     .action(() => run('state', {}));
 
   w.command('new')
-    .description('Open a new chat as a tab of the focused pane, or beside it with --split')
+    .description('Open a new chat: its own row in the left drawer, or beside this one with --split')
     .option('--prompt <text>', 'First message to send')
     .option('--mode <mode>', 'basic | plan | develop', 'basic')
     .option('--model <id>', 'Model id or alias, e.g. opus (the list: dreamcontext models)')
@@ -83,7 +84,7 @@ export function registerWindowCommand(program: Command): void {
       run('new', { prompt: o.prompt ?? '', mode: o.mode, model: o.model, effort: o.effort, split: !!o.split, terminal: !!o.terminal }));
 
   w.command('split')
-    .description('Move a tab into its own pane beside its current one (default: this chat)')
+    .description('Show a tab beside the current one, side by side (default: this chat)')
     .option('--tab <id>', 'The tab to move')
     .action((o: { tab?: string }) => run('split', { tab: o.tab }));
 
