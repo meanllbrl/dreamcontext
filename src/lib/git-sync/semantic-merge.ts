@@ -16,7 +16,7 @@ import { addPath, indexPaths, readOursTheirsBase, takeSide, unmergedStages } fro
 import { isPatternShim } from '../patterns.js';
 import { loadStatuses } from '../overrides.js';
 import { DEFAULT_STATUSES, pickMergedStatus, type StatusDef } from '../task-status.js';
-import { parseWhiteboard, serializeWhiteboard, type Whiteboard } from '../whiteboards/format.js';
+import { foreignText, parseWhiteboard, serializeWhiteboard, type Whiteboard } from '../whiteboards/format.js';
 import { mergeBoardElements, stripTombstones, unionLedgers } from '../whiteboards/merge.js';
 import { mergeGroupOrderJson } from '../whiteboards/group-order.js';
 import { mergeCommentsJson } from '../whiteboards/comments.js';
@@ -956,12 +956,21 @@ function movedCards(side: string, base: string): Set<string> {
   return new Set(parseBoardText('board', side).cards.filter((c) => was.has(c.id) && was.get(c.id) !== c.at.y).map((c) => c.id));
 }
 
+/** Free text in `side`'s whiteboard file that `merged` does not carry, whoever wrote it first: the merged file is written anew. */
+function losesText(cls: MergeClass, side: string, merged: string): boolean {
+  if (cls !== 'whiteboard-md' || side.trim() === '') return false;
+  try {
+    const now = new Set(merged.split('\n').map((l) => l.trim()));
+    return foreignText(side).some((l) => !now.has(l));
+  } catch { return true; }
+}
+
 /** Did the rule for `cls` leave out something `side` wrote? */
 function leftSomething(cls: MergeClass, side: string, base: string, merged: string): boolean {
   if (cls === 'lab-board' || cls === 'whiteboard-md') {
     const moved = cls === 'lab-board' ? movedCards(side, base) : new Set<string>();
     const [s, m] = [boardLines(cls, side, moved), boardLines(cls, merged, moved)];
-    if (s !== null && m !== null) return saysMore(s, boardLines(cls, base, moved) ?? '', m);
+    if (s !== null && m !== null) return saysMore(s, boardLines(cls, base, moved) ?? '', m) || losesText(cls, side, merged);
   }
   return saysMore(side, base, merged);
 }

@@ -37,9 +37,8 @@ import { listVaults, type Vault } from './vaults.js';
  *   place on the next day's try too is stuck: the row becomes one line naming the days and the
  *   place, told once, and the notch lists it from every project (a project he never opens is
  *   never silent, 2026-11-25);
- * - a file two people changed at the same place is named in the same notice (2026-12-26), as news,
- *   not as a question: the next sleep joins it, and the row goes with it. Only one that holds a
- *   secret waits on him;
+ * - a file two people changed at the same place is never told (owner 2026-12-23): the next sleep
+ *   joins it. Only a file kept out because it holds a secret has a row, until the secret is gone;
  * - a failure (network, auth) waits an hour; nothing here ever throws.
  */
 
@@ -73,8 +72,8 @@ interface Pause {
 
 interface AutoSyncRecord {
   pause?: Pause;
-  /** The waiting files he was told about: a row he dismissed comes back only for a new one. */
-  held?: string[];
+  /** The files he was told hold a secret: a row he dismissed comes back only for a new one. */
+  keptOut?: string[];
 }
 
 /** What `brain sync --json` prints. */
@@ -268,11 +267,11 @@ async function checkProject(
   if (!eligible(root)) {
     // Cloud sync turned off, or the mode changed: a stop it told about is no longer his to settle.
     if (readLocalJson<AutoSyncRecord>(root, RECORD, {}, home).pause) endPause(root, home);
-    tellHeld(root, [], home, now());
+    tellKeptOut(root, [], home, now());
     return;
   }
   finishCutSync(root);
-  tellHeld(root, (deps.heldFiles ?? waitingFiles)(root), home, now());
+  tellKeptOut(root, (deps.heldFiles ?? waitingFiles)(root), home, now());
   const last = readBrainLocal(root).lastFullSyncAt ?? 0;
   let pause = readLocalJson<AutoSyncRecord>(root, RECORD, {}, home).pause;
   // Any sync that landed since the stop (his /dream-sync, a sleep, the button) ended it.
@@ -291,7 +290,7 @@ async function checkProject(
   }
   if (!deps.runSync) return;
   const out = await deps.runSync(root);
-  tellHeld(root, out.held, home, now());
+  tellKeptOut(root, out.held, home, now());
   let kind = classifyOutcome(out);
   if (kind === 'again') {
     // A sync at work keeps its lock; one stuck there for a day is told, with who holds it.
@@ -328,7 +327,7 @@ export function noteSyncOutcome(projectRoot: string, out: AutoSyncOutcome, o: { 
   try {
     const home = o.home ?? homedir();
     const at = o.now ?? Date.now();
-    tellHeld(projectRoot, out.held, home, at);
+    tellKeptOut(projectRoot, out.held, home, at);
     const kind = classifyOutcome(out);
     if (kind === 'synced') { endPause(projectRoot, home); return; }
     if (at - (readBrainLocal(projectRoot).lastFullSyncAt ?? 0) < AUTO_SYNC_AFTER_MS || !(o.waits ?? hasLocalChanges)(projectRoot)) return;
@@ -351,7 +350,7 @@ function raisePause(root: string, kind: PauseReason, out: AutoSyncOutcome, home:
   const stuck = now() - since >= STUCK_AFTER_MS;
   const stuckTold = samePlace && !!pause!.stuck;
   const next: Pause = { reason: kind, action: out.action, note: out.note, at: now(), told: true, since, ...(stuck ? { stuck: true } : {}) };
-  updateLocalJson<AutoSyncRecord>(root, RECORD, {}, (cur) => ({ ...cur, pause: next }), home);
+  updateLocalJson<AutoSyncRecord>(root, RECORD, {}, ({ keptOut }) => ({ ...(keptOut ? { keptOut } : {}), pause: next }), home);
   if (stuck && !stuckTold) {
     closeInboxRows(root, isPauseRow, home);
     raiseInboxRow(root, {
@@ -378,49 +377,50 @@ function raisePause(root: string, kind: PauseReason, out: AutoSyncOutcome, home:
   }
 }
 
+/** Drop one part of the record; the file goes with its last part. */
+function forget(root: string, part: keyof AutoSyncRecord, home: string): void {
+  if (!readLocalJson<AutoSyncRecord>(root, RECORD, {}, home)[part]) return;
+  updateLocalJson<AutoSyncRecord>(root, RECORD, {}, ({ pause, keptOut }) => {
+    const rest: AutoSyncRecord = { ...(pause && part !== 'pause' ? { pause } : {}), ...(keptOut && part !== 'keptOut' ? { keptOut } : {}) };
+    return Object.keys(rest).length ? rest : null;
+  }, home);
+}
+
 function endPause(root: string, home: string): void {
-  if (readLocalJson<AutoSyncRecord>(root, RECORD, {}, home).pause) {
-    updateLocalJson<AutoSyncRecord>(root, RECORD, {}, ({ pause: _, ...rest }) => (Object.keys(rest).length ? rest : null), home);
-  }
+  forget(root, 'pause', home);
   closeInboxRows(root, isPauseRow, home);
 }
 
-const HELD_REF = 'waiting-files';
-/** The row of a stop; the one that names waiting files lives by its own rule. */
-const isPauseRow = (r: InboxRow): boolean => r.kind === BRAIN_SYNC_INBOX_KIND && r.ref !== HELD_REF;
-const isHeldRow = (r: InboxRow): boolean => r.kind === BRAIN_SYNC_INBOX_KIND && r.ref === HELD_REF;
+const KEPT_OUT = 'kept-out';
+/** The row build a45ec9687 raised for files the next sleep joins: he gets none, so it closes by itself. */
+const isHeldRow = (r: InboxRow): boolean => r.kind === BRAIN_SYNC_INBOX_KIND && r.ref === 'waiting-files';
+const isKeptOutRow = (r: InboxRow): boolean => r.kind === BRAIN_SYNC_INBOX_KIND && r.ref === KEPT_OUT;
+/** The row of a stop; the one of the files kept out lives by its own rule. */
+const isPauseRow = (r: InboxRow): boolean => r.kind === BRAIN_SYNC_INBOX_KIND && !isKeptOutRow(r);
 
-/** What the notice says about the files that wait, in plain words. */
-export function heldTitle(held: readonly WaitingFile[]): string {
-  const secret = held.filter((h) => h.reason === 'kept-out').length;
-  const rest = held.length - secret;
-  const files = (n: number): string => (n === 1 ? '1 file waits' : `${n} files wait`);
-  return [
-    rest ? `${files(rest)} for the next sleep: a teammate changed the same place as you. Both versions are kept and sleep joins them.` : '',
-    secret ? `${files(secret)} for you: your copy holds something that looks like a key or password, so it was not shared. Take it out and sync again.` : '',
-  ].filter(Boolean).join(' ');
-}
-
-/** Name the waiting files in the sync notice, and take it away once none waits. Undefined or null: unknown, it stays. */
-function tellHeld(root: string, held: readonly WaitingFile[] | null | undefined, home: string, at: number): void {
+/** Tell him of the files kept out because they hold a secret, until none does. Undefined or null: unknown, the row stays. */
+function tellKeptOut(root: string, held: readonly WaitingFile[] | null | undefined, home: string, at: number): void {
+  closeInboxRows(root, isHeldRow, home);
   if (!held) return;
-  const files = held.map((h) => h.path).sort();
-  const told = readLocalJson<AutoSyncRecord>(root, RECORD, {}, home).held ?? [];
-  const open = listInboxRows(root, home, new Date(at)).some(isHeldRow);
-  if (!files.length && !told.length && !open) return;
-  if (!files.length) closeInboxRows(root, isHeldRow, home);
-  else if (open || files.some((f) => !told.includes(f))) {
+  const files = held.filter((h) => h.reason === KEPT_OUT).map((h) => h.path).sort();
+  if (!files.length) {
+    closeInboxRows(root, isKeptOutRow, home);
+    forget(root, 'keptOut', home);
+    return;
+  }
+  const told = readLocalJson<AutoSyncRecord>(root, RECORD, {}, home).keptOut ?? [];
+  if (files.join('\n') === told.join('\n')) return;
+  const open = listInboxRows(root, home, new Date(at)).some(isKeptOutRow);
+  if (open || files.some((f) => !told.includes(f))) {
     raiseInboxRow(root, {
       kind: BRAIN_SYNC_INBOX_KIND,
-      ref: HELD_REF,
+      ref: KEPT_OUT,
       agent: null,
-      title: heldTitle(held),
-      detail: JSON.stringify({ reason: HELD_REF, files, onOwner: held.some((h) => h.reason === 'kept-out') }),
+      title: 'A file was not shared. Take the key or password out of it, then sync.',
+      detail: JSON.stringify({ reason: KEPT_OUT, note: files.map((f) => f.replace(/^_dream_context\//, '')).join(', ') }),
       actions: ['dismiss'],
-      dedupeKey: `${BRAIN_SYNC_INBOX_KIND}:${HELD_REF}`,
+      dedupeKey: `${BRAIN_SYNC_INBOX_KIND}:${KEPT_OUT}`,
     }, home, new Date(at));
   }
-  if (files.join('\n') !== told.join('\n')) {
-    updateLocalJson<AutoSyncRecord>(root, RECORD, {}, ({ held: _, ...rest }) => (files.length ? { ...rest, held: files } : Object.keys(rest).length ? rest : null), home);
-  }
+  updateLocalJson<AutoSyncRecord>(root, RECORD, {}, ({ pause }) => ({ ...(pause ? { pause } : {}), keptOut: files }), home);
 }

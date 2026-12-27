@@ -16,7 +16,7 @@ import {
   type BrainAutoSyncDeps,
 } from '../../src/lib/brain-auto-sync.js';
 import { readBrainLocal, writeBrainLocal } from '../../src/lib/setup-config.js';
-import { closeInboxRows, listInboxRows } from '../../src/lib/owner-inbox.js';
+import { closeInboxRows, listInboxRows, raiseInboxRow } from '../../src/lib/owner-inbox.js';
 import { brainAutoSyncDisabledReason, startBrainAutoSyncJob } from '../../src/server/brain-auto-sync-job.js';
 import type { Vault } from '../../src/lib/vaults.js';
 
@@ -326,43 +326,56 @@ describe('where a scrub stop sits (the note the job keeps)', () => {
   });
 });
 
-describe('files that wait for a decision are named in the sync notice', () => {
+describe('held files: only one that holds a secret has a row (owner 2026-12-23)', () => {
   const F = (path: string, reason = 'both-changed') => ({ path, reason }) as never;
-  const files = () => rows().map((r) => JSON.parse(r.detail!).files);
+  const refs = () => rows().map((r) => r.ref).sort();
 
-  it('reads them from the JSON line, names them after a sync that went through, and closes once none waits', async () => {
+  it('a file the next sleep joins raises nothing, and the row an earlier build raised for it closes by itself', async () => {
     expect(parseOutcome('{"action":"pushed","note":null,"held":[{"path":"a.md","reason":"both-changed"}]}')).toEqual({ action: 'pushed', note: null, held: [F('a.md')] });
-    outcome = { action: 'pushed', note: null, held: [F('b.md'), F('a.md')] };
+    raiseInboxRow(root, { kind: 'brain-sync-paused', ref: 'waiting-files', agent: null, title: '1 file waits for the next sleep', detail: '{"reason":"waiting-files","files":["a.md"],"onOwner":false}', actions: ['dismiss'], dedupeKey: 'brain-sync-paused:waiting-files' }, home, new Date(clock));
+    outcome = { action: 'pushed', note: null, held: [F('b.md'), F('a.md', 'busy')] };
     await runBrainAutoSync(deps({ heldFiles: () => null }));
-    expect(files()).toEqual([['a.md', 'b.md']]);
-    expect(rows()[0].title).toMatch(/^2 files wait for the next sleep/);
-    // Ten minutes on, a sleep joined one, then the other; no sync ran in between.
-    clock += 10 * 60_000;
-    await runBrainAutoSync(deps({ heldFiles: () => [F('b.md')] }));
-    expect(files()).toEqual([['b.md']]);
-    await runBrainAutoSync(deps({ heldFiles: () => [] }));
-    expect(rows()).toEqual([]);
     expect(runSync).toHaveBeenCalledTimes(1);
+    expect(rows()).toEqual([]);
+    await runBrainAutoSync(deps({ heldFiles: () => [F('a.md')] }));
+    expect(rows()).toEqual([]);
   });
 
-  it('a dismissed notice comes back only for a new file; a stop has its own row beside it', async () => {
+  it('a closed notice comes back when a held file is later kept out for a secret, once, and goes with the secret', async () => {
     writeBrainLocal(root, { lastFullSyncAt: T0 });
-    let now = [F('a.md')];
+    let now = [F('_dream_context/a.json')];
     const check = () => runBrainAutoSync(deps({ heldFiles: () => now }));
+    const dismiss = () => closeInboxRows(root, (r) => r.kind === 'brain-sync-paused', home);
     await check();
-    closeInboxRows(root, (r) => r.kind === 'brain-sync-paused', home);
+    dismiss();
+    now = [F('_dream_context/a.json', 'kept-out')];
+    await check();
+    expect(refs()).toEqual(['kept-out']);
+    expect(JSON.parse(rows()[0].detail!)).toEqual({ reason: 'kept-out', note: 'a.json' });
+    dismiss();
     await check();
     expect(rows()).toEqual([]);
-    now = [F('a.md'), F('key.json', 'kept-out')];
+    // The secret went, and later came back.
+    now = [F('_dream_context/a.json')];
     await check();
-    expect(rows()[0].title).toMatch(/1 file waits for the next sleep.*1 file waits for you: your copy holds/);
+    now = [F('_dream_context/a.json', 'kept-out')];
+    await check();
+    expect(refs()).toEqual(['kept-out']);
+    now = [];
+    await check();
+    expect(rows()).toEqual([]);
+  });
+
+  it('a stop has its own row beside it, and each closes alone', async () => {
+    writeBrainLocal(root, { lastFullSyncAt: T0 });
+    const held = () => [F('key.json', 'kept-out')];
     clock += 25 * H;
     outcome = { action: 'blocked-scrub', note: 'x' };
-    await check();
-    expect(rows().map((r) => r.ref).sort()).toEqual(['scrub', 'waiting-files']);
+    await runBrainAutoSync(deps({ heldFiles: held }));
+    expect(refs()).toEqual(['kept-out', 'scrub']);
     clock += 25 * H;
     outcome = { action: 'pushed', note: null };
-    await check();
-    expect(rows().map((r) => r.ref)).toEqual(['waiting-files']);
+    await runBrainAutoSync(deps({ heldFiles: held }));
+    expect(refs()).toEqual(['kept-out']);
   });
 });

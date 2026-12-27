@@ -1,13 +1,15 @@
 /**
- * A file two people changed at the same place is SEEN (team sync leftovers, 2026-12-26): two made-up
- * Macs over a local bare remote and a scratch home. The app's own background sync (the real
- * `brain sync --strict --headless --json` of the built CLI) runs on the second one, then the built
- * app is served for a look at the notice, on the Mac (Super › Today) and on the phone (the Super
- * chat's Agenda). Nothing leaves the machine: the phone's tunnel is the fake one, `claude` a stand-in.
+ * What a brain sync shows the owner, and what it does not (team sync leftovers, 2026-12-26): two
+ * made-up Macs over a local bare remote and a scratch home. The app's own background sync (the real
+ * `brain sync --strict --headless --json` of the built CLI) runs on the second one. A file both
+ * people changed waits for sleep: nothing is told. Then, on `touch <scratch>/secret`, his copy of
+ * that file gets a (made-up) token and the team changes it again, so it is kept out: its row comes
+ * to the open Today and phone Agenda by itself. The built app is served for that look. Nothing
+ * leaves the machine: the phone's tunnel is the fake one, `claude` a stand-in.
  *
- *   npm run build && npx tsx scripts/verify/brain-sync-waiting.mts     (Ctrl-C stops and cleans up)
+ *   npm run build && npx tsx scripts/verify/brain-sync-waiting.mts     (`touch <scratch>/stop` ends it and cleans up)
  */
-import { chmodSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { freePort, reporter, startServer, superStandin } from './lib/super-scratch.mjs';
@@ -38,10 +40,12 @@ await two.bothChanged(m, [two.JSON_FILE]);
 addVault('acme', m.b);
 let srv: Awaited<ReturnType<typeof startServer>> | null = null;
 try {
-  const r = await auto.runBrainAutoSync({ home: HOME, vaults: () => [{ name: 'acme', path: m.b } as never], runSync: auto.defaultRunSync(CLI) });
+  let clock = Date.now();
+  const background = () => auto.runBrainAutoSync({ home: HOME, now: () => clock, vaults: () => [{ name: 'acme', path: m.b } as never], runSync: auto.defaultRunSync(CLI) });
+  const r = await background();
   ok('the background sync went through', r.synced.includes('acme'), JSON.stringify(r));
-  const row = inbox.listInboxRows(m.b, HOME)[0];
-  ok('the notice names the file', !!row?.detail?.includes(two.JSON_FILE), JSON.stringify(row));
+  ok('a file waits for the next sleep', two.heldNames(m.b).includes(two.JSON_FILE), two.heldNames(m.b).join(' '));
+  ok('he is told nothing of it', inbox.listInboxRows(m.b, HOME).length === 0, JSON.stringify(inbox.listInboxRows(m.b, HOME)));
 
   const port = await freePort();
   srv = await startServer({
@@ -56,7 +60,19 @@ try {
   if (!result.fails.length) {
     console.log(`Mac: ${base}/?vault=acme`);
     console.log(`Phone: POST ${base}/api/handsfree/mac/{setup,start,qr} (X-Dreamcontext-Vault: acme) gives its sign-in link`);
-    await new Promise<void>((done) => { process.once('SIGINT', () => done()); process.once('SIGTERM', () => done()); });
+    console.log(`Scratch: ${SCRATCH}`);
+    let told = false;
+    while (!existsSync(join(SCRATCH, 'stop'))) {
+      if (!told && existsSync(join(SCRATCH, 'secret'))) {
+        told = true;
+        two.write(m.b, two.JSON_FILE, two.json(`ghp_${'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'}`));
+        two.write(m.a, two.JSON_FILE, two.json('50 (A)'));
+        await two.sync(m.a);
+        clock += 25 * 3_600_000;
+        console.log(`Secret: ${JSON.stringify(await background())} ${JSON.stringify(inbox.listInboxRows(m.b, HOME).map((x) => [x.ref, x.detail]))}`);
+      }
+      await new Promise((done) => setTimeout(done, 500));
+    }
   }
 } finally {
   if (srv) { const gone = new Promise((done) => srv!.once('exit', done)); srv.kill(); await gone; }

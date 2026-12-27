@@ -1921,7 +1921,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const pageTerms = remote ? [] : props.terminals;
   const termsAsking = pageTerms.filter(terminalAsks);
   const termsWorking = pageTerms.filter((term) => !terminalAsks(term));
-  const todayWaiting = state.queue.filter((q) => q.state !== 'done').filter(waitingNow(state)).length + termsAsking.length + accessCards.length;
+  const todayWaiting = state.queue.filter((q) => q.state !== 'done').filter(waitingNow(state)).length + termsAsking.length + accessCards.length + syncRows.length;
   const toggleOthers = () => setOpenGroup((o) => (o === 'others' ? null : 'others'));
   // The live jobs with no room on the stage: beside a page or a presentation, or beside Others.
   const moreItems: OthersItem[] = (plan.more?.ids ?? []).filter((id) => byId.has(id)).map(pillItem);
@@ -1991,7 +1991,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
               onProfile={member ? openMemberProfile : undefined}
               agenda={(
                 <>
-                  {!agendaOnStage && !props.page && <AgendaButton state={state} look={jobLook} onOpen={openAgenda} />}
+                  {!agendaOnStage && !props.page && <AgendaButton state={state} look={jobLook} rows={{ approvals: agendaApprovals, taskRows, syncRows }} onOpen={openAgenda} />}
                   {plan.othersInHead && othersItems.length > 0 && (
                     <OthersButton count={othersItems.length} asking={othersItems.some((i) => i.status === 'asking')} open={openGroup === 'others'} buttonRef={stackRef} onToggle={toggleOthers} />
                   )}
@@ -2233,7 +2233,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
           aria-hidden
         />
       )}
-      {agendaPill && !plan.agendaInHead && <AgendaPill state={state} look={jobLook} rect={plan.agendaPill} onOpen={openAgenda} />}
+      {agendaPill && !plan.agendaInHead && <AgendaPill state={state} look={jobLook} rows={{ approvals: agendaApprovals, taskRows, syncRows }} rect={plan.agendaPill} onOpen={openAgenda} />}
       {!plan.othersInHead && <OthersStack items={othersItems} rect={plan.othersRect} open={openGroup === 'others'} onToggle={toggleOthers} stackRef={stackRef} />}
       {plan.more && <OthersStack more stackRef={moreRef} items={moreItems} rect={plan.more.rect} open={openGroup === 'more'} onToggle={() => setOpenGroup((o) => (o === 'more' ? null : 'more'))} />}
       {openGroup && (() => {

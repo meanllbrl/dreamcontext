@@ -7,7 +7,7 @@
 import type { SuperPadItem, TeamTodayRow } from '../../../lib/superTypes';
 import type { OwnerInboxRow } from '../../../hooks/useAgents';
 import type { SuperApproval } from './superApprovals';
-import { agendaUpdatedAt, padStatusOf, threadKeyOf, type AgendaRow } from './superHandover';
+import { agendaUpdatedAt, agendaWaitingCount, laterSet, padStatusOf, threadKeyOf, type AgendaRow } from './superHandover';
 
 /**
  * The groups of today's view, in the order he reads them (decision: by who acts next). An open
@@ -147,15 +147,6 @@ export interface TodayInput {
   teamToday?: readonly TeamTodayRow[];
 }
 
-/** The files a brain sync row names as waiting (brain-auto-sync.ts `tellHeld`); null: a stopped sync's row. */
-export function syncWaits(row: Pick<OwnerInboxRow, 'detail'>): { files: string[]; onOwner: boolean } | null {
-  try {
-    const d = JSON.parse(row.detail ?? '') as { reason?: unknown; files?: unknown; onOwner?: unknown };
-    if (d.reason !== 'waiting-files' || !Array.isArray(d.files)) return null;
-    return { files: d.files.map((f) => String(f).replace(/^_dream_context\//, '')), onOwner: d.onOwner === true };
-  } catch { return null; }
-}
-
 const inboxAt = (r: OwnerInboxRow): number | null => {
   const t = Date.parse(r.createdAt);
   return Number.isFinite(t) ? t : null;
@@ -198,11 +189,7 @@ export function todayGroups(input: TodayInput): Record<AgendaGroup, AgendaEntry[
     out.earlier.push({ key: r.key, kind: 'line', group: 'earlier', at: time(r), row: r, live: true, fromDay: localDay(r.bornAt ?? r.at) });
   }
   for (const a of input.approvals ?? []) out.waiting.push({ key: a.key, kind: 'approval', group: 'waiting', at: null, approval: a, live: false });
-  // Files the next sleep joins wait on nobody here: told among what is still open, never in Waiting on you.
-  for (const r of input.syncRows ?? []) {
-    const group: AgendaGroup = syncWaits(r)?.onOwner === false ? 'super' : 'waiting';
-    out[group].push({ key: r.id, kind: 'sync', group, at: inboxAt(r), inbox: r, live: false });
-  }
+  for (const r of input.syncRows ?? []) out.waiting.push({ key: r.id, kind: 'sync', group: 'waiting', at: inboxAt(r), inbox: r, live: false });
   for (const r of input.taskRows ?? []) out.waiting.push({ key: r.id, kind: 'task', group: 'waiting', at: inboxAt(r), inbox: r, live: false });
   for (const { item, live } of mergeTodayDone(input.pad, input.routeDone, today)) {
     const r = lineRow(item);
@@ -236,6 +223,20 @@ export function todayGroups(input: TodayInput): Record<AgendaGroup, AgendaEntry[
   // A Super line no job keeps true (stale, 2h+) sinks to the bottom of its section (outside Waiting).
   out.super = [...out.super.filter((e) => !e.row?.stale), ...out.super.filter((e) => !!e.row?.stale)];
   return out;
+}
+
+/** The rows of Waiting on you that are not in the Super's record: what the list is given beside it. */
+export type WaitingRows = Pick<TodayInput, 'approvals' | 'taskRows' | 'syncRows'>;
+
+/**
+ * The one number of what waits on him (the Mac's Agenda button and pill, the phone's button and
+ * Agenda tab): the record's ({@link agendaWaitingCount}) and the rows drawn beside it, less the
+ * ones he put off, so the number and the list say the same.
+ */
+export function waitingOnYou(state: Parameters<typeof agendaWaitingCount>[0], look: Parameters<typeof agendaWaitingCount>[1], rows: WaitingRows = {}, now = Date.now()): number {
+  const later = laterSet(state);
+  const keys = [...(rows.approvals ?? []).map((a) => a.key), ...(rows.taskRows ?? []).map((r) => r.id), ...(rows.syncRows ?? []).map((r) => r.id)];
+  return agendaWaitingCount(state, look, now) + keys.filter((k) => !later.has(k)).length;
 }
 
 /** D1's tier: a question, permission or owner-wait of a job (or the Super's own ask) holds a live

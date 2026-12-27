@@ -73,11 +73,6 @@ export function BrainSyncControl({ onOpenSettings, onOpenGitHub }: BrainSyncCont
 
   const mergeKind = brainStatus?.mergeKind ?? null;
   const codeConflicts = brainStatus?.codeConflicts ?? [];
-  // A file that holds a secret waits on him; any other one waits for the next sleep.
-  const heldFiles = brainStatus?.heldFiles ?? [];
-  const heldGroups = (['sleep', 'secret'] as const)
-    .map((kind) => ({ kind, files: heldFiles.filter((h) => (h.reason === 'kept-out') === (kind === 'secret')) }))
-    .filter((g) => g.files.length > 0);
 
   // Transient UI from the last sync result — persists until the next sync run.
   const [feedback, setFeedback] = useState<SyncFeedback | null>(null);
@@ -257,18 +252,6 @@ export function BrainSyncControl({ onOpenSettings, onOpenGitHub }: BrainSyncCont
           <button className="brain-sync-panel-btn" onClick={() => runSyncWithFeedback('auto')}>{t('brain.recovery.retry')}</button>
         </div>
       )}
-
-      {/* Files both people changed: named here until sleep joins them (2026-12-26). */}
-      {heldGroups.map(({ kind, files }) => (
-        <div key={kind} className={`brain-sync-panel brain-sync-panel--${kind === 'secret' ? 'warn' : 'info'}`} data-testid={`brain-sync-held-${kind}`}>
-          <p className="brain-sync-panel-title">{t(`brain.held.${kind}.${files.length === 1 ? 'one' : 'many'}`).replace('{n}', String(files.length))}</p>
-          <ul className="brain-sync-files">
-            {files.slice(0, 4).map((f) => <li key={f.path}><code>{f.path.replace(/^_dream_context\//, '')}</code></li>)}
-            {files.length > 4 && <li>{t('brain.code.more').replace('{n}', String(files.length - 4))}</li>}
-          </ul>
-          <p className="brain-sync-panel-hint">{t(`brain.held.${kind}.hint`)}</p>
-        </div>
-      ))}
 
       {/* ── item 3 UI: the user's OWN in-progress git merge ── */}
       {mergeKind === 'user' && (

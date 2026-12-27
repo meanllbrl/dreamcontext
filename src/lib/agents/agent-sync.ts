@@ -457,14 +457,14 @@ function legacySharedKeys(gitCwd: string, contextRoot: string, inMerge: boolean,
   return out;
 }
 
-/** Does the file on this disk hold what the staging pass keeps back? */
-export function holdsSecret(abs: string, repoPath: string): boolean {
+/** Does the file on this disk hold what the staging pass keeps back? `sure`: a key itself, never a line that only looks like one. */
+export function holdsSecret(abs: string, repoPath: string, sure = false): boolean {
   let text: string;
   try {
     if (!lstatSync(abs).isFile()) return false;
     text = readFileSync(abs, 'utf-8');
   } catch { return false; }
-  return scrubContent(repoPath, text).some((h) => h.severity === 'block' || h.rule === 'generic-secret-assignment');
+  return scrubContent(repoPath, text).some((h) => h.severity === 'block' || (!sure && h.rule === 'generic-secret-assignment'));
 }
 
 /** Repo-relative paths held back for a secret right now (their open owner-inbox rows). */

@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createProgram } from '../../src/cli/program.js';
 import { waitingFiles } from '../../src/lib/git-sync/sync-health.js';
-import { AUTO_SYNC_ARGS, parseOutcome } from '../../src/lib/brain-auto-sync.js';
-import { CODE, JSON_FILE, bothChanged, cleanUp, git, has, noNetwork, read, remote, sync, twoMacs, write } from '../setup/two-macs.js';
+import { AUTO_SYNC_ARGS, noteSyncOutcome, parseOutcome } from '../../src/lib/brain-auto-sync.js';
+import { listInboxRows } from '../../src/lib/owner-inbox.js';
+import { CODE, JSON_FILE, bothChanged, cleanUp, git, has, json, noNetwork, read, remote, sync, temp, twoMacs, write } from '../setup/two-macs.js';
 
 /** What a sync tells, and what it leaves on this Mac. */
 
@@ -26,6 +27,27 @@ describe('a file that waits is named', () => {
     expect(out!.held?.map((h) => h.path).sort()).toEqual(names);
     expect(waitingFiles(m.b)!.map((h) => h.path).sort()).toEqual(names);
     expect(waitingFiles(m.a)).toEqual([]);
+  });
+});
+
+describe('a held file that comes to hold a secret', () => {
+  it('is told of it, and no longer once the secret is gone', async () => {
+    const m = await twoMacs();
+    const home = temp('dc-tells-home-');
+    const tell = () => { noteSyncOutcome(m.b, { action: 'pushed', note: null, held: waitingFiles(m.b)! }, { home }); return listInboxRows(m.b, home).map((r) => [r.ref, JSON.parse(r.detail!).note]); };
+    await bothChanged(m, [JSON_FILE]);
+    await sync(m.b);
+    expect(waitingFiles(m.b)).toEqual([{ path: JSON_FILE, reason: 'both-changed' }]);
+    expect(tell()).toEqual([]);
+    write(m.b, JSON_FILE, json(`ghp_${'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'}`));
+    write(m.a, JSON_FILE, json('50 (A)'));
+    await sync(m.a);
+    await sync(m.b);
+    expect(waitingFiles(m.b)).toEqual([{ path: JSON_FILE, reason: 'kept-out' }]);
+    expect(tell()).toEqual([['kept-out', 'knowledge/data.json']]);
+    write(m.b, JSON_FILE, json('30 (B)'));
+    await sync(m.b);
+    expect(tell()).toEqual([]);
   });
 });
 

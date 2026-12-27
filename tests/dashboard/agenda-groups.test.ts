@@ -640,13 +640,17 @@ describe('Later and the order of Waiting on you (bekleyen-sonra C6, D1, D3, D4, 
   });
 });
 
-describe('files the next sleep joins (brain sync)', () => {
-  const row = (onOwner: boolean) => [{ id: 's1', kind: 'brain-sync-paused', ref: 'waiting-files', agent: null, title: '1 file waits', actions: ['dismiss'], createdAt: new Date(NOW).toISOString(),
-    detail: JSON.stringify({ reason: 'waiting-files', files: ['_dream_context/knowledge/plan.md'], onOwner }) }] as never;
-  it('are told among what is still open, and wait on him only when one holds a secret', () => {
-    expect(keys(G.todayGroups(input({ syncRows: row(false) })).super)).toContain('s1');
-    expect(keys(G.todayGroups(input({ syncRows: row(false) })).waiting)).not.toContain('s1');
-    expect(keys(G.todayGroups(input({ syncRows: row(true) })).waiting)).toContain('s1');
-    expect(G.syncWaits((row(false) as { detail: string }[])[0])).toEqual({ files: ['knowledge/plan.md'], onOwner: false });
+describe('one number for what waits on him (Mac button and pill, phone button and tab)', () => {
+  it('is the length of Waiting on you, with the rows that stand beside the record, less what he put off', () => {
+    const state = { queue: [], pad: [{ id: 'n1', section: 'waiting', text: 'Pick one', at: NOW }], owed: [], later: [{ key: 'agent:turing', until: NOW + 1000 }] } as never;
+    const rows = {
+      approvals: [{ key: 'agent:turing', kind: 'agent', slug: 'turing', title: 'Turing' }] as never,
+      taskRows: [{ id: 't1', kind: 'task-review', ref: 'a', agent: null, title: 'Review', actions: [], createdAt: new Date(NOW).toISOString() }] as never,
+      syncRows: [{ id: 's1', kind: 'brain-sync-paused', ref: 'kept-out', agent: null, title: 'Not shared', actions: [], createdAt: new Date(NOW).toISOString() }] as never,
+    };
+    const list = G.todayGroups({ notepad: superNotepad(state, look, NOW), unanswered: superUnanswered(state, NOW), pad: (state as { pad: never[] }).pad, now: NOW, later: new Map([['agent:turing', NOW + 1000]]), ...rows });
+    expect(keys(list.waiting).sort()).toEqual(['n:n1', 's1', 't1']);
+    expect(G.waitingOnYou(state, look, rows, NOW)).toBe(3);
+    expect(G.waitingOnYou(state, look, {}, NOW)).toBe(1);
   });
 });
