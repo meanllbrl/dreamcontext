@@ -2,6 +2,10 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.39] - 2026-12-29
+
+Local build: the phone chat list no longer holds the Mac's server.
+
 ## [0.50.38] - 2026-12-28
 
 Local build: agents can send a zip to Slack and Telegram. (0.50.37 is another local build, not part of this one.)
