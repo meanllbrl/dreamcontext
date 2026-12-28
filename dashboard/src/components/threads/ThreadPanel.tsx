@@ -2,6 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { useI18n } from '../../context/I18nContext';
 import { RequestError } from '../../api/client';
 import { ThreadPostMessage } from './ThreadMessage';
+import { GoingRows } from './GoingRows';
+import { goingFor, stillGoing, useGoing, useServerHolds } from './threadOutbox';
+import { sayIdsOf } from './threadsLocal';
 import { useThreadMentions } from './MentionPicker';
 import { TargetsError, ThreadSendBox } from './ThreadSendBox';
 import { SelectionScope } from '../sleepy/chat/SelectionBar';
@@ -85,6 +88,10 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, onGone, phone
   }, [threadRef, lastId]);
 
   const lines = useMemo(() => (detail ? threadsLines(detail) : []), [detail]);
+  const allGoing = useGoing();
+  const kept = useMemo(() => sayIdsOf(detail?.entries ?? []), [detail]);
+  useServerHolds(kept, allGoing);
+  const going = useMemo(() => stillGoing(goingFor(allGoing, { ref: threadRef }), kept), [allGoing, threadRef, kept]);
   const count = threadsReplyCount(lines);
   const channel = post ? postChannel(post, channels) : null;
 
@@ -111,8 +118,9 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, onGone, phone
       else if (l.kind === 'agent') out.set(l.key, { who: post.author.name, at: hhmm(l.at), own: false });
       else if (l.kind === 'reply') out.set(l.key, { who: l.reply.author.name, at: hhmm(l.reply.at), own: l.reply.author.kind === 'owner' });
     }
+    for (const m of going) out.set(m.id, { who: ownerAuthor(post, t).name, at: hhmm(new Date(m.at).toISOString()), own: true });
     return out;
-  }, [post, lines, t]);
+  }, [post, lines, going, t]);
   const ids = useMemo(() => [...said.keys()], [said]);
   const ownIds = useMemo(() => new Set([...said].filter(([, v]) => v.own).map(([k]) => k)), [said]);
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -208,6 +216,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, onGone, phone
                   files={r.files} />
               );
             })}
+            <GoingRows rows={going} author={owner} mentions={mentions.rows} />
           </>
         )}
       </div>

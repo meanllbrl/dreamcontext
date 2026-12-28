@@ -801,7 +801,8 @@ export interface ThreadEntry {
    *  when they are not this post's to show. Absent: it starts at once. */
   behind?: string;
   /** A `user` entry: the message's own id (say-once.ts), so the same message sent again after a
-   *  server died in the middle finishes this entry's hand-offs instead of making a second one. */
+   *  server died in the middle finishes this entry's hand-offs instead of making a second one. The window that drew the
+   *  message as he sent it knows this copy by it. */
   sayId?: string;
 }
 

@@ -31,6 +31,7 @@ import { isLoopback } from './routes/agent-spawn-shared.js';
 import { assistantContextRoot, assistantExists, isAssistantVault } from '../lib/assistant/home.js';
 import { globalTeamContextRoot, isGlobalTeamVault } from '../lib/global-team/home.js';
 import { globalHomeIsReady, globalTeamRequestRefusal, handleGlobalTeamOpen } from './routes/global-team.js';
+import { listThreadTargets } from '../lib/threads/handoff.js';
 import { resumeWaitingReplies } from './automation-job.js';
 import { armThreadsSinks, handleThreadsChannels, handleThreadsDetail, handleThreadsFeed, handleThreadsRead, handleThreadsSay, handleThreadsTargets, handleThreadsUnread } from './routes/threads.js';
 import { declineAllProposals } from '../lib/assistant/proposals.js';
@@ -2098,6 +2099,8 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
       // A bridge Node's `--version` per candidate, asked now off the request thread (it was the
       // first tools poll's 300+ ms stall when the server's own Node is under the floor).
       void warmBridgeNodeProbes().catch(() => undefined);
+      // Who he can write to in Threads, read once now: the first post he opens finds the list ready.
+      setTimeout(() => { void listThreadTargets().catch(() => undefined); }, 5_000).unref();
       // Every registered project follows the CLI on disk, however that CLI got there.
       stopProjectCatchUp = startProjectCatchUpJob();
       // A project whose sleep does not come still reaches the team: a full brain sync once it is a

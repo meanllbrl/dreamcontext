@@ -8,7 +8,9 @@ import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
 import { GlassButton } from '../phone/glass/GlassButton';
 import { useThreadMentions } from './MentionPicker';
 import { TargetsError, ThreadSendBox } from './ThreadSendBox';
-import { boxAtRest } from './threadOutbox';
+import { boxAtRest, goingFor, stillGoing, useGoing, useServerHolds } from './threadOutbox';
+import { GoingRows } from './GoingRows';
+import { sayIdsOf } from './threadsLocal';
 import { threadBucketHost } from '../agents/agentsChannelHost';
 import { ThreadFace, ThreadPostMessage, type ThreadRowActions } from './ThreadMessage';
 import { PostFooter } from './ThreadsFeed';
@@ -52,8 +54,13 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
   const byRef = useMemo(() => new Map(row.posts.map((p) => [p.ref, p])), [row.posts]);
   useSeenPosts(scrollRef, watching ? unreadSignature(row.posts) : '', onSeen);
 
+  // What he just sent under any of these posts, until the feed holds it.
+  const allGoing = useGoing();
+  useServerHolds(useMemo(() => sayIdsOf(row.posts.flatMap((p) => p.said ?? [])), [row.posts]), allGoing);
+  const going = useMemo(() => row.posts.flatMap((p) => stillGoing(goingFor(allGoing, { ref: p.ref }), sayIdsOf(p.said ?? []))).sort((a, b) => a.at - b.at), [allGoing, row.posts]);
+  const goingLast = going.at(-1)?.id ?? null;
   // Open at the line, else at the bottom; later, a new post follows only if he was at the bottom.
-  const onScroll = useUnreadLanding(scrollRef, { last: row.at, anchor: pin?.ref ?? null, divider: '[data-testid="threads-chat-unread"]' });
+  const onScroll = useUnreadLanding(scrollRef, { last: goingLast ?? row.at, sent: goingLast, anchor: pin?.ref ?? null, divider: '[data-testid="threads-chat-unread"]' });
 
   // The box answers the newest post, but it STAYS on the post it is at until it holds nothing of
   // his (`onRest`, the one place it moves): an answer goes to the post its first letter was written
@@ -135,6 +142,7 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
                   actions={actionsOf({ ref: it.ref, author: reply?.author ?? null, project: reply?.project ?? row.vault, text: it.text })} />
               );
             })}
+            <GoingRows rows={going} author={{ ...ownerAuthor(target, t), project: row.vault }} sub={(m) => ('ref' in m.place ? repliedTo(m.place.ref) : null)} />
           </div>
         </div>
         {target && (

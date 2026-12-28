@@ -6,7 +6,7 @@
  * "owner device" and never claimed.
  *
  *   node scripts/verify/ios-sim/bar.mjs [--cli <dist/index.js>] [--label <name>] [--out <dir>]
- *        [--flows 1,2,3,5,6,7,8,11,14,15,16] [--loopback] [--serve] [--away <ms>]
+ *        [--flows 1,2,3,5,6,7,8,11,14,15,16,17] [--loopback] [--serve] [--away <ms>]
  *
  * --cli      the build to measure (default: the globally installed dreamcontext, i.e. the cut on
  *            this Mac; `dist/index.js` after `npm run build` for a branch)
@@ -21,7 +21,7 @@
  * Exit 0 when every measured flow met its target.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -715,6 +715,67 @@ async function flow13() {
   });
 }
 
+// Flow 17 (owner 2026-12-27): a picture and a voice note are downloaded once. Safari is closed
+// between the looks, as the installed app is; a changed picture is fetched, never shown old.
+const KEPT_VOICE = join(ORCHARD, 'notes', 'voice.wav');
+const KEPT_PICTURE = join(ORCHARD, 'notes', 'picture.png');
+const KEPT_CLIP = join(ORCHARD, 'notes', 'clip.mp4');
+function seedFiles() {
+  mkdirSync(dirname(KEPT_VOICE), { recursive: true });
+  const n = 16000 * 6;
+  const wav = Buffer.alloc(44 + n * 2);
+  wav.write('RIFF', 0); wav.writeUInt32LE(36 + n * 2, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(16000, 24); wav.writeUInt32LE(32000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) wav.writeInt16LE(Math.round(Math.sin(i / 12) * 3000), 44 + i * 2);
+  writeFileSync(KEPT_VOICE, wav);
+  copyFileSync(join(REPO, 'dashboard', 'public', 'icons', 'icon-512.png'), KEPT_PICTURE);
+  // About 20 MB of noise: a clip nobody plays must not cost its whole weight (needs ffmpeg).
+  spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'nullsrc=s=640x360:d=20,geq=random(1)*255:128:128', '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '8M', '-maxrate', '8M', '-bufsize', '8M', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', KEPT_CLIP], { env: { ...process.env, PATH: `${process.env.PATH}:/opt/homebrew/bin` } });
+}
+async function flow17(origin) {
+  const look = async () => {
+    quitSafari(UDID); await sleep(1200);
+    openUrl(UDID, `${origin}/?vault=orchard`);
+    await waitPage(30000);
+    await until(() => ev('return !!navigator.serviceWorker.controller'), 15000, 300);
+    await sleep(1500);
+    const t = Date.now();
+    await ev(String.raw`document.getElementById('kept17')?.remove(); const b=document.createElement('button'); b.id='kept17'; b.textContent='Play'; b.style.cssText='position:fixed;z-index:2147483647;left:40px;top:300px;width:300px;height:120px;font-size:30px';
+      const u=(p)=>'/api/agent/file?path='+encodeURIComponent(p)+'&raw=1&vault=orchard'; const s=window.__k17={};
+      const i=new Image(); i.onload=()=>{s.w=i.naturalWidth}; i.onerror=()=>{s.w=-1}; i.src=u('notes/picture.png');
+      b.onclick=()=>{ const a=window.__a17=new Audio(u('notes/voice.wav')); a.onseeked=()=>{s.seeked=a.currentTime}; a.onended=()=>{s.ended=true}; a.onerror=()=>{s.err=a.error&&a.error.code}; a.ontimeupdate=()=>{ if(a.currentTime>0.4&&!s.playing){ s.playing=true; s.dur=a.duration; a.currentTime=4.8; } }; a.play().catch((e)=>{s.err=String(e)}); };
+      document.body.appendChild(b); return true;`);
+    await tapEl('#kept17');
+    await until(() => ev('return !!(window.__k17.ended || window.__k17.err)'), 20000, 300);
+    const seen = await ev('return window.__k17');
+    await sleep(1500);
+    await ev("document.getElementById('kept17')?.remove(); return true");
+    const hit = EV.hitsSince(t).filter((h) => h.path === '/api/agent/file');
+    return { seen, hit, kb: Math.round(hit.filter((h) => h.status === 200 || h.status === 206).reduce((a, h) => a + h.bytes, 0) / 1024) };
+  };
+  const say = (l) => `${l.kb} KB (${l.hit.map((h) => h.status).join(' ')})`;
+  const fine = (l) => l.seen.w > 0 && l.seen.ended === true && l.seen.seeked > 4;
+  const a = await look();
+  row(17, 'files: the first look', say(a), 'info', null, JSON.stringify(a.seen));
+  const b = await look();
+  row(17, 'files: the look after the app was closed', say(b), '0 KB, still drawn, played and sought', b.kb === 0 && b.hit.length > 0 && fine(b), JSON.stringify(b.seen));
+  const clip = statSync(KEPT_CLIP, { throwIfNoEntry: false });
+  // `page=0` is left alone by the worker: what Safari itself takes of a clip nobody plays.
+  if (clip) for (const [name, extra] of [['past the worker', '&page=0'], ['through it', '']]) {
+    const t = Date.now();
+    await ev(String.raw`const v=window.__v17=document.createElement('video'); v.muted=true; v.playsInline=true; v.preload='metadata'; v.style.cssText='position:fixed;z-index:2147483647;left:20px;top:200px;width:200px'; v.src='/api/agent/file?path='+encodeURIComponent('notes/clip.mp4')+'&raw=1&vault=orchard${extra}#t=0.1'; document.body.appendChild(v); return true;`.replace('${extra}', extra));
+    await sleep(8000);
+    const ready = await ev('return window.__v17.readyState');
+    await ev("const v=window.__v17; v.removeAttribute('src'); v.load(); v.remove(); return true");
+    await sleep(2500);
+    const got = EV.hitsSince(t).filter((h) => h.path === '/api/agent/file');
+    row(17, `files: a clip drawn, not played, ${name}`, `${Math.round(got.reduce((a, h) => a + h.bytes, 0) / 1024)} KB of ${Math.round(clip.size / 1024)} KB`, 'info', null, `readyState ${ready}; ${got.map((h) => `${h.status}:${h.bytes}`).join(' ')}`);
+  }
+  copyFileSync(join(REPO, 'dashboard', 'public', 'icons', 'icon-192.png'), KEPT_PICTURE);
+  const c = await look();
+  row(17, 'files: a picture that changed on the Mac', `${c.seen.w} px wide`, '192 px (the new one)', c.seen.w === 192, say(c));
+}
+
 // ── run ──────────────────────────────────────────────────────────────────────────────────────
 let server = null; let proxy = null; let tunnel = null; let code = 1;
 try {
@@ -722,6 +783,7 @@ try {
   ensureCompanion(UDID);
   console.log(`· Simulator ${UDID}\n· build ${CLI}\n· scratch ${SCRATCH}`);
   setupScratch();
+  seedFiles();
   // The long chat's transcript exists before the server starts, as the owner's chats do: one
   // written after it, into a folder its transcript index has not swept yet, reads empty for up to
   // a sweep (60 s; W4 saw 13 s) and the phone's first reads landed in that window.
@@ -794,6 +856,7 @@ try {
   await run(8, flow8);
   await run(13, flow13);
   await run(12, () => flow12(origin));
+  await run(17, () => flow17(origin));
   row(4, 'voice: tick when recording starts', 'owner device', '-', null, 'iOS 26.5 web: no tick (L1)');
   row(9, 'notification: web push when closed', 'owner device', '-', null);
   row(10, 'Home Screen widget tap', 'owner device', '-', null, 'opens Safari (L3)');

@@ -8,6 +8,9 @@ import {
 } from './threadsModel';
 import { useUnreadLanding } from '../../hooks/useChatScroller';
 import { SelectionScope } from '../sleepy/chat/SelectionBar';
+import { GoingRows } from './GoingRows';
+import { goingFor, stillGoing, useGoing, useServerHolds } from './threadOutbox';
+import { sayIdsOf } from './threadsLocal';
 
 /** A Threads author as a row's face and words (pure). */
 export function threadRowAuthor(author: FeedAuthor, project: string, t: (k: string) => string): ThreadRowAuthor {
@@ -83,7 +86,7 @@ function OwnerSent({ post }: { post: FeedPost }) {
  * criterion 14); empty. A new post moves the view to the bottom only when the owner was already
  * there: reading older posts, he stays where he is.
  */
-export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen, watching = true, viewEpoch = 0, resumed = false, ownsComposer = false, onComment, sentRef = null, actionsOf }: {
+export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen, watching = true, viewEpoch = 0, resumed = false, ownsComposer = false, onComment, sentRef = null, place, actionsOf }: {
   posts: readonly FeedPost[];
   channels: readonly ChannelSummary[];
   selectedRef: string | null;
@@ -116,6 +119,8 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   onComment?(ref: string, who: string, at: string, selected: string): void;
   /** The message he just sent from the box below: the feed goes to it once it is in the list. */
   sentRef?: string | null;
+  /** The channel his box here writes in (null = All): what he sends is drawn at the end at once. */
+  place?: { channel: string | null };
   /** The phone tab: a row's swipe and long press. */
   actionsOf?(post: FeedPost): ThreadRowActions;
 }) {
@@ -157,8 +162,19 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   // where he left it; later a new post follows only
   // if he was at the bottom (the one opening, shared with the phone conversation), or it is the
   // message he just sent from the box below.
-  const sent = justSentRef(sentRef, sentBefore.current, posts);
-  const onScroll = useUnreadLanding(scrollRef, { last: lastRef, anchor, divider: '[data-testid="threads-new-line"]', epoch: viewEpoch, resume: resumed, sent });
+  const allGoing = useGoing();
+  useServerHolds(useMemo(() => sayIdsOf(posts.flatMap((p) => [p, ...(p.said ?? [])])), [posts]), allGoing);
+  const channelId = place?.channel;
+  const going = useMemo(() => (channelId === undefined ? [] : stillGoing(goingFor(allGoing, { channel: channelId }), sayIdsOf(posts))), [allGoing, channelId, posts]);
+  const goingLast = going.at(-1)?.id ?? null;
+  // His message and its row on its way are ONE send: the view went to it as he pressed, so the server's
+  // copy arriving moves nothing (he may be reading further up by then).
+  const drawnGoing = useRef(new Set<string>());
+  for (const g of going) drawnGoing.current.add(g.id);
+  const sentNow = justSentRef(sentRef, sentBefore.current, posts);
+  const sentId = sentNow ? posts.find((p) => p.ref === sentNow)?.sayId : undefined;
+  const sent = goingLast ?? (sentId && drawnGoing.current.has(sentId) ? null : sentNow);
+  const onScroll = useUnreadLanding(scrollRef, { last: goingLast ?? lastRef, anchor, divider: '[data-testid="threads-new-line"]', epoch: viewEpoch, resume: resumed, sent });
   const selection = useMemo(() => ({
     canComment: (id: string | null) => !!onComment && shown.some((p) => p.ref === id),
     comment: (text: string, id: string | null) => {
@@ -187,7 +203,7 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
           ))}
           {intro}
           {loading && shown.length === 0 && <p className="th-empty" role="status">{t('threads.loading')}</p>}
-          {!loading && !error && shown.length === 0 && <p className="th-empty" data-testid="threads-feed-empty">{empty}</p>}
+          {!loading && !error && shown.length === 0 && going.length === 0 && <p className="th-empty" data-testid="threads-feed-empty">{empty}</p>}
           {items.map((it) => {
             if (it.kind === 'day') return <div key={it.key} className="th-day"><span>{it.label}</span></div>;
             if (it.kind === 'new') return <div key={it.key} className="th-new" data-testid="threads-new-line"><span>{t('threads.new')}</span></div>;
@@ -213,6 +229,7 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
               />
             );
           })}
+          <GoingRows rows={going} author={ownerAuthor(posts.find((p) => p.ownerName), t)} />
         </div>
       </div>
       </SelectionScope>

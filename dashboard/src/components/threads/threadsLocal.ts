@@ -35,7 +35,7 @@ export function detailFromFeed(post: FeedPost): ThreadDetail {
     entries: [
       entry(0, post.author.kind === 'owner' ? 'user' : 'agent', post.at, post.body),
       ...(post.said ?? []).map((s, i): ThreadEntry => {
-        const e = entry(i + 1, s.kind === 'owner' ? 'user' : 'agent', s.at, s.text ?? '');
+        const e = { ...entry(i + 1, s.kind === 'owner' ? 'user' : 'agent', s.at, s.text ?? ''), ...(s.sayId ? { sayId: s.sayId } : {}) };
         if (s.kind !== 'owner') return e;
         const handoffs = post.handed.flatMap((h) => (!isHidden(h) && h.at === s.at ? [{ id: h.id, target: h.target, intent: h.intent }] : []));
         if (handoffs.length === 0 && someHidden) return { ...e, handedAway: 1 };
@@ -45,4 +45,11 @@ export function detailFromFeed(post: FeedPost): ThreadDetail {
     replies: post.replies,
     handed: post.handed,
   };
+}
+
+/** The own ids of his messages a view's data holds: one on its way is drawn until its id is here. */
+export function sayIdsOf(rows: Iterable<{ sayId?: string }>): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const r of rows) if (r.sayId) out.add(r.sayId);
+  return out;
 }

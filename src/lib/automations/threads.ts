@@ -263,6 +263,10 @@ export function plainTitle(raw: string): string {
   return raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+/** A message's own id, as its window made it. */
+const SAY_ID_SHAPE = /^[A-Za-z0-9-]{16,64}$/;
+const sayIdField = (role: string, id: string | undefined): { sayId?: string } => (role === 'user' && id && SAY_ID_SHAPE.test(id) ? { sayId: id } : {});
+
 /** Threads (C1): the post fields, read back with the writer's caps. A teammate's or a hand-edited
  *  entry never passed the writer here, so every field is checked again and a bad one is dropped. */
 function parsePostFields(r: Record<string, unknown>): Partial<ThreadEntry> {
@@ -463,6 +467,8 @@ export interface AppendThreadEntryInput {
   /** A system entry only: the published document's opening line. Refused over the cap. */
   result?: string;
   via: ThreadVia;
+  /** A user entry from a Threads box: the message's own id. */
+  sayId?: string;
   /** `via: 'app'`: the app's slug. */
   app?: string;
   /** Injected for tests and for a catch-up write that answers for an earlier
@@ -692,6 +698,7 @@ export function appendThreadEntry(contextRoot: string, slug: string, input: Appe
     ...(result ? { result } : {}),
     ...(input.app ? { app: input.app } : {}),
     via: input.via,
+    ...sayIdField(input.kind, input.sayId),
     ...runPost,
   };
   if (input.runStamp) {

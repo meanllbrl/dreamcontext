@@ -157,6 +157,8 @@ export interface FeedSaid {
   at: string;
   /** What was said: his words whole, an agent's cut to {@link SAID_TEXT_MAX} (the phone's conversation draws it as a bubble). */
   text?: string;
+  /** His message's own id (`ThreadEntry.sayId`). */
+  sayId?: string;
 }
 
 /** The longest `said` text the feed carries (the thread holds the rest). */
@@ -175,6 +177,8 @@ export interface FeedPost {
   /** His message only: the project what he attached was saved in, when it is not `project` (the box
    *  saves under the project on screen, the post is kept with the agent he named). */
   attachedIn?: string;
+  /** His own channel message's own id (`ThreadEntry.sayId`). */
+  sayId?: string;
   files?: string[];
   priority: ThreadPostPriority;
   postKind: ThreadPostKind | null;
@@ -781,6 +785,7 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
         ...(b.titleInBody ? { titleInBody: true as const } : {}),
         ...(from && from !== b.project && visible(from) ? { attachedIn: from } : {}),
         ...(b.first.files ? { files: b.first.files } : {}),
+        ...(b.first.sayId ? { sayId: b.first.sayId } : {}),
         priority: isPriority(b.first) ? 'priority' : 'normal',
         postKind: postKindOf(b.first.postKind) ?? null,
         channel: ch ? ch.id : null,
@@ -791,7 +796,7 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
         handed,
         said: b.own
           .filter((e) => e !== b.first && ((e.kind === 'user' && e.text.trim() !== '') || (b.source === 'run' && e.kind === 'agent')))
-          .map((e): FeedSaid => ({ kind: e.kind === 'user' ? 'owner' : 'agent', at: e.at, text: e.kind === 'user' ? e.text : e.text.slice(0, SAID_TEXT_MAX) })),
+          .map((e): FeedSaid => ({ kind: e.kind === 'user' ? 'owner' : 'agent', at: e.at, text: e.kind === 'user' ? e.text : e.text.slice(0, SAID_TEXT_MAX), ...(e.sayId ? { sayId: e.sayId } : {}) })),
         last: lastVisible.at,
         lastId: lastVisible.id,
         ...(b.run ? { run: b.run } : {}),
