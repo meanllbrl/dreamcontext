@@ -221,7 +221,7 @@ describe('end to end: the Super answer with pictures reaches the fake bot', () =
       expect(album.body).toContain('1 · başarısız run kapanmış');
       expect(album.body).toContain('2 · Klasörler');
       expect(why.body).toContain('Resim: uzak (gönderilmedi: proje klasörünün dışında');
-      expect(why.body).toContain('Resim: sahte (gönderilmedi: resim, video ya da PDF değil');
+      expect(why.body).toContain('Resim: sahte (gönderilmedi: resim, video, PDF ya da zip değil');
       expect(why.body).toContain('Resim: yok (gönderilmedi: dosya bulunamadı');
     } finally { bot.server.close(); }
   });

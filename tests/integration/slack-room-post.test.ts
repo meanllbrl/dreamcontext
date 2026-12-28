@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { FakeSlack } from '../helpers/fake-slack.js';
+import { zipOf } from '../helpers/zip.js';
 import { FakeTelegram } from '../helpers/fake-telegram.js';
 import { TelegramHub, setTelegramHub } from '../../src/server/telegram/hub.js';
 import { wireTelegramRooms } from '../../src/server/telegram/room-agent.js';
@@ -114,6 +115,19 @@ describe('where it goes and as whom', () => {
     const bad = await post({ channel: POD, text: 'dört', files: [join(project, '.env')] });
     expect(bad).toMatchObject({ status: 400, error: 'bad_file' });
     expect(texts()).toEqual([`${POD}: bir`, `${POD}: iki`, `${POD}: üç`]);
+  });
+
+  it('a zip the agent made under tmp/ reaches Slack byte for byte; one with a key file in it is refused by that name', async () => {
+    const zip = zipOf(['rapor/index.html', 'rapor/a.png']);
+    mkdirSync(join(root, 'tmp'), { recursive: true });
+    writeFileSync(join(root, 'tmp', 'rapor.zip'), zip);
+    writeFileSync(join(root, 'tmp', 'kod.zip'), zipOf(['kod/a.ts', 'kod/.env']));
+    turn(true);
+    expect((await post({ channel: POD, text: 'zip', files: [join(root, 'tmp', 'rapor.zip')] })).result).toMatchObject({ sent: ['text', 'rapor.zip'] });
+    expect(slack.uploadedFiles).toEqual([{ name: 'rapor.zip', type: 'application/zip', data: zip }]);
+    const bad = await post({ channel: POD, text: 'kod', files: [join(root, 'tmp', 'kod.zip')] });
+    expect(bad).toMatchObject({ status: 400, error: 'bad_file', message: expect.stringContaining('kod/.env') });
+    expect(texts()).toEqual([`${POD}: zip`]);
   });
 });
 

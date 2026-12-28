@@ -12,7 +12,7 @@
  *   Super's; hash-checked), a channel that bot is still in, through `web.ts` (kind `routine-post`).
  * A target that is gone is skipped, and the owner is told once in his private chat.
  *
- * The post's files (`automations post --file`: a PDF, a picture, a clip) go with the text, through
+ * The post's files (`automations post --file`: a PDF, a picture, a clip, a zip) go with the text, through
  * the same reader `room say --file` uses (`readRoomFiles`) and the same Slack upload
  * (`SlackWeb.uploadFile`). What did not go is never silent: the closure returns, place by place,
  * what landed and why the rest did not, and `noteUndelivered` writes that into the run's thread.

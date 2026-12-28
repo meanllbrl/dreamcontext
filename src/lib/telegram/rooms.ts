@@ -412,7 +412,7 @@ export function approvedTurnText(o: {
     .replace(`${oneLine(o.group)} grubunda`, `${oneLine(o.group)} Slack kanalında`)
     .replace('Cevabı gruba', 'Cevabı kanala (isteğin konusuna)')
     .replace('Grupta yazılanlar', 'Kanalda yazılanlar').replace('Grupta yazdıkları', 'Kanalda yazdıkları')
-    .replace('Resim, ekran görüntüsü, PDF ya da dosya gruba gidebilir', 'Resim, ekran görüntüsü, video, PDF ya da dosya kanala (isteğin konusuna) gidebilir; "bana yolla" denen dosya da oraya gider')
+    .replace('Resim, ekran görüntüsü, PDF, zip ya da dosya gruba gidebilir', 'Resim, ekran görüntüsü, video, PDF, zip ya da dosya kanala (isteğin konusuna) gidebilir; "bana yolla" denen dosya da oraya gider')
     .replace('bloğu koy: gruba sesli mesaj olarak gider', 'bloğu koy: kanala yazı olarak gider')
     .replace('Grupta başkaları da okur', 'Kanalda başkaları da okur')
     .replace('gruba yazdığın yalnız', 'kanala yazdığın yalnız');
@@ -458,7 +458,7 @@ function approvedTelegramText(o: { group: string; author: string; owner: string;
       : `Oda ajanının anladığı: ${oneLine(stripHidden(o.summary), 300)}`,
     ...(o.own ? [`Geri dönmeyen bir adım (dışarıya gönderim, silme, gerçek bir kişiye mesaj) özel sohbetteki kurallarla aynıdır: grupta diye ek onay yok.`] : []),
     `Cevabı gruba \`dreamcontext super room say ${o.requestId} "…"\` ile yaz; bu sohbetteki cevabın yalnız ${dative(owner || 'Sahip')} özelden gider. İş sürecekse önce kısa haber ver, bitince sonucu aynı komutla yine yaz: aynı yere düşer.`,
-    `Resim, ekran görüntüsü, PDF ya da dosya gruba gidebilir: \`--file <yol>\` ekle (her dosya için bir kez) ya da metne \`![ad](yol)\` yaz, özel sohbetteki gibi. Sesli istendiyse metne bir \`dream-voice\` bloğu koy: gruba sesli mesaj olarak gider.`,
+    `Resim, ekran görüntüsü, PDF, zip ya da dosya gruba gidebilir: \`--file <yol>\` ekle (her dosya için bir kez) ya da metne \`![ad](yol)\` yaz, özel sohbetteki gibi. Sesli istendiyse metne bir \`dream-voice\` bloğu koy: gruba sesli mesaj olarak gider.`,
     `Grupta başkaları da okur: anahtar, şifre, token, giriş linki ve kişisel veri (birinin e-postası, telefonu, adresi, ödeme bilgisi) gruba yazılmaz. Geri kalanı (funnel ve ürün verisi, rapor, ekran görüntüsü) istendiyse gider; bir parçası gizliyse gruba özetini yaz, ayrıntıyı özelden ver.`,
   ].join('\n');
 }

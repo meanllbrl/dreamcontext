@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeTelegram, textUpdate } from '../helpers/fake-telegram.js';
 import { CFG_ACCESS, CFG_REFRESH, FakeSlack } from '../helpers/fake-slack.js';
+import { zipOf } from '../helpers/zip.js';
 import { TelegramHub } from '../../src/server/telegram/hub.js';
 import { wireTelegramRooms, type RoomRunner } from '../../src/server/telegram/room-agent.js';
 import { SLACK_NOTICES, SlackHubs } from '../../src/server/slack/hub.js';
@@ -410,6 +411,20 @@ describe('a Slack room request is Slack\'s own (slack-oda-gorunum)', () => {
     expect(sent[0]).not.toContain('izni yok');
     expect(sent[0]).toMatch(/super room file [a-z0-9]{10} <F…>/);
     expect(slack.posts().some((p) => p.text.startsWith('Bu mesajdaki dosyaları açamadım'))).toBe(false);
+  });
+
+  it('a zip shared in Slack is saved as a .zip with its own bytes', async () => {
+    await install('super', 'acme Super');
+    const sent = superListens();
+    const zip = zipOf(['a.txt']);
+    const f = { ...file('F0ZIP1', 'kaynak.zip', 'application/zip'), size: zip.length };
+    slack.fileBytes[f.url_private_download] = zip;
+    slack.fileType[f.url_private_download] = 'application/zip';
+    await slack.say(CH, msg('U0DENIZ', '<@U0BOTA> bunu aç', ts(1), { files: [f] }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    const path = /\/[^\s]*agent-drops\/slack-[^\s]+\.zip/.exec(sent[0])?.[0];
+    expect(path).toBeTruthy();
+    expect(readFileSync(path!)).toEqual(zip);
   });
 
   it('a deleted file says so, never a missing permission', async () => {

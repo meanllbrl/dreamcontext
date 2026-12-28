@@ -2,6 +2,13 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.38] - 2026-12-28
+
+Local build: agents can send a zip to Slack and Telegram. (0.50.37 is another local build, not part of this one.)
+
+- **A zip goes where a picture or a PDF goes:** a Slack channel, a Telegram group, a routine's result, a draft card, and as a file in your own Telegram chat.
+- **A zip that holds a private file stays on the Mac.** A key or password file, `.git` or a closed brain folder in it stops the send, and the refusal names that file. Only the file names are read; nothing is unpacked.
+
 ## [0.50.36] - 2026-12-27
 
 Local build: memory searches on your message, not on the text the app adds to it.

@@ -339,7 +339,7 @@ export function buildPreamble(
     // path outside the brain and a run left to guess writes to /tmp or the project root.
     ' Attach up to 4 brain-relative paths with --file: an .excalidraw.md draws as a live board, ' +
     'images show inline, .mp4/.webm/.mov video and .mp3/.m4a/.wav audio play inline, a .pdf ' +
-    'opens in the viewer, markdown in a reader. Save anything you attach NEXT TO your document ' +
+    'opens in the viewer, markdown in a reader, a .zip goes as a file. Save anything you attach NEXT TO your document ' +
     `(${scope ? `automations/output/${scope.self}/` : attachmentDirHint(outputPath)}, ` +
     'brain-relative). Also up to 6 key=value rows with --kv — --kv ' +
     'is for numbers, not prose.' +

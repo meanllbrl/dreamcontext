@@ -310,8 +310,8 @@ const IMAGE_OR_CODE = /`[^`\n]+`|(!?)\[([^\]\n]*)\]\((?:<([^>\n]+)>|((?:[^()\s]|
 
 export interface MarkdownImage { alt: string; src: string; web: boolean; /** A plain `[name](path)` link, not `![alt](path)`. */ link?: boolean }
 
-/** A plain link to a local file that reaches the phone as the file: a picture, a video or a PDF. */
-const SENDABLE_LINK = /\.(png|jpe?g|gif|webp|mp4|m4v|mov|webm|pdf)$/i;
+/** A plain link to a local file that reaches the phone as the file: a picture, a video, a PDF or a zip. */
+const SENDABLE_LINK = /\.(png|jpe?g|gif|webp|mp4|m4v|mov|webm|pdf|zip)$/i;
 
 const isWebSrc = (src: string): boolean => /^https?:\/\//i.test(src);
 function localSrc(src: string): string {
@@ -348,7 +348,7 @@ export function markdownImages(md: string): MarkdownImage[] {
       if (!raw) continue;
       const web = isWebSrc(raw);
       const link = m[1] !== '!';
-      // A plain link counts only when it points at a local picture, video or PDF.
+      // A plain link counts only when it points at a local picture, video, PDF or zip.
       if (link && (web || !SENDABLE_LINK.test(localSrc(raw)))) continue;
       found.push({ alt: m[2].trim(), src: web ? raw : localSrc(raw), web, ...(link ? { link: true } : {}) });
     }
@@ -358,13 +358,13 @@ export function markdownImages(md: string): MarkdownImage[] {
 }
 
 const FILE_LINK_OR_CODE = /`[^`\n]+`|(^|[^!])\[([^\]\n]+)\]\((?:<([^>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))(?:\s+"[^"\n]*")?\)/g;
-const DOC_FILE = /\.pdf$/i;
-/** A line that is only a local PDF link (in a list item or not): in `'hub'` mode the hub sends the
+const DOC_FILE = /\.(pdf|zip)$/i;
+/** A line that is only a local PDF or zip link (in a list item or not): in `'hub'` mode the hub sends the
  *  file itself, so the line goes. */
 const DOC_LINE = /^\s*(?:[-*+]\s+)?\[[^\]\n]+\]\((?:<[^>\n]+>|[^()\s]+)(?:\s+"[^"\n]*")?\)\s*$/;
 
 /**
- * The files a text links (`[label](path.pdf)`), local ones only, outside code fences and code
+ * The files a text links (`[label](path.pdf)`, a zip too), local ones only, outside code fences and code
  * spans, in order. The hub sends each as a document after the text (`blocks.ts`); owner
  * 2026-11-21: a PDF the Super linked reached his phone as its label, a file he could not open.
  */
@@ -403,7 +403,7 @@ function picturesOut(md: string, mode: 'mac' | 'hub', lang: RoomLang): string {
       const raw = (a ?? b ?? '').trim();
       if (!raw) return m;
       if (bang !== '!') {
-        // A plain link to a local picture, video or PDF: in 'hub' mode the hub sends the file, the
+        // A plain link to a local picture, video, PDF or zip: in 'hub' mode the hub sends the file, the
         // text keeps its name (never the raw path). Every other link stays as written.
         if (mode !== 'hub' || isWebSrc(raw) || !SENDABLE_LINK.test(localSrc(raw))) return m;
         touched = true;
