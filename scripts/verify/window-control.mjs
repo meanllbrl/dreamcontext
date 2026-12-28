@@ -104,7 +104,10 @@ async function turn(text) {
     steps.push(win('close', c));
     appendFileSync(${JSON.stringify(join(SCRATCH, 'reports.ndjson'))}, JSON.stringify({ parked: true, self, c, e, steps }) + '\\n');
     await sleep(4000);
-    report = { onHis: true, steps: [win('split', '--tab', e)] };
+    appendFileSync(${JSON.stringify(join(SCRATCH, 'reports.ndjson'))}, JSON.stringify({ onHis: true, steps: [win('split', '--tab', e)] }) + '\\n');
+    // Then it undoes that split, naming HIS chat: its own leaves, his stays.
+    await sleep(6000);
+    report = { offHis: true, steps: [win('join', '--tab', e, '--into', self)] };
   } else if (text.includes('GO-STATE')) {
     report = { steps: [win('state')] };
   }
@@ -271,6 +274,8 @@ async function run(chromium, base, report) {
   const his = await page.evaluate(() => document.querySelector('.agent-pane.active .agent-pane-slot[data-pane]')?.dataset.pane);
   ok('asked for the chat he looks at, the agent comes beside it', await until(async () => (await echoes()).some((x) => x?.onHis) && (await vis('.agent-pane').count()) === 2, 20000), JSON.stringify(await screen()));
   ok('and he stays in his own chat', !!his && (await page.evaluate(() => document.querySelector('.agent-pane.active .agent-pane-slot[data-pane]')?.dataset.pane)) === his, his);
+  ok('undone by the agent, its own chat leaves and he stays in his', await until(async () => (await echoes()).some((x) => x?.offHis) && (await vis('.agent-pane').count()) === 1 && (await vis(ROW).count()) === 2, 20000)
+    && (await page.evaluate(() => document.querySelector('.agent-pane .agent-pane-slot[data-pane]')?.dataset.pane)) === his, JSON.stringify({ ...(await screen()), off: (await echoes()).find((x) => x?.offHis) }));
   await page.keyboard.press('Meta+w');
   ok('Cmd+W ends the chat he looks at, and the other one is shown', await until(async () => (await vis(ROW).count()) === 1 && (await vis('.agent-pane').count()) === 1 && (await vis('.chat-cmp-input').count()) === 1), JSON.stringify(await screen()));
 
@@ -303,8 +308,8 @@ async function run(chromium, base, report) {
   await firstInput.click();
   await firstInput.fill('GO-STATE');
   await page.keyboard.press('Enter');
-  ok('the respawned chat answers GO-STATE', await until(async () => (await echoes()).some((e) => !e?.onHis && e?.steps?.length === 1), 30000));
-  const after = (await echoes()).filter((e) => !e?.onHis && e?.steps?.length === 1).pop();
+  ok('the respawned chat answers GO-STATE', await until(async () => (await echoes()).some((e) => !e?.onHis && !e?.offHis && e?.steps?.length === 1), 30000));
+  const after = (await echoes()).filter((e) => !e?.onHis && !e?.offHis && e?.steps?.length === 1).pop();
   const selfAfter = after?.steps?.[0]?.json?.panes?.flatMap((p) => p.tabs).find((t) => t.self);
   ok('the calling chat is now in Develop, same conversation', selfAfter?.mode === 'develop' && selfAfter?.tab === r?.self, JSON.stringify(selfAfter));
 

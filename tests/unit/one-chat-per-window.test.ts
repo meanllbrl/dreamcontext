@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  adoptTabs, besideParked, neighbourOf, parkedHomes, reuseWindow, standAloneParked, initialWindows, oneChatPerPane, openBeside, ownerWindowName, panelOwner, restoreWindows, savePlacement, standAlone, kinKey, type WinPane, type WindowsState,
+  adoptTabs, besideParked, neighbourOf, parkedHomes, reuseWindow, standAloneParked, initialWindows, oneChatPerPane, openBeside, ownerWindowName, panelOwner, restoreWindows, savePlacement, standAlone, kinKey, leavesOnJoin, type WinPane, type WindowsState,
 } from '../../dashboard/src/components/sleepy/chatWindows.js';
 import { buildDrawerRows } from '../../dashboard/src/components/layout/newshell/drawerModel.js';
 import { runWindowVerb, windowState, type WindowVerbDeps } from '../../dashboard/src/components/sleepy/windowVerbs.js';
@@ -87,6 +87,11 @@ describe('windows that are not on screen', () => {
     expect(kinKey(out, out.list[2].id)).toBe('w1');
     expect([...parkedHomes(out).keys()].sort()).toEqual(['c-a', 'c-b']);
     expect(standAloneParked(out, 'c-b', 'Window {n}', mint())).toBeNull();
+  });
+  it('undoing a split on screen: the chat he is in stays, whichever one was named', () => {
+    const panes = [pane('p', ['a']), pane('q', ['b'])];
+    expect(leavesOnJoin(panes, 'p', 's-a', 's-b')).toBe('s-b');
+    expect(leavesOnJoin(panes, 'p', 's-b', 's-a')).toBe('s-b');
   });
   it('a reused window is no kin of the chats that came out of it', () => {
     const s = parked();

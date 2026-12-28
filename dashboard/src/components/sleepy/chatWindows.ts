@@ -646,6 +646,11 @@ export function standAlone(state: WindowsState, live: LivePanes, tabs: readonly 
   return { state: { ...state, list }, panes, activePaneId: panes.some((p) => p.id === live.activePaneId) ? live.activePaneId : panes[0].id };
 }
 
+/** Undoing a split on screen: which of the two chats leaves. Never the one the owner is in. */
+export function leavesOnJoin(panes: readonly WinPane[], activePaneId: string, sid: string, into: string): string {
+  return panes.find((p) => p.id === activePaneId)?.active === sid ? into : sid;
+}
+
 /**
  * Which chat's right panel the window shows. One chat: its own. Side by side there is ONE panel:
  * the chat in use, or, while that one has nothing to show, the one already up, so a click between

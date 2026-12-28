@@ -146,7 +146,7 @@ import { lostMirrorStep, mirrorWakeOf, setMirrorWake, wakeSuperOnMac } from './s
 import { RECONNECT_CHIP_DELAY_MS, macAnswers } from './chat/reconnectChip';
 import {
   addWindow, adoptWindowOrder, cleanWindowName, dropWindow, freshenWindow, freshWindowName, historyPickPlan, landsOnSuper, moveWindow, renameWindow, initialWindows, joinInto, neighbourOf, parkedHomes, placeTab, pruneParked,
-  adoptTabs, besideParked, kinKey, oneChatPerPane, openBeside, ownerWindowName, panelOwner, reuseWindow, standAlone, standAloneParked,
+  adoptTabs, besideParked, kinKey, leavesOnJoin, oneChatPerPane, openBeside, ownerWindowName, panelOwner, reuseWindow, standAlone, standAloneParked,
   restoreWindows, rowsByWindow, savePlacement, splitOut, switchWindow, syncMinimized, unparkPanes, updateParked, windowOfTab,
   DEFAULT_WINDOW_ID, DEFAULT_WINDOW_NAME, TAB_CAP,
   type RestoredTab, type SavedWindowMeta, type WindowFact, type WindowsState, type WinPane,
@@ -4294,16 +4294,22 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       if (home) setChatWindows((prev) => updateParked(prev, home, (ps) => ({ panes: splitOut(ps, keyOf(sid), nextPaneId()) })));
       else dropToZone(paneId, 'right', sid);
     },
-    join: (sid, paneId) => {
-      // One chat per window: out of side by side, into a window of its own.
+    join: (sid, paneId, intoSid) => {
+      // One chat per window: out of side by side, into a window of its own. On screen the chat the
+      // owner is in stays and the other one leaves; a caller in the background leaves his screen be.
       if (windowed) {
-        if (windowOfTab(chatWindowsRef.current, keyOf(sid)) === chatWindowsRef.current.activeId) { standAloneNow(sid); return; }
+        if (windowOfTab(chatWindowsRef.current, keyOf(sid)) === chatWindowsRef.current.activeId) {
+          if (!isSuperCaller && parkedHomes(chatWindowsRef.current).has(selfKey)) return false;
+          standAloneNow(leavesOnJoin(panesRef.current, activePaneIdRef.current, sid, intoSid));
+          return true;
+        }
         const next = standAloneParked(chatWindowsRef.current, keyOf(sid), tRef.current('shell.windows.newName'), nextPaneId);
         if (next) putParked(next);
-        return;
+        return true;
       }
       if (home) setChatWindows((prev) => updateParked(prev, home, (ps) => ({ panes: joinInto(ps, keyOf(sid), paneId) })));
       else combineIntoPane(sid, paneId);
+      return true;
     },
     // Focus shows the tab, so its window comes forward.
     focus: (sid, paneId) => { if (home) showWindow(home); if (apart(sid)) revealTab(sid); setExpanded(true); selectTab(paneId, sid); },

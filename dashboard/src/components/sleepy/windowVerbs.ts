@@ -49,7 +49,8 @@ export interface WindowVerbDeps {
   /** The new tab's id, or '' when the project is at its 40-tab ceiling (nothing started). */
   openNew: (o: { prompt: string; mode: ChatMode; model: string; effort: string; split: boolean; terminal: boolean }) => Promise<string>;
   split: (sid: string, paneId: string) => void;
-  join: (sid: string, paneId: string) => void;
+  /** `into` = the other tab. False = refused: the owner has the two on his screen. */
+  join: (sid: string, paneId: string, into: string) => boolean | void;
   focus: (sid: string, paneId: string) => void;
   /** Respawns the chat in the new mode, at its next turn boundary. */
   setMode: (sid: string, mode: ChatMode) => 'now' | 'after-turn';
@@ -144,10 +145,10 @@ export async function runWindowVerb(deps: WindowVerbDeps, verb: string, args: Re
     // stack it in.
     if (deps.sideBySide) {
       if (!deps.sideBySide(t.sid, into.sid)) return { ok: true, result: { tab: t.tab, unchanged: 'each chat has a window of its own' } };
-      deps.join(t.sid, target.id);
+      if (deps.join(t.sid, target.id, into.sid) === false) return { ok: true, result: { tab: t.tab, unchanged: 'the owner has them side by side on screen' } };
       return { ok: true, result: { tab: t.tab, placed: 'own window' } };
     }
-    deps.join(t.sid, target.id);
+    deps.join(t.sid, target.id, into.sid);
     return { ok: true, result: { tab: t.tab, joined: into.tab } };
   }
   if (verb === 'focus') {
