@@ -250,10 +250,11 @@ async function run(chromium, base, report) {
   console.log('\n── an agent in the background arranges its own window, never the owner\'s screen');
   const wins = (sel) => page.evaluate((q) => [...document.querySelectorAll(q)].filter((e) => e.offsetWidth).map((e) => e.dataset.windowId), sel);
   const screen = async () => ({ panes: await vis('.agent-pane').count(), lit: await wins(`${ROW}.is-sel`) });
+  // A chat's row stands right under the one that opened it: caller, owner-looks (newer), helper-chat.
   await say('GO-PARKED');
   ok('it opened two chats', await until(async () => (await echoes()).some((x) => x?.parkedReady), 30000));
-  ok('the owner opens one of them', await until(async () => { if ((await vis(ROW).count()) !== 3) return false; await vis(ROW).nth(2).click(); const s = await screen(); return s.panes === 1 && s.lit.length === 1; }, 4500), JSON.stringify(await screen()));
-  const [, helperWin, ownerWin] = await wins(ROW);
+  ok('the owner opens one of them', await until(async () => { if ((await vis(ROW).count()) !== 3) return false; const w = (await wins(ROW))[1]; await vis(ROW).nth(1).click(); const s = await screen(); return s.panes === 1 && s.lit.join() === w; }, 4500), JSON.stringify({ ...(await screen()), rows: await vis(ROW).allInnerTexts() }));
+  const [, ownerWin, helperWin] = await wins(ROW);
   const moved = [];
   const parkedDone = await until(async () => {
     const s = await screen();

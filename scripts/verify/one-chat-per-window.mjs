@@ -282,6 +282,8 @@ try {
   await page.keyboard.press('Enter');
   check('the terminal takes what he types', await until(async () => (await page.evaluate(() => [...document.querySelectorAll('.xterm-rows')].filter((e) => e.offsetWidth).map((e) => e.innerText).join())).split('hello').length > 2, 5000), await page.evaluate(() => [...document.querySelectorAll('.xterm')].map((e) => [e.offsetWidth, e.className, (e.innerText || '').slice(0, 200), document.activeElement?.className])));
   await shot('4-terminal');
+  // Output still counts as work for a moment, and closing a row at work asks first.
+  await page.waitForTimeout(6000);
   const at = (await rows()).findIndex((r) => r.shell);
   await row(at).hover();
   await vis('[data-testid="drawer-window-close"]').nth(at).click();
