@@ -28,7 +28,7 @@ export interface ChatWindow {
   /** The parked window's focused pane id. */
   activePaneId: string;
   /** The window this one's chat came out of (`oneChatPerPane`): an agent's `window` verbs still
-   *  reach the chats that were tabs beside it. This run only, never saved. */
+   *  reach the chats that were tabs beside it. Saved with the window, so a reload keeps the reach. */
   kin?: string;
 }
 
@@ -210,6 +210,16 @@ export function freshenWindow(state: WindowsState, id: string, template: string)
   return w.name === name ? state : { ...state, list: state.list.map((x) => (x.id === id ? { ...x, name } : x)) };
 }
 
+/** An empty window takes a NEW chat: a clean name, and no tie to the chats that came out of the one
+ *  it held before (an agent would otherwise reach a chat the owner just started). */
+export function reuseWindow(state: WindowsState, id: string, template: string, now = Date.now()): WindowsState {
+  if (!state.list.some((w) => w.id === id)) return state;
+  const taken = state.list.flatMap((w) => [{ id: w.id }, ...(w.kin ? [{ id: w.kin }] : [])]);
+  const kin = newWindowId(taken, now);
+  const s = freshenWindow(state, id, template);
+  return { ...s, list: s.list.map((w) => (w.id === id ? { ...w, kin } : w)) };
+}
+
 export function renameWindow(state: WindowsState, id: string, raw: string): WindowsState {
   const name = cleanWindowName(raw);
   if (!name) return state;
@@ -253,11 +263,13 @@ export function landsOnSuper(chatsLeft: number, superEnabled: boolean): boolean 
   return chatsLeft === 0 && superEnabled;
 }
 
-/** The window to show when `id` closes: the one after it, else the one before. */
-export function neighbourOf(state: WindowsState, id: string): string | null {
+/** The window to show when `id` closes: the next one that holds a chat, else the nearest before it
+ *  that does (a window can stand empty: a terminal's, after a restart). None does: the adjacent one. */
+export function neighbourOf(state: WindowsState, id: string, holdsChat: (id: string) => boolean = () => true): string | null {
   const i = state.list.findIndex((w) => w.id === id);
   if (i < 0 || state.list.length <= 1) return null;
-  return (state.list[i + 1] ?? state.list[i - 1]).id;
+  const near = [...state.list.slice(i + 1), ...state.list.slice(0, i).reverse()];
+  return (near.find((w) => holdsChat(w.id)) ?? near[0]).id;
 }
 
 /** Parked conversations that no longer have a tab are dropped; an emptied pane goes with them. */
@@ -336,6 +348,8 @@ export interface SavedWindowMeta {
   name: string;
   /** Surface-wide index of the window's focused pane. */
   activePane?: number;
+  /** {@link ChatWindow.kin}. */
+  kin?: string;
 }
 
 export interface TabPlacement {
@@ -371,7 +385,7 @@ export function savePlacement(
       }
       index++;
     }
-    windows.push({ id: w.id, name: w.name, ...(winActive !== undefined ? { activePane: winActive } : {}) });
+    windows.push({ id: w.id, name: w.name, ...(winActive !== undefined ? { activePane: winActive } : {}), ...(w.kin ? { kin: w.kin } : {}) });
   }
   for (const t of tabs) if (!placement.has(t.id)) placement.set(t.id, { window: windowOfTab(state, t.claudeId) });
   return { placement, windows, ...(activePane !== undefined ? { activePane } : {}) };
@@ -414,7 +428,8 @@ export function restoreWindows(
     byPane.set(idx, [...(byPane.get(idx) ?? []), t]);
     groups.set(win, byPane);
   }
-  let selected = metas[0].id;
+  // With no saved focus to follow (a terminal had it), a window that holds a chat comes up.
+  let selected = (metas.find((m) => groups.has(m.id)) ?? metas[0]).id;
   const built = metas.map((m) => {
     const ordered = [...(groups.get(m.id) ?? new Map<number, RestoredTab[]>()).entries()].sort((a, b) => a[0] - b[0]);
     // Behind the window's first pane's tabs, or a pane of their own (-1 matches no saved focus).
@@ -432,12 +447,33 @@ export function restoreWindows(
   const live = built.find((b) => b.meta.id === selected)!;
   return {
     state: {
-      list: built.map((b) => ({ id: b.meta.id, name: b.meta.name, panes: b.meta.id === selected ? [] : toKeys(b.panes), activePaneId: b.meta.id === selected ? '' : b.focus })),
+      list: built.map((b) => ({ id: b.meta.id, name: b.meta.name, panes: b.meta.id === selected ? [] : toKeys(b.panes), activePaneId: b.meta.id === selected ? '' : b.focus, ...(b.meta.kin ? { kin: b.meta.kin } : {}) })),
       activeId: selected,
     },
     live: live.panes,
     activePaneId: live.focus,
   };
+}
+
+/**
+ * Chats another app window of the project opened (a re-read of the roster): each lands in the window
+ * it was saved in, parked, so it gets its row and nothing moves on screen. One saved in the window
+ * on screen here stands in a window of its own. Its own windows keep everything they hold.
+ */
+export function adoptTabs(state: WindowsState, saved: readonly SavedWindowMeta[] | undefined, tabs: readonly RestoredTab[], template: string, mintPaneId: () => string, now = Date.now()): WindowsState {
+  if (!tabs.length) return state;
+  const r = restoreWindows(saved, tabs, undefined, mintPaneId);
+  const list = [...state.list];
+  for (const w of r.state.list) {
+    const panes = w.id === r.state.activeId ? parkPanes(r.live, tabs) : w.panes;
+    if (!panes.length) continue;
+    const at = list.findIndex((x) => x.id === w.id);
+    if (at < 0) list.push({ ...w, panes, activePaneId: panes[0].id });
+    else if (w.id !== state.activeId) list[at] = { ...list[at], panes: [...list[at].panes, ...panes], activePaneId: list[at].activePaneId || panes[0].id };
+    else list.splice(at + 1, 0, { id: newWindowId(list, now), name: freshWindowName(list, template), panes, activePaneId: panes[0].id, kin: kinKey(state, w.id) });
+  }
+  const next = { ...state, list };
+  return saved ? adoptWindowOrder(next, saved) : next;
 }
 
 /** What a window row in the drawer shows: its name and the rollup of its own tabs. */
@@ -549,15 +585,46 @@ function bringLive(state: WindowsState, tabs: readonly WinTab[]): { state: Windo
   };
 }
 
+/** The windows once a chat left the parked one it was in. That window goes with it, unless it still
+ *  holds something. `keep` = never dropped (the one the chat is about to enter). */
+function takeOut(state: WindowsState, claudeId: string, keep: string): ChatWindow[] {
+  return state.list
+    .map((w) => (w.id === state.activeId || !w.panes.some((p) => p.tabs.includes(claudeId)) ? w
+      : { ...w, panes: w.panes.map((p) => without(p, claudeId)).filter((p) => p.tabs.length > 0) }))
+    .filter((w, i) => w === state.list[i] || w.id === keep || w.panes.length > 0 || Object.values(state.minimized ?? {}).includes(w.id));
+}
+
+/** {@link openBeside} for a window that is NOT on screen (an agent working in the background): the
+ *  chat joins it there and the owner's screen does not move. Null when the chat is on his screen
+ *  (it is never taken off it), or is in that window already. */
+export function besideParked(state: WindowsState, windowId: string, claudeId: string, mintPaneId: () => string): WindowsState | null {
+  if (windowId === state.activeId || !state.list.some((w) => w.id === windowId)) return null;
+  const from = state.list.find((w) => w.id !== state.activeId && w.panes.some((p) => p.tabs.includes(claudeId)));
+  if (!from || from.id === windowId) return null;
+  const list = takeOut(state, claudeId, windowId);
+  return { ...state, list: list.map((w) => (w.id === windowId ? { ...w, ...placeTab(w.panes, w.activePaneId, claudeId, true, mintPaneId()) } : w)) };
+}
+
+/** {@link standAlone} for two chats side by side in a window that is not on screen. */
+export function standAloneParked(state: WindowsState, claudeId: string, template: string, mintPaneId: () => string, now = Date.now()): WindowsState | null {
+  const at = state.list.findIndex((w) => w.id !== state.activeId && w.panes.some((p) => p.tabs.includes(claudeId)));
+  if (at < 0) return null;
+  const w = state.list[at];
+  const panes = w.panes.map((p) => without(p, claudeId)).filter((p) => p.tabs.length > 0);
+  if (!panes.length) return null;
+  const pid = mintPaneId();
+  const list = [...state.list];
+  list.splice(at, 1, { ...w, panes, activePaneId: panes.some((p) => p.id === w.activePaneId) ? w.activePaneId : panes[0].id },
+    { id: newWindowId(state.list, now), name: freshWindowName(state.list, template), panes: [{ id: pid, tabs: [claudeId], active: claudeId }], activePaneId: pid, kin: kinKey(state, w.id) });
+  return { ...state, list };
+}
+
 /** "Open beside": a chat leaves its own window and stands right of the one on screen. Null when it
  *  is already there, or nothing is on screen to stand beside. */
 export function openBeside(state: WindowsState, live: LivePanes, tabs: readonly WinTab[], claudeId: string, mintPaneId: () => string): { state: WindowsState; panes: WinPane[]; activePaneId: string } | null {
   const sid = tabs.find((t) => t.claudeId === claudeId)?.id;
   if (!sid || !live.panes.length || live.panes.some((p) => p.tabs.includes(sid))) return null;
-  const list = state.list
-    .map((w) => (w.id === state.activeId ? w : { ...w, panes: w.panes.map((p) => without(p, claudeId)).filter((p) => p.tabs.length > 0) }))
-    // The window it left goes with it, unless it still holds something.
-    .filter((w) => w.id === state.activeId || w.panes.length > 0 || Object.values(state.minimized ?? {}).includes(w.id));
+  const list = takeOut(state, claudeId, state.activeId);
   const pid = mintPaneId();
   const at = live.panes.findIndex((p) => p.id === live.activePaneId);
   const panes = [...live.panes];

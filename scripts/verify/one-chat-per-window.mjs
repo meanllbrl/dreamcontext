@@ -14,7 +14,7 @@
  *   4. "Stop side by side" gives the chat its own row's window back; nothing ends.
  *   5. Cmd+D opens a new chat beside. A terminal opens from the project's menu, as its own row.
  *   6. Rename names the chat; the row's close ends that chat only; Cmd+W shows the neighbour.
- *   7. A reload brings the same rows back.
+ *   7. A reload brings the same rows back; a terminal's left-over window never comes up empty.
  * FAILURE POLICY: collect, don't fail fast. Exit 0 iff all checks pass.
  */
 
@@ -291,6 +291,22 @@ try {
   await page.waitForTimeout(1500);
   await page.reload({ waitUntil: 'domcontentloaded' });
   check('a reload brings the same rows back', await until(async () => JSON.stringify((await rows()).map((r) => r.name)) === JSON.stringify(before), 20000), { before, after: await rows() });
+
+  // A terminal is never kept: its window comes back empty between the two chats, and must not come up.
+  await row(0).click();
+  await until(async () => (await rows())[0].sel);
+  await vis('[data-testid="drawer-project-row"]').first().click({ button: 'right' });
+  await page.locator('[data-testid="drawer-project-terminal"]').click();
+  check('a terminal between the two chats', await until(async () => (await rows()).map((r) => r.shell).join() === 'false,true,false'), await rows());
+  await row(0).click();
+  await page.waitForTimeout(1500);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  check('after a restart the two chats are there, one on screen', await until(async () => (await rows()).length === 2 && (await rows()).filter((r) => r.sel).length === 1 && (await vis('.agent-pane').count()) === 1, 20000), await rows());
+  await row(0).click();
+  await until(async () => (await rows())[0].sel);
+  await page.waitForTimeout(1500);
+  await page.keyboard.press('Meta+w');
+  check('Cmd+W on the first shows the other chat, not an empty window', await until(async () => { const r = await rows(); return r.length === 1 && r[0].name === 'Checkout page' && r[0].sel && (await vis('.agent-pane').count()) === 1; }), { rows: await rows(), panes: await vis('.agent-pane').count() });
   check('no page error', errors.length === 0, errors);
 } catch (e) {
   check('the run reached its end', false, String(e.message).slice(0, 400));

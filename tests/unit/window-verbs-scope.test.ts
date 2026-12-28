@@ -74,8 +74,14 @@ describe('window verbs scoped to the caller\'s window', () => {
     expect(deps).toContain('panes: parkedWin ? unparkPanes(parkedWin.panes, sessionList) : panes,');
     expect(deps).toContain('tabs: windowTabsFor(sessionList.filter(inScope)');
     // A parked caller's moves change its parked window; the shown window is never touched.
-    expect(deps).toMatch(/return;\s+\}\s+if \(home\) setChatWindows\(\(prev\) => updateParked\(prev, home,/);
-    expect(deps).toMatch(/join: \(sid, paneId\) => \{\s+if \(home\) setChatWindows\(\(prev\) => updateParked\(prev, home,/);
+    const split = deps.slice(deps.indexOf('split: (sid, paneId) => {'), deps.indexOf('join: (sid, paneId) => {'));
+    const join = deps.slice(deps.indexOf('join: (sid, paneId) => {'), deps.indexOf('focus: (sid, paneId) =>'));
+    expect(split).toMatch(/if \(home\) setChatWindows\(\(prev\) => updateParked\(prev, home,/);
+    expect(join).toMatch(/if \(home\) setChatWindows\(\(prev\) => updateParked\(prev, home,/);
+    for (const body of [split, join]) expect(body).not.toMatch(/showWindow|revealTab/);
+    // A parked caller's window is settled before the branch that touches the shown one.
+    expect(split.indexOf('besideParked(')).toBeGreaterThan(-1);
+    expect(split.indexOf('besideParked(')).toBeLessThan(split.indexOf('openBeside('));
     expect(deps).toMatch(/if \(home && chatWindowsRef\.current\.activeId !== home\) \{\s+setChatWindows\(\(prev\) => updateParked\(prev, home, \(ps, ap\) => placeTab\(/);
     // Focus shows the tab, so its window comes forward first.
     expect(deps).toContain('focus: (sid, paneId) => { if (home) showWindow(home);');

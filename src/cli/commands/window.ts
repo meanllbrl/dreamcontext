@@ -89,7 +89,7 @@ export function registerWindowCommand(program: Command): void {
     .action((o: { tab?: string }) => run('split', { tab: o.tab }));
 
   w.command('join')
-    .description('Move a tab into another tab\'s pane, undoing a split (default: this chat)')
+    .description('Undo a split (default: this chat): in the desktop shell the chat gets its own window back, elsewhere it moves into the other tab\'s pane')
     .requiredOption('--into <id>', 'A tab in the pane to join')
     .option('--tab <id>', 'The tab to move')
     .action((o: { tab?: string; into: string }) => run('join', { tab: o.tab, into: o.into }));

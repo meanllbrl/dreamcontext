@@ -182,12 +182,29 @@ describe('the intents', () => {
     const src = read('dashboard/src/components/sleepy/AgentSurface.tsx');
     const body = src.slice(src.indexOf('const closeChatRow = useCallback'), src.indexOf('const openChatTab = useCallback'));
     // The state the row shows decides: sub-agents at work and a starting chat ask too.
-    expect(body).toMatch(/deriveSessionStatus\(\{[^}]*agentsWorking: agentsWorkingOf\(live\)/);
-    expect(body).toMatch(/shown === 'working' \|\| shown === 'asking' \|\| shown === 'starting'/);
+    const atWork = src.slice(src.indexOf('const stillAtWork = useCallback'), src.indexOf('const closeChatWindow = useCallback('));
+    expect(atWork).toMatch(/deriveSessionStatus\(\{[^}]*agentsWorking: agentsWorkingOf\(live\)/);
+    expect(atWork).toMatch(/shown === 'working' \|\| shown === 'asking' \|\| shown === 'starting'/);
+    expect(body).toMatch(/if \(stillAtWork\(meta\)\) \{/);
+    // The whole window's close reads the same state, and one chat's close ends that chat alone.
+    const windowClose = src.slice(src.indexOf('const closeChatWindow = useCallback('), src.indexOf('const endOne = useCallback('));
+    expect(windowClose).toContain('filter(stillAtWork)');
+    const one = src.slice(src.indexOf('const endOne = useCallback('), src.indexOf('const closeChatRow = useCallback'));
+    expect(one).not.toMatch(/for \(const|closeChatWindow\(/);
+    expect(one).toContain('closeSessionById(sid)');
+    // An agent's close leaves no empty window behind either; ⌘W reads the panes that are drawn.
+    expect(src).toContain('close: (sid) => endOne(sid),');
+    // Every close of a chat in a window goes that way: the Assistant's, a tab's and a pane's own.
+    expect(src.match(/onClose=\{endOne\}/g)).toHaveLength(2);
+    expect(src).not.toContain('onClose={closeSessionById}');
+    const assistant = src.slice(src.indexOf('closeChat: (claudeId) => {'), src.indexOf('// ── Bottom strip'));
+    expect(assistant).toContain('endOne(entry.id)');
+    expect(assistant).not.toContain('closeSessionById(');
+    expect(src).toMatch(/shownPanesRef\.current\.find\(\(p\) => p\.id === at\)\?\.active \|\| focusedSessionId/);
     expect(body).toMatch(/await confirmAction\(/);
     expect(body).not.toMatch(/window\.confirm|[^.]confirm\(/);
     expect(body.indexOf('markClosed(')).toBeGreaterThan(-1);
-    expect(body.indexOf('markClosed(')).toBeLessThan(body.indexOf('closeSessionById(id)'));
+    expect(body.indexOf('markClosed(')).toBeLessThan(body.indexOf('endOne(id)'));
     // A close returns before anything expands or moves.
     const run = src.slice(src.indexOf('runDrawerIntentRef.current = (intent) =>'));
     expect(run.indexOf("intent.kind === 'close-chat'")).toBeLessThan(run.indexOf('setExpanded(true)'));

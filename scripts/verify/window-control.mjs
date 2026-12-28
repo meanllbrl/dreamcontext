@@ -89,6 +89,22 @@ async function turn(text) {
     await sleep(800);
     steps.push(win('state'));
     report = { own: true, steps };
+  } else if (text.includes('GO-PARKED')) {
+    // The caller works in the background while the owner looks at the chat "owner-looks": what it
+    // arranges happens in its own window, and never on his screen.
+    const self = win('state').json?.panes?.flatMap((p) => p.tabs).find((t) => t.self)?.tab || 'none';
+    const c = win('new', '--prompt', 'helper-chat').json?.tab || 'none';
+    const e = win('new', '--prompt', 'owner-looks').json?.tab || 'none';
+    appendFileSync(${JSON.stringify(join(SCRATCH, 'reports.ndjson'))}, JSON.stringify({ parkedReady: true, steps: [] }) + '\\n');
+    await sleep(5000);
+    const steps = [win('split', '--tab', c), win('state')];
+    await sleep(2500);
+    steps.push(win('join', '--tab', c, '--into', self), win('join', '--tab', c, '--into', self), win('state'));
+    await sleep(2500);
+    steps.push(win('close', c));
+    appendFileSync(${JSON.stringify(join(SCRATCH, 'reports.ndjson'))}, JSON.stringify({ parked: true, self, c, e, steps }) + '\\n');
+    await sleep(4000);
+    report = { onHis: true, steps: [win('split', '--tab', e)] };
   } else if (text.includes('GO-STATE')) {
     report = { steps: [win('state')] };
   }
@@ -228,11 +244,41 @@ async function run(chromium, base, report) {
   }
   ok('the window is back to one pane and one row', await until(async () => (await vis('.agent-pane').count()) === 1 && (await vis(ROW).count()) === 1), `panes=${await vis('.agent-pane').count()} rows=${await vis(ROW).count()}`);
 
+  console.log('\n── an agent in the background arranges its own window, never the owner\'s screen');
+  const wins = (sel) => page.evaluate((q) => [...document.querySelectorAll(q)].filter((e) => e.offsetWidth).map((e) => e.dataset.windowId), sel);
+  const screen = async () => ({ panes: await vis('.agent-pane').count(), lit: await wins(`${ROW}.is-sel`) });
+  await say('GO-PARKED');
+  ok('it opened two chats', await until(async () => (await echoes()).some((x) => x?.parkedReady), 30000));
+  ok('the owner opens one of them', await until(async () => { if ((await vis(ROW).count()) !== 3) return false; await vis(ROW).nth(2).click(); const s = await screen(); return s.panes === 1 && s.lit.length === 1; }, 4500), JSON.stringify(await screen()));
+  const [, helperWin, ownerWin] = await wins(ROW);
+  const moved = [];
+  const parkedDone = await until(async () => {
+    const s = await screen();
+    if (s.panes !== 1 || s.lit.join() !== ownerWin) moved.push(s);
+    return (await echoes()).some((x) => x?.parked);
+  }, 40000);
+  ok('the stand-in ran every verb and answered', parkedDone);
+  ok('his screen never moved meanwhile', moved.length === 0, JSON.stringify(moved.slice(0, 3)));
+  const pk = (await echoes()).find((x) => x?.parked);
+  if (pk) {
+    const [beside, both, apart, again, alone, closed] = pk.steps;
+    const helper = (st) => st.json?.panes?.find((p) => p.tabs.some((t) => t.tab === pk.c));
+    ok('its other chat comes beside it, in its own window', beside.status === 0 && !!helper(both) && !helper(both).ownWindow, both.stdout || beside.stderr);
+    ok('join gives that chat its own window back', apart.json?.placed === 'own window' && helper(alone)?.ownWindow === true, alone.stdout || apart.stderr);
+    ok('a second join changes nothing', !!again.json?.unchanged, again.stdout || again.stderr);
+    ok('close ends it, with its row', closed.status === 0 && await until(async () => (await vis(ROW).count()) === 2 && !(await wins(ROW)).includes(helperWin)), JSON.stringify(await wins(ROW)));
+  }
+  const his = await page.evaluate(() => document.querySelector('.agent-pane.active .agent-pane-slot[data-pane]')?.dataset.pane);
+  ok('asked for the chat he looks at, the agent comes beside it', await until(async () => (await echoes()).some((x) => x?.onHis) && (await vis('.agent-pane').count()) === 2, 20000), JSON.stringify(await screen()));
+  ok('and he stays in his own chat', !!his && (await page.evaluate(() => document.querySelector('.agent-pane.active .agent-pane-slot[data-pane]')?.dataset.pane)) === his, his);
+  await page.keyboard.press('Meta+w');
+  ok('Cmd+W ends the chat he looks at, and the other one is shown', await until(async () => (await vis(ROW).count()) === 1 && (await vis('.agent-pane').count()) === 1 && (await vis('.chat-cmp-input').count()) === 1), JSON.stringify(await screen()));
+
   console.log('\n── the chat\'s own agent drives its window');
   await say('GO-WINDOW');
-  const gotEcho = await until(async () => (await echoes()).some((e) => e?.steps?.length === 7), 40000);
+  const gotEcho = await until(async () => (await echoes()).some((e) => !e?.parked && e?.steps?.length === 7), 40000);
   ok('the stand-in ran every verb and answered', gotEcho);
-  const r = (await echoes()).find((e) => e?.steps?.length === 7);
+  const r = (await echoes()).find((e) => !e?.parked && e?.steps?.length === 7);
   if (r) {
     const [state0, created, state1, model, closeSelf, focus, mode] = r.steps;
     ok('the spawn env carries the window URL and token', r.env.url && r.env.token, JSON.stringify(r.env));
@@ -257,8 +303,8 @@ async function run(chromium, base, report) {
   await firstInput.click();
   await firstInput.fill('GO-STATE');
   await page.keyboard.press('Enter');
-  ok('the respawned chat answers GO-STATE', await until(async () => (await echoes()).some((e) => e?.steps?.length === 1), 30000));
-  const after = (await echoes()).filter((e) => e?.steps?.length === 1).pop();
+  ok('the respawned chat answers GO-STATE', await until(async () => (await echoes()).some((e) => !e?.onHis && e?.steps?.length === 1), 30000));
+  const after = (await echoes()).filter((e) => !e?.onHis && e?.steps?.length === 1).pop();
   const selfAfter = after?.steps?.[0]?.json?.panes?.flatMap((p) => p.tabs).find((t) => t.self);
   ok('the calling chat is now in Develop, same conversation', selfAfter?.mode === 'develop' && selfAfter?.tab === r?.self, JSON.stringify(selfAfter));
 

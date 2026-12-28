@@ -690,7 +690,7 @@ The page an agent shows the owner (a result, a finding, a plan) starts from one 
 | `window state` | Panes left to right; each tab's `tab`, `title`, `kind`, `mode`, `model`, `status` (`idle\|working\|asking\|dormant`), `visible`, and `self` on the caller. |
 | `window new [--prompt "…"] [--mode basic\|plan\|develop] [--model <id>] [--effort <level>] [--split] [--terminal]` | Open a chat. In the desktop shell every chat is a window of its own, a row in the left drawer; `--split` opens it beside the focused chat instead. Returns its `tab`. `--terminal` opens a shell instead of a chat. |
 | `window split [--tab <id>]` | Show a tab beside the current one (side by side), also one you opened that now has its own window (`ownWindow` in `window state`). |
-| `window join --into <id> [--tab <id>]` | Move a tab into another tab's pane (undo a split). |
+| `window join --into <id> [--tab <id>]` | Undo a split. In the desktop shell the chat gets its own window back (no pane holds two chats); elsewhere it moves into the other tab's pane. |
 | `window focus <tab>` | Bring a tab to the front of its pane. |
 | `window mode <basic\|plan\|develop> [--tab <id>]` | Switch a chat's mode: a restart on the same conversation, deferred to the end of the current turn when it is busy (always the case for the caller itself). |
 | `window model <id> [--tab <id>]` / `window effort <level> [--tab <id>]` | Live switch, from the next turn. |

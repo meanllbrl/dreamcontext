@@ -485,6 +485,9 @@ export interface SavedWindow {
   id: string;
   name: string;
   activePane?: number;
+  /** The windows that came out of one another share it: an agent's `window` verbs keep reaching
+   *  the chats it opened after a reload (chatWindows.ts `kinKey`). */
+  kin?: string;
 }
 
 /**
@@ -505,7 +508,7 @@ export function coerceWindows(raw: unknown): SavedWindow[] | undefined {
     seen.add(o.id);
     const name = typeof o.name === 'string' ? o.name.trim().slice(0, MAX_WINDOW_NAME) : '';
     const activePane = coerceActivePane(o.activePane);
-    out.push({ id: o.id, name: name || DEFAULT_WINDOW.name, ...(activePane !== undefined ? { activePane } : {}) });
+    out.push({ id: o.id, name: name || DEFAULT_WINDOW.name, ...(activePane !== undefined ? { activePane } : {}), ...(typeof o.kin === 'string' && WINDOW_ID_RE.test(o.kin) ? { kin: o.kin } : {}) });
   }
   return out;
 }

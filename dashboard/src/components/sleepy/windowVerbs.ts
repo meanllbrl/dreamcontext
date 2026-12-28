@@ -42,6 +42,8 @@ export interface WindowVerbDeps {
    *  each now in a window of its own. */
   kinPanes?: WindowPane[];
   apart?: (sid: string) => boolean;
+  /** Both in one window (side by side). New shell only. */
+  sideBySide?: (a: string, b: string) => boolean;
   activePaneId: string;
   tabs: WindowTab[];
   /** The new tab's id, or '' when the project is at its 40-tab ceiling (nothing started). */
@@ -138,6 +140,13 @@ export async function runWindowVerb(deps: WindowVerbDeps, verb: string, args: Re
     const target = paneOf(deps, into.sid);
     if (!target) return { ok: false, error: 'the --into tab is not in a pane' };
     if (target.tabs.includes(t.sid)) return { ok: true, result: { tab: t.tab, unchanged: 'already in that pane' } };
+    // One chat per window: undoing a split gives the chat its own window back; there is no pane to
+    // stack it in.
+    if (deps.sideBySide) {
+      if (!deps.sideBySide(t.sid, into.sid)) return { ok: true, result: { tab: t.tab, unchanged: 'each chat has a window of its own' } };
+      deps.join(t.sid, target.id);
+      return { ok: true, result: { tab: t.tab, placed: 'own window' } };
+    }
     deps.join(t.sid, target.id);
     return { ok: true, result: { tab: t.tab, joined: into.tab } };
   }
