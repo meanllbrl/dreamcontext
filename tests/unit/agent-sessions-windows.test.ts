@@ -208,13 +208,13 @@ describe('roster windows: the phone and the drawer', () => {
     expect(desk.sessions.find((m) => m.title === 'Desk')?.window).toBe('w2');
   });
 
-  it('the summary counts each window, never a title or a draft', () => {
+  it('the summary names the chats of each window (the rows of the drawer), never a Super or a draft', () => {
     const s = rosterSummary({
       windows: [{ id: 'main', name: 'Chat' }, { id: 'w2', name: 'Refactor' }],
-      sessions: [tab('A', { window: 'main' }), tab('B', { window: 'w2' }), tab('C', { window: 'w2' }), tab('S', { sessionId: uuid(7), window: 'w2' })],
+      sessions: [tab('A', { sessionId: uuid(1), window: 'main' }), tab('B', { sessionId: uuid(2), window: 'w2' }), tab('Unstarted', { sessionId: undefined, window: 'w2' }), tab('S', { sessionId: uuid(7), window: 'w2' })],
     }, { enabled: true, session: uuid(7) });
-    expect(s).toEqual({ windows: 2, tabs: 3, superOn: true, superWorking: 0, superWaiting: 0, superAsking: false, perWindow: [{ id: 'main', name: 'Chat', tabs: 1 }, { id: 'w2', name: 'Refactor', tabs: 2 }] });
-    expect(JSON.stringify(s)).not.toContain('"A"');
+    expect(s).toEqual({ windows: 2, tabs: 3, superOn: true, superWorking: 0, superWaiting: 0, superAsking: false, perWindow: [{ id: 'main', name: 'Chat', tabs: 1, chats: [{ id: uuid(1), title: 'A' }] }, { id: 'w2', name: 'Refactor', tabs: 2, chats: [{ id: uuid(2), title: 'B' }] }] });
+    expect(JSON.stringify(s)).not.toContain('"S"');
   });
 
   it('GET ?summary=1 answers per window', async () => {

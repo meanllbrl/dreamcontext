@@ -38,12 +38,19 @@ export interface WindowVerbDeps {
    *  move below is already scoped to it: a chat never reaches another window's tabs. */
   window?: string;
   panes: WindowPane[];
+  /** New shell, one chat per window: the panes of the chats that came out of the caller's window,
+   *  each now in a window of its own. */
+  kinPanes?: WindowPane[];
+  apart?: (sid: string) => boolean;
+  /** Both in one window (side by side). New shell only. */
+  sideBySide?: (a: string, b: string) => boolean;
   activePaneId: string;
   tabs: WindowTab[];
   /** The new tab's id, or '' when the project is at its 40-tab ceiling (nothing started). */
   openNew: (o: { prompt: string; mode: ChatMode; model: string; effort: string; split: boolean; terminal: boolean }) => Promise<string>;
   split: (sid: string, paneId: string) => void;
-  join: (sid: string, paneId: string) => void;
+  /** `into` = the other tab. False = refused: the owner has the two on his screen. */
+  join: (sid: string, paneId: string, into: string) => boolean | void;
   focus: (sid: string, paneId: string) => void;
   /** Respawns the chat in the new mode, at its next turn boundary. */
   setMode: (sid: string, mode: ChatMode) => 'now' | 'after-turn';
@@ -66,7 +73,7 @@ export function pastDeadline(args: Record<string, unknown>, now: number = Date.n
 }
 
 function paneOf(deps: WindowVerbDeps, sid: string): WindowPane | undefined {
-  return deps.panes.find((p) => p.tabs.includes(sid));
+  return deps.panes.find((p) => p.tabs.includes(sid)) ?? deps.kinPanes?.find((p) => p.tabs.includes(sid));
 }
 
 /** The tab an argument names, or the calling chat when it names none. */
@@ -84,8 +91,9 @@ export function windowState(deps: WindowVerbDeps): Record<string, unknown> {
   const byId = new Map(deps.tabs.map((t) => [t.sid, t]));
   return {
     ...(deps.window ? { window: deps.window } : {}),
-    panes: deps.panes.map((p, i) => ({
+    panes: [...deps.panes, ...(deps.kinPanes ?? [])].map((p, i) => ({
       pane: i + 1,
+      ...(i >= deps.panes.length ? { ownWindow: true } : {}),
       focused: p.id === deps.activePaneId,
       tabs: p.tabs.map((sid) => byId.get(sid)).filter((t): t is WindowTab => !!t).map((t) => ({
         tab: t.tab,
@@ -114,7 +122,7 @@ export async function runWindowVerb(deps: WindowVerbDeps, verb: string, args: Re
       terminal: args.terminal === true,
     });
     if (!tab) return { ok: false, error: '40 chats are open in this project; the owner closes one first' };
-    return { ok: true, result: { tab, placed: args.split === true ? 'new pane' : 'tab' } };
+    return { ok: true, result: { tab, placed: args.split === true ? 'new pane' : deps.apart ? 'own window' : 'tab' } };
   }
 
   const t = resolve(deps, args.tab);
@@ -123,7 +131,7 @@ export async function runWindowVerb(deps: WindowVerbDeps, verb: string, args: Re
 
   if (verb === 'split') {
     if (!pane) return { ok: false, error: 'that tab is not in a pane' };
-    if (pane.tabs.length === 1) return { ok: true, result: { tab: t.tab, unchanged: 'it already has a pane of its own' } };
+    if (pane.tabs.length === 1 && !deps.apart?.(t.sid)) return { ok: true, result: { tab: t.tab, unchanged: 'it already has a pane of its own' } };
     deps.split(t.sid, pane.id);
     return { ok: true, result: { tab: t.tab, placed: 'new pane' } };
   }
@@ -133,7 +141,14 @@ export async function runWindowVerb(deps: WindowVerbDeps, verb: string, args: Re
     const target = paneOf(deps, into.sid);
     if (!target) return { ok: false, error: 'the --into tab is not in a pane' };
     if (target.tabs.includes(t.sid)) return { ok: true, result: { tab: t.tab, unchanged: 'already in that pane' } };
-    deps.join(t.sid, target.id);
+    // One chat per window: undoing a split gives the chat its own window back; there is no pane to
+    // stack it in.
+    if (deps.sideBySide) {
+      if (!deps.sideBySide(t.sid, into.sid)) return { ok: true, result: { tab: t.tab, unchanged: 'each chat has a window of its own' } };
+      if (deps.join(t.sid, target.id, into.sid) === false) return { ok: true, result: { tab: t.tab, unchanged: 'the owner has them side by side on screen' } };
+      return { ok: true, result: { tab: t.tab, placed: 'own window' } };
+    }
+    deps.join(t.sid, target.id, into.sid);
     return { ok: true, result: { tab: t.tab, joined: into.tab } };
   }
   if (verb === 'focus') {

@@ -146,6 +146,7 @@ import { lostMirrorStep, mirrorWakeOf, setMirrorWake, wakeSuperOnMac } from './s
 import { RECONNECT_CHIP_DELAY_MS, macAnswers } from './chat/reconnectChip';
 import {
   addWindow, adoptWindowOrder, cleanWindowName, dropWindow, freshenWindow, freshWindowName, historyPickPlan, landsOnSuper, moveWindow, renameWindow, initialWindows, joinInto, neighbourOf, parkedHomes, placeTab, pruneParked,
+  adoptTabs, besideParked, kinKey, leavesOnJoin, oneChatPerPane, openBeside, ownerWindowName, panelOwner, reuseWindow, standAlone, standAloneParked,
   restoreWindows, rowsByWindow, savePlacement, splitOut, switchWindow, syncMinimized, unparkPanes, updateParked, windowOfTab,
   DEFAULT_WINDOW_ID, DEFAULT_WINDOW_NAME, TAB_CAP,
   type RestoredTab, type SavedWindowMeta, type WindowFact, type WindowsState, type WinPane,
@@ -762,7 +763,11 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       armedPaneRef.current = '';
       if (!pid) return;
       if (now) activatePane(pid);
-      else window.setTimeout(() => activatePane(pid), 0);
+      else {
+        // Whatever made another pane active meanwhile (⌘D right after the click) is newer: it wins.
+        const was = activePaneIdRef.current;
+        window.setTimeout(() => { if (activePaneIdRef.current === was) activatePane(pid); }, 0);
+      }
     };
     // Capture + on the window: a child that stops propagation, or a release that happens
     // outside the host (a selection dragged out of the pane), must still commit the switch.
@@ -1050,6 +1055,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   ), [windowed]);
   /** An ended Super session's transcript, shown in the chat area (a member opens its own stage). */
   const [superPeek, setSuperPeek] = useState<{ kind: 'transcript'; claudeId: string; title: string } | null>(null);
+  const superPeekRef = useRef(false);
+  superPeekRef.current = !!superPeek;
   /** The member stage's task strip (plan-r10 1c): the task a face click or "Görevleri" put on top. */
   const [memberTask, setMemberTask] = useState<string | null>(null);
   const memberTaskRef = useRef(memberTask);
@@ -1504,6 +1511,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // `superOwned` is what `inChatWindow` reads through its ref.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [windowed, panes, sessionList, superOwned, inChatWindow]);
+  const shownPanesRef = useRef(shownPanes);
+  shownPanesRef.current = shownPanes;
   // The action-focused pane (falls back to the first pane when the stored id is stale). The shown
   // panes: ⌘W, a drop or an injected line must never reach a tab the window does not draw.
   const activePane = shownPanes.find((p) => p.id === activePaneId) ?? shownPanes[0];
@@ -1511,6 +1520,22 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   const glideRef = useRef<HTMLDivElement>(null);
   usePaneFocusGlide(panesRowRef, glideRef, activePane?.id, panes.length);
   const focusedSessionId = activePane?.active ?? '';
+  // Side by side, ONE right panel for the window (owner 2026-12-26: two chats that both show
+  // something cut the screen in four). It stands right of the chats, in this element.
+  const [panelDock, setPanelDock] = useState<HTMLDivElement | null>(null);
+  const [withPanel, setWithPanel] = useState<ReadonlySet<string>>(() => new Set());
+  const onHasPanel = useCallback((sid: string, has: boolean) => {
+    setWithPanel((cur) => {
+      if (cur.has(sid) === has) return cur;
+      const next = new Set(cur);
+      if (has) next.add(sid); else next.delete(sid);
+      return next;
+    });
+  }, []);
+  const sideBySide = windowed && shownPanes.length > 1;
+  const panelSidRef = useRef('');
+  const panelSid = sideBySide ? panelOwner(shownPanes.map((p) => p.active), focusedSessionId, panelSidRef.current, (sid) => withPanel.has(sid)) : '';
+  useEffect(() => { panelSidRef.current = panelSid; }, [panelSid]);
 
   // ── Capabilities (fetched on mount; re-fetched after an in-app install so a
   //    freshly-installed prerequisite flips to ready without an app relaunch) ────
@@ -1880,10 +1905,23 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
               // foreground, in the window that comes up.
               setPanes((prev) => (prev.length === 0 ? r.live : [...prev, ...r.live]));
               if (cleanRestore && r.activePaneId) setActivePaneId(r.activePaneId);
-            } else {
-              // A re-hydrate (a 409, Mac mode's Return): new tabs land beside the window on screen.
-              const extra = placed.length ? restoreWindows(undefined, placed, undefined, nextPaneId).live : [];
-              setPanes((prev) => [...prev, ...extra]);
+            } else if (placed.length) {
+              // A re-hydrate (a 409, Mac mode's Return): each new chat in its own saved window, off
+              // screen. With nothing on screen no window is the shown one: all come back where they
+              // were saved, and the focused one comes up.
+              const bare = panesRef.current.length === 0;
+              let next = adoptTabs(bare ? { ...chatWindowsRef.current, activeId: '' } : chatWindowsRef.current, savedWindows, placed, tRef.current('shell.windows.newName'), nextPaneId);
+              const front = placed.find((p) => p.active && p.pane === res.activePane) ?? placed[0];
+              const up = bare ? switchWindow(next, windowOfTab(next, front.claudeId), { panes: [], activePaneId: '' }, placed) : null;
+              if (up) {
+                next = up.state;
+                panesRef.current = up.panes;
+                activePaneIdRef.current = up.activePaneId;
+                setPanes(up.panes);
+                setActivePaneId(up.activePaneId);
+              }
+              chatWindowsRef.current = next;
+              setChatWindows(next);
             }
           } else {
             const groups = new Map<number, SessionMeta[]>();
@@ -1931,7 +1969,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
         if (firstSeed && !windowsSeededRef.current && savedWindows) {
           windowsSeededRef.current = true;
           windowsKnownRef.current = true;
-          const seeded: WindowsState = { list: savedWindows.map((w) => ({ id: w.id, name: w.name, panes: [], activePaneId: '' })), activeId: savedWindows[0].id };
+          const seeded: WindowsState = { list: savedWindows.map((w) => ({ id: w.id, name: w.name, panes: [], activePaneId: '', ...(w.kin ? { kin: w.kin } : {}) })), activeId: savedWindows[0].id };
           chatWindowsRef.current = seeded;
           setChatWindows(seeded);
         }
@@ -2220,6 +2258,22 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     setActivePaneId(sw.activePaneId);
     return sw.panes;
   }, []);
+  /** Panes made live by a window move: refs ahead of the render, as `showWindow` does. */
+  const putLive = (next: { state: WindowsState; panes: WinPane[]; activePaneId: string }) => {
+    windowsKnownRef.current = true;
+    chatWindowsRef.current = next.state;
+    panesRef.current = next.panes;
+    activePaneIdRef.current = next.activePaneId;
+    setChatWindows(next.state);
+    setPanes(next.panes);
+    setActivePaneId(next.activePaneId);
+  };
+  /** A change to windows that are not on screen. */
+  const putParked = (next: WindowsState) => {
+    windowsKnownRef.current = true;
+    chatWindowsRef.current = next;
+    setChatWindows(next);
+  };
   /** Bring forward the window holding a tab (a link, a notification, a dock chip, History). */
   const revealTab = useCallback((sid: string): WinPane[] | null => {
     const key = sessionListRef.current.find((m) => m.id === sid)?.claudeId;
@@ -2266,6 +2320,27 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     return s;
   }, [spawn, bypass]);
 
+  // A chat the owner just opened is the one he types in. After the paint that puts its composer on
+  // screen; its focus also makes its pane the active one. Never in a device shell (its keyboard).
+  const typeInNew = useCallback((s: { focus: () => void }) => {
+    if (windowed) requestAnimationFrame(() => requestAnimationFrame(() => s.focus()));
+  }, [windowed]);
+  /** The chat now on screen takes the cursor, so he types and ⌘W reaches it without a click. The
+   *  same wait: a chat coming forward is not on screen yet, and a focus then is lost. One not
+   *  running yet has no session: its pane's message box. By the SHOWN panes: behind one may sit a
+   *  Super's child, off screen, where a focus is lost. */
+  const typeInShown = useCallback((unless?: () => boolean) => {
+    typeInNew({ focus: () => {
+      if (unless?.()) return;
+      const shown = shownPanesRef.current;
+      const pane = shown.find((p) => p.id === activePaneIdRef.current) ?? shown[0];
+      if (!pane) return;
+      const s = sessions.current.get(pane.active);
+      if (s) s.focus();
+      else hostRef.current?.querySelector<HTMLElement>(`.agent-pane-slot[data-pane="${CSS.escape(pane.id)}"] .chat-cmp-input`)?.focus();
+    } });
+  }, [typeInNew]);
+
   // Add a session as a TAB of the action-focused pane (⌘T / ＋ for an agent, ⌃` / menu for
   // a shell), or as the first pane.
   const addSession = useCallback((kind: SessionKind = 'agent', launch?: { bypass: boolean; explicitBypass: true }, forceTool: ChatTool = '', pick?: ChatLandingPick): string => {
@@ -2281,8 +2356,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       setPanes((prev) => prev.map((p) => (p.id === apid ? { ...p, tabs: [...p.tabs, s.id], active: s.id } : p)));
       setActivePaneId(apid);
     }
+    typeInNew(s);
     return s.id;
-  }, [spawnAndRegister, panes, activePaneId, admitTab]);
+  }, [spawnAndRegister, panes, activePaneId, admitTab, typeInNew]);
 
   // Spawn a fresh session into a NEW pane beside the focused one (⌘D agent / ⌘⇧D terminal) → side-by-side.
   const addSplitSession = useCallback((kind: SessionKind = 'agent') => {
@@ -2302,7 +2378,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       });
     }
     setActivePaneId(pid);
-  }, [spawnAndRegister, panes, activePaneId, admitTab]);
+    typeInNew(s);
+  }, [spawnAndRegister, panes, activePaneId, admitTab, typeInNew]);
 
   // All mutations are FUNCTIONAL (read `prev`, never a captured list) and read live
   // sessions from the ref — so a stale snapshot can never act on the wrong session.
@@ -3098,12 +3175,15 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     revealTabRef.current(sid);
     setMinimizedIds((prev) => prev.filter((x) => x !== sid));
     const pid = nextPaneId();
+    // New shell: into the pane on screen, where it gets a window of its own (`oneChatPerPane`).
+    const into = windowed ? panesRef.current.find((p) => p.id === activePaneIdRef.current) ?? panesRef.current[0] : undefined;
     setPanes((prev) => (prev.some((p) => p.tabs.includes(sid))
       ? prev
-      : [...prev, { id: pid, tabs: [sid], active: sid }]));
-    setActivePaneId(pid);
+      : into ? prev.map((p) => (p.id === into.id ? { ...p, tabs: [...p.tabs, sid], active: sid } : p))
+        : [...prev, { id: pid, tabs: [sid], active: sid }]));
+    setActivePaneId(into?.id ?? pid);
     focusTermSoon(sid);
-  }, [focusTermSoon]);
+  }, [focusTermSoon, windowed]);
 
   // Click a tab → make it that pane's active session + action-focus the pane.
   const selectTab = useCallback((paneId: string, sid: string) => {
@@ -3867,6 +3947,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     openChat: (inline, token, mode) => {
       // Refused at the ceiling before anything starts; the doorbell answers "refused".
       if (!admitTab()) return null;
+      freshenShownIfEmptyRef.current();
       const s = spawn(false, undefined, false, 'chat', inline, '', true, token, false, '', false, mode, '', 'assistant');
       setSessionList((prev) => [...prev, { id: s.id, title: titleFor(s), kind: s.kind, bypass: s.bypass, claudeId: s.claudeId, mode }]);
       // Placement mirrors `delegateAgent`'s reveal branch: a tab of the focused pane.
@@ -3894,7 +3975,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       if (claudeIdIsSuperGuarded(claudeId)) return false;
       const entry = sessionList.find((m) => transportKind(m) === 'chat' && m.claudeId === claudeId);
       if (!entry) return false;
-      closeSessionById(entry.id);
+      endOne(entry.id);
       return true;
     },
   });
@@ -4146,11 +4227,19 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const home = !isSuperCaller && selfKey ? parkedAll.get(selfKey) : undefined;
     const parkedWin = home ? chatWindows.list.find((w) => w.id === home) : undefined;
     const shownWin = parkedWin ?? chatWindows.list.find((w) => w.id === chatWindows.activeId);
-    const inScope = (m: SessionMeta) => isSuperCaller || m.id === self || (inChatWindow(m) && (home ? parkedAll.get(m.claudeId) === home : !parkedAll.has(m.claudeId)));
+    // One chat per window: the chats that came out of the caller's window (a `window new`, a stack
+    // from before) are still its to read, send to, focus and close; no other window's ever are.
+    const selfWin = home ?? chatWindows.activeId;
+    const winOf = (m: { claudeId: string }) => parkedAll.get(m.claudeId) ?? chatWindows.activeId;
+    const kin = (winId: string) => kinKey(chatWindows, winId) === kinKey(chatWindows, selfWin);
+    const inScope = (m: SessionMeta) => isSuperCaller || m.id === self || (inChatWindow(m) && (windowed ? kin(winOf(m)) : !parkedAll.has(m.claudeId)));
     const keyOf = (sid: string) => sessionListRef.current.find((m) => m.id === sid)?.claudeId ?? '';
+    const apart = (sid: string) => { const m = sessionList.find((x) => x.id === sid); return !!m && windowed && winOf(m) !== selfWin; };
+    const kinPanes = windowed ? chatWindows.list.filter((w) => w.id !== selfWin && kin(w.id)).flatMap((w) => (w.id === chatWindows.activeId ? panes : unparkPanes(w.panes, sessionList))) : [];
     return {
     self,
     panes: parkedWin ? unparkPanes(parkedWin.panes, sessionList) : panes,
+    ...(windowed ? { kinPanes, apart, sideBySide: (a: string, b: string) => windowOfTab(chatWindowsRef.current, keyOf(a)) === windowOfTab(chatWindowsRef.current, keyOf(b)) } : {}),
     activePaneId: parkedWin ? parkedWin.activePaneId : activePaneId,
     ...(windowed && shownWin ? { window: shownWin.name } : {}),
     // Never the Super Agent's session, and for a handed-over child never a sibling (D4b, the
@@ -4202,15 +4291,45 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       return s.claudeId;
     },
     split: (sid, paneId) => {
+      // It has a window of its own: it comes beside the caller, in the caller's window. A caller in
+      // the background never takes the owner's screen away: off screen it is arranged there, and
+      // when the chat is the one he looks at, the caller comes beside it and he stays in his.
+      if (apart(sid)) {
+        const at = isSuperCaller ? undefined : parkedHomes(chatWindowsRef.current).get(selfKey);
+        if (at) {
+          const parked = besideParked(chatWindowsRef.current, at, keyOf(sid), nextPaneId);
+          if (parked) { putParked(parked); return; }
+          const live = { panes: panesRef.current, activePaneId: activePaneIdRef.current };
+          const next = openBeside(chatWindowsRef.current, live, sessionListRef.current, selfKey, nextPaneId);
+          if (next) putLive({ ...next, activePaneId: live.activePaneId });
+          return;
+        }
+        const next = openBeside(chatWindowsRef.current, { panes: panesRef.current, activePaneId: activePaneIdRef.current }, sessionListRef.current, keyOf(sid), nextPaneId);
+        if (next) putLive(next);
+        return;
+      }
       if (home) setChatWindows((prev) => updateParked(prev, home, (ps) => ({ panes: splitOut(ps, keyOf(sid), nextPaneId()) })));
       else dropToZone(paneId, 'right', sid);
     },
-    join: (sid, paneId) => {
+    join: (sid, paneId, intoSid) => {
+      // One chat per window: out of side by side, into a window of its own. On screen the chat the
+      // owner is in stays and the other one leaves; a caller in the background leaves his screen be.
+      if (windowed) {
+        if (windowOfTab(chatWindowsRef.current, keyOf(sid)) === chatWindowsRef.current.activeId) {
+          if (!isSuperCaller && parkedHomes(chatWindowsRef.current).has(selfKey)) return false;
+          standAloneNow(leavesOnJoin(panesRef.current, activePaneIdRef.current, sid, intoSid));
+          return true;
+        }
+        const next = standAloneParked(chatWindowsRef.current, keyOf(sid), tRef.current('shell.windows.newName'), nextPaneId);
+        if (next) putParked(next);
+        return true;
+      }
       if (home) setChatWindows((prev) => updateParked(prev, home, (ps) => ({ panes: joinInto(ps, keyOf(sid), paneId) })));
       else combineIntoPane(sid, paneId);
+      return true;
     },
     // Focus shows the tab, so its window comes forward.
-    focus: (sid, paneId) => { if (home) showWindow(home); setExpanded(true); selectTab(paneId, sid); },
+    focus: (sid, paneId) => { if (home) showWindow(home); if (apart(sid)) revealTab(sid); setExpanded(true); selectTab(paneId, sid); },
     setMode: (sid, mode) => {
       const chat = sessions.current.get(sid) as ChatSession | undefined;
       if (!chat || !restartWaits(chat)) { changeChatModeRef.current(sid, mode); return 'now'; }
@@ -4244,7 +4363,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       // makes it wait (`deliverToChat`). A lead line rides only a new turn.
       return deliverToChat(chat, text, lead);
     },
-    close: (sid) => closeSessionById(sid),
+    close: (sid) => endOne(sid),
     };
   };
 
@@ -6055,7 +6174,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // Called from a mousedown-capture, so it ARMS the switch — see `armPane` above.
     activate: (paneId) => armPane(paneId),
     resume: (sid) => resumeSession(sid),
-    close: (sid) => closeSessionById(sid),
+    close: (sid) => endOne(sid),
   };
   const paneActionsRef = useRef(paneActionsImpl);
   useEffect(() => { paneActionsRef.current = paneActionsImpl; });
@@ -6330,6 +6449,36 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const known = new Set(sessionList.map((m) => m.claudeId));
     setChatWindows((prev) => pruneParked(prev, known));
   }, [sessionList]);
+
+  // One chat per window (owner 2026-12-26): whatever stacked a chat behind another, it gets a row of
+  // its own before the owner sees the stack. Only once the roster is read: before that the windows
+  // are not this surface's to change.
+  useLayoutEffect(() => {
+    if (!windowed || !rosterKnown) return;
+    const ids = new Set(sessionList.map((m) => m.id));
+    if (panes.some((p) => p.tabs.some((t) => !ids.has(t)))) return;
+    const metaOf = new Map(sessionList.map((m) => [m.claudeId, m] as const));
+    // A name the owner gave a window that held one chat is that chat's name now, unless he (or its
+    // agent) named the chat itself.
+    const homes = parkedHomes(chatWindows);
+    const named = chatWindows.list.flatMap((w) => {
+      const name = ownerWindowName(w.name);
+      const here = name ? sessionList.filter((m) => inChatWindow(m) && !isSuperSession(m, superStateRef.current?.session) && (homes.get(m.claudeId) ?? chatWindows.activeId) === w.id) : [];
+      return name && here.length ? [{ id: w.id, name, only: here.length === 1 ? here[0] : null }] : [];
+    });
+    let state = chatWindows;
+    if (named.length) {
+      for (const n of named) state = freshenWindow(state, n.id, tRef.current('shell.windows.newName'));
+      const titles = new Map(named.flatMap((n) => (n.only && DEFAULT_TAB_TITLE_RE.test(n.only.title) ? [[n.only.id, n.name] as const] : [])));
+      if (titles.size) setSessionList((prev) => prev.map((m) => (titles.has(m.id) ? { ...m, title: titles.get(m.id)!, titleByAgent: undefined } : m)));
+    }
+    const next = oneChatPerPane(state, { panes, activePaneId }, sessionList, (k) => { const m = metaOf.get(k); return !!m && inChatWindow(m); }, tRef.current('shell.windows.newName'), nextPaneId);
+    if (!next && state === chatWindows) return;
+    windowsKnownRef.current = true;
+    chatWindowsRef.current = next?.state ?? state;
+    setChatWindows(chatWindowsRef.current);
+    if (next) putLive(next);
+  }, [windowed, rosterKnown, sessionList, panes, activePaneId, chatWindows, inChatWindow, superOwned]);
 
   // ── Orphan detector: a live roster entry with no session object ───────────────────
   //
@@ -6813,6 +6962,17 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     windowsKnownRef.current = true;
     setChatWindows((prev) => renameWindow(prev, id, name));
   }, []);
+  /** Closing it would stop work: the state its row shows (`deriveSessionStatus`, as the drawer reads
+   *  it): a turn running, a question, sub-agents still at work, or a chat starting. */
+  const stillAtWork = useCallback((m: SessionMeta): boolean => {
+    const live = m.dormant ? undefined : sessions.current.get(m.id);
+    const shown = live ? deriveSessionStatus({ dormant: false, status: live.status, busy: live.busy, asking: live.asking, agentsWorking: agentsWorkingOf(live) }).kind : null;
+    return shown === 'working' || shown === 'asking' || shown === 'starting';
+  }, []);
+  /** A chat of the owner's stands in that window (a minimized one is in no window's panes). */
+  const holdsChat = useCallback((id: string): boolean => sessionListRef.current.some((m) => inChatWindow(m)
+    && !isSuperSession(m, superStateRef.current?.session) && !minimizedIdsRef.current.includes(m.id)
+    && windowOfTab(chatWindowsRef.current, m.claudeId) === id), [inChatWindow]);
   /**
    * Close a window = close its tabs through the one tab-close path. Chats mid-turn ask first, in
    * the app's own dialog (never `window.confirm`, a silent no-op in the desktop WebView), and the
@@ -6831,10 +6991,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // minimized while the question is open is left alone too.
     const tabsOf = (st: WindowsState) => sessionListRef.current.filter((m) => !isSuperSession(m, superSid) && inChatWindow(m)
       && windowOfTab(st, m.claudeId) === id && !minimizedIdsRef.current.includes(m.id));
-    const running = tabsOf(before).filter((m) => {
-      const live = m.dormant ? undefined : sessions.current.get(m.id);
-      return !!live && (live.busy || live.asking);
-    });
+    const asked = new Set(tabsOf(before).map((m) => m.id));
+    const running = tabsOf(before).filter(stillAtWork);
     if (running.length > 0) {
       const ok = await confirmAction({
         title: tRef.current('shell.windows.closeRunning.title'),
@@ -6847,7 +7005,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     }
     const now = chatWindowsRef.current;
     if (!now.list.some((w) => w.id === id)) return;
-    const closing = tabsOf(now);
+    // Only what the question was about: a chat that came into the window meanwhile stays.
+    const closing = tabsOf(now).filter((m) => asked.has(m.id));
+    if (closing.length < tabsOf(now).length) { for (const m of closing) closeSessionById(m.id); return; }
     const going = new Set(closing.map((m) => m.id));
     const chatsLeft = sessionListRef.current.filter((m) => !going.has(m.id) && !isSuperSession(m, superSid) && inChatWindow(m)).length;
     if (landsOnSuper(chatsLeft, !!superStateRef.current?.enabled)) setSuperView('super');
@@ -6860,26 +7020,51 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       return;
     }
     if (now.activeId === id) {
-      const next = neighbourOf(now, id);
+      const next = neighbourOf(now, id, holdsChat);
       if (next) showWindow(next);
     }
     for (const m of closing) closeSessionById(m.id);
     windowsKnownRef.current = true;
     chatWindowsRef.current = dropWindow(chatWindowsRef.current, id);
     setChatWindows((prev) => dropWindow(prev, id));
-  }, [closeSessionById, showWindow, inChatWindow]);
+  }, [closeSessionById, showWindow, inChatWindow, stillAtWork, holdsChat]);
 
+  /**
+   * End ONE chat, whoever ends it (its row, ⌘W, an agent's verb): never another that shares its
+   * window. In the new shell a window left with no chat goes too and the next one is on screen, never
+   * an empty area over chats that are there. A minimized chat is in no window's panes: only it goes.
+   */
+  const endOne = useCallback((sid: string) => {
+    const meta = sessionListRef.current.find((m) => m.id === sid);
+    if (!windowed || !meta || !inChatWindow(meta) || minimizedIdsRef.current.includes(sid)) { closeSessionById(sid); return; }
+    const now = chatWindowsRef.current;
+    const win = windowOfTab(now, meta.claudeId);
+    const rest = sessionListRef.current.filter((m) => m.id !== sid && inChatWindow(m) && !isSuperSession(m, superStateRef.current?.session));
+    if (landsOnSuper(rest.length, !!superStateRef.current?.enabled)) setSuperView('super');
+    const others = rest.some((m) => !minimizedIdsRef.current.includes(m.id) && windowOfTab(now, m.claudeId) === win);
+    if (others || now.list.length <= 1) {
+      closeSessionById(sid);
+      if (rest.length === 0) { windowsKnownRef.current = true; setChatWindows((prev) => renameWindow(prev, win, DEFAULT_WINDOW_NAME)); }
+      return;
+    }
+    if (now.activeId === win) {
+      const next = neighbourOf(now, win, holdsChat);
+      if (next) showWindow(next);
+    }
+    closeSessionById(sid);
+    windowsKnownRef.current = true;
+    chatWindowsRef.current = dropWindow(chatWindowsRef.current, win);
+    setChatWindows((prev) => dropWindow(prev, win));
+  }, [windowed, closeSessionById, showWindow, inChatWindow, holdsChat]);
+  const endShownRef = useRef<(sid: string) => void>(() => {});
+  endShownRef.current = (sid) => { if (windowed) void closeChatRow(sid); else closeSessionById(sid); };
   /** A drawer chat row's close: the one tab-close path. A chat mid-turn or asking asks first, in
    *  the app's own dialog (the browser's is a silent no-op in the desktop WebView). Marked
    *  closed first, so its exiting process never comes back as a live row (`phoneClosed.ts`). */
   const closeChatRow = useCallback(async (id: string) => {
     const meta = sessionListRef.current.find((m) => m.id === id);
     if (!meta) return;
-    const live = meta.dormant ? undefined : sessions.current.get(id);
-    // The state the row shows (`deriveSessionStatus`, as the drawer reads it): a turn running, a
-    // question, sub-agents still at work, or a chat starting all ask first.
-    const shown = live ? deriveSessionStatus({ dormant: false, status: live.status, busy: live.busy, asking: live.asking, agentsWorking: agentsWorkingOf(live) }).kind : null;
-    if (shown === 'working' || shown === 'asking' || shown === 'starting') {
+    if (stillAtWork(meta)) {
       const title = meta.title || tRef.current('shell.drawer.untitled');
       const ok = await confirmAction({
         title: tRef.current('shell.drawer.closeChatRunning.title'),
@@ -6893,8 +7078,11 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const now = sessionListRef.current.find((m) => m.id === id);
     if (!now) return;
     markClosed([sessions.current.get(id)?.claudeId, now.claudeId]);
-    closeSessionById(id);
-  }, [closeSessionById]);
+    endOne(id);
+    // The cursor went with the closed chat; one he has elsewhere stays where it is, and a chat
+    // covered by an open transcript never takes what he types.
+    typeInShown(() => superPeekRef.current || (!!document.activeElement && document.activeElement !== document.body));
+  }, [endOne, stillAtWork, typeInShown]);
   /** A tab this project holds, brought forward wherever it is: a parked window comes forward, a
    *  minimized tab is restored, a dormant one resumes. */
   const openChatTab = useCallback((id: string) => {
@@ -7159,6 +7347,17 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       void closeChatRow(intent.id);
       return;
     }
+    const byChat = (key: string) => sessionListRef.current.find((m) => m.claudeId === key || sessions.current.get(m.id)?.claudeId === key);
+    if (intent.kind === 'rename-chat') {
+      const m = byChat(intent.chat);
+      if (m) commitRename(m.id, intent.name);
+      return;
+    }
+    if (intent.kind === 'end-chat') {
+      const m = byChat(intent.chat);
+      if (m) void closeChatRow(m.id);
+      return;
+    }
     if (!caps?.desktop || !agentSettings.enabled) { setExpanded(true); return; }
     // A device shell never hands over (the Super Agent button is the Mac's). The drawer does not
     // offer it; this holds whatever queued the intent.
@@ -7185,7 +7384,26 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       setExpanded(true);
     } else if (intent.kind === 'open-window') {
       if (intent.windowId) showWindow(intent.windowId);
+      // The row is one chat: side by side it is the one in use, minimized it comes back. A chat not
+      // running yet looks as it did; its first message wakes it.
+      const m = intent.chat ? byChat(intent.chat) : undefined;
+      if (m && minimizedIdsRef.current.includes(m.id)) restoreMinimized(m.id);
+      else if (m) focusSession(m.id);
       setSuperView('panes');
+      setExpanded(true);
+      typeInShown();
+    } else if (intent.kind === 'open-beside') {
+      const m = byChat(intent.chat);
+      const next = m && !minimizedIdsRef.current.includes(m.id)
+        ? openBeside(chatWindowsRef.current, { panes: panesRef.current, activePaneId: activePaneIdRef.current }, sessionListRef.current, m.claudeId, nextPaneId) : null;
+      if (next) putLive(next);
+      else if (m) openChatTab(m.id);
+      setSuperView('panes');
+      setExpanded(true);
+      typeInShown();
+    } else if (intent.kind === 'new-terminal') {
+      setSuperView('panes');
+      if (caps.embeddedTerminal) addSession('shell');
       setExpanded(true);
     } else if (intent.kind === 'open-chat') {
       // Main's record: a chat row is main's world (the switch to main ran just above).
@@ -7351,7 +7569,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       else if (k === 't') { e.preventDefault(); e.stopPropagation(); addSession(claudeKind); }
       else if (k === 'w') {
         e.preventDefault(); e.stopPropagation();
-        if (focusedSessionId) closeSessionById(focusedSessionId);
+        // Ends the chat the cursor is in: a click makes its pane the active one only a task later
+        // (`armPane`), and in that gap the state still names the chat beside it.
+        const at = (document.activeElement?.closest('.agent-pane-slot[data-pane]') as HTMLElement | null)?.dataset.pane;
+        // The SHOWN panes: behind one may sit a Super's child, which is never this key's to end.
+        const sid = shownPanesRef.current.find((p) => p.id === at)?.active || focusedSessionId;
+        if (sid) endShownRef.current(sid);
       }
     };
     host.addEventListener('keydown', onKey, true);
@@ -7812,7 +8035,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
    *  is known — before that every window reads empty — and only in the windowed shell. */
   const freshenWindowNow = (id: string) => {
     if (!windowed || !rosterKnown || windowRows.get(id)?.length) return;
-    const next = freshenWindow(chatWindowsRef.current, id, tRef.current('shell.windows.newName'));
+    const next = reuseWindow(chatWindowsRef.current, id, tRef.current('shell.windows.newName'));
     if (next === chatWindowsRef.current) return;
     windowsKnownRef.current = true;
     chatWindowsRef.current = next;
@@ -7833,6 +8056,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     setSuperView('panes');
     setExpanded(true);
     const plan = historyPickPlan(chatWindowsRef.current, !!meta, (id) => windowRows.get(id)?.length ?? 0);
+    // A new chat in an empty window is no kin of the one it held before.
+    if (plan.kind === 'here') freshenWindowNow(chatWindowsRef.current.activeId);
     if (plan.kind === 'focus' || plan.kind === 'here') { resumePastSession(past); return; }
     if (!admitTab()) return;
     if (plan.kind === 'reuse') {
@@ -7852,6 +8077,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // Resumed once the new window's panes are the ones on screen: a resume in this tick would
     // still read the old window's panes and land there.
     setPickIntoWindow({ past, nonce: Date.now() });
+  };
+  const standAloneNow = (sid: string) => {
+    const next = standAlone(chatWindowsRef.current, { panes: panesRef.current, activePaneId: activePaneIdRef.current }, sessionListRef.current, sid, tRef.current('shell.windows.newName'), nextPaneId);
+    if (next) putLive(next);
   };
   const windowFacts: WindowFact[] = chatWindows.list.map((w) => {
     const rows = windowRows.get(w.id) ?? [];
@@ -7873,13 +8102,14 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     return [{
       id: r.id, paneId: panes.find((p) => p.tabs.includes(r.id))?.id ?? '', title: r.title, info: r.info, attention: r.attention,
       claudeId: sessions.current.get(r.id)?.claudeId || claudeIdOf.get(r.id), altClaudeId: claudeIdOf.get(r.id), windowId,
+      ...(metaById.get(r.id)?.kind === 'shell' ? { shell: true as const } : {}),
     }];
   });
   const activeChatId = activePane?.active;
   // Main's record is the one list of what is his: a member's mirrors and routines there are its
   // side-menu count, even when the member's own summary says nothing (a refusal, a stalled job).
   const memberWaits = memberWaitCounts(mainSuperState?.enabled ? mainSuperState.queue : []);
-  const windowFactsKey = JSON.stringify([chatWindows.activeId, windowFacts, shownFacts, peekMember, superMarks, arriving, rosterKnown, chatFacts, activeChatId, memberWaits]);
+  const windowFactsKey = JSON.stringify([chatWindows.activeId, windowFacts, shownFacts, peekMember, superMarks, arriving, rosterKnown, chatFacts, activeChatId, memberWaits, !!caps?.embeddedTerminal]);
   useEffect(() => {
     emitInstance<DrawerSurfaceWithWaits>(bus, DRAWER_SURFACE_EVENT, {
       // Unread, the record says nothing yet: the side menu must not call the Super off.
@@ -7887,6 +8117,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       // Before the roster is restored every window reads empty: the drawer must not believe it.
       ...(rosterKnown ? { windows: windowFacts, activeWindowId: chatWindows.activeId, chats: chatFacts } : {}),
       ...(rosterKnown && activeChatId ? { activeChatId } : {}),
+      ...(windowed && caps?.embeddedTerminal ? { terminal: true as const } : {}),
       shown: shownFacts, ...(peekMember ? { member: peekMember } : {}), superMarks,
       memberWaits,
     });
@@ -8769,6 +9000,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
               )}
             </div>
           )}
+          {sideBySide && <div ref={setPanelDock} className="agent-panel-dock" data-testid="shared-panel" />}
           {shownPanes.map((pane) => {
             const activeMeta = metaById.get(pane.active);
             const isActive = pane.id === activePane?.id;
@@ -8967,7 +9199,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
           )}
           {!isMobile && (
             <>
-          <div className="agent-overlay-tabs" data-split={paneVMs.length > 1 ? 'true' : undefined}>
+          <div className="agent-overlay-tabs" data-solo={windowed ? 'true' : undefined} data-split={paneVMs.length > 1 ? 'true' : undefined}>
             {/* Handed over, the strip has left (D18): the panes are not on screen. Only the
                 Super Agent's own tab stays, in the same spot, as Take back. */}
             {/* Also with no pane at all (every chat minimized): hand-over adopts those too. */}
@@ -8980,7 +9212,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
                 isActivePane={paneVM.id === activePane?.id}
                 renamingId={renamingId}
                 onSelect={selectTab}
-                onClose={closeSessionById}
+                onClose={endOne}
                 onMinimize={minimizeSession}
                 onStartRename={setRenamingId}
                 onCommitRename={commitRename}
@@ -8991,14 +9223,17 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
                 onOpenInChat={openAgentInChat}
                 autoTitle={agentSettings.autoTitle}
                 onToggleAutoTitle={toggleAutoTitle}
+                solo={windowed}
+                onStandAlone={windowed && paneVMs.length > 1 ? standAloneNow : undefined}
               />
             ))}
           </div>
-          <div className="agent-overlay-controls">
+          {/* New shell: the left list starts and holds the chats, so the head is only their names. */}
+          <div className="agent-overlay-controls" hidden={windowed}>
             {/* Chat needs only the claude CLI (+ the Settings → Agents screen preference),
                 not node-pty — loosened so the control cluster is reachable on a
                 node-pty-broken machine that can still run Chat. */}
-            {started && !handedOver && (caps?.embeddedTerminal || (caps?.claudeCli && agentSettings.chatView)) && (
+            {started && !windowed && !handedOver && (caps?.embeddedTerminal || (caps?.claudeCli && agentSettings.chatView)) && (
               <>
                 {/* Split button: the main face opens a Claude session in the CHOSEN Agent
                     screen (Settings → Agents — terminal agent or chat, never both offered);
@@ -9109,7 +9344,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
           rows={minimizedRows}
           focusedId=""
           onOpen={restoreMinimized}
-          onClose={closeSessionById}
+          onClose={endOne}
           className="agent-dock--floating"
         />
       )}
@@ -9242,6 +9477,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
           superMember={memberMirrorsRef.current.get(cs.claudeId)}
           aboveComposer={cs.id === mobileActive?.id ? phoneToastEl : undefined}
           quietResume={quietResumes.has(cs.claudeId)}
+          panel={!sideBySide || !shownPanes.some((p) => p.active === cs.id) ? 'own' : cs.id === panelSid ? 'shared' : 'none'}
+          panelDock={cs.id === panelSid ? panelDock : null}
+          onHasPanel={onHasPanel}
         />
         </StageCardsContext.Provider>,
         cs.container,

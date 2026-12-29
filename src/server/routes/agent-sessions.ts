@@ -485,6 +485,9 @@ export interface SavedWindow {
   id: string;
   name: string;
   activePane?: number;
+  /** The windows that came out of one another share it: an agent's `window` verbs keep reaching
+   *  the chats it opened after a reload (chatWindows.ts `kinKey`). */
+  kin?: string;
 }
 
 /**
@@ -505,7 +508,7 @@ export function coerceWindows(raw: unknown): SavedWindow[] | undefined {
     seen.add(o.id);
     const name = typeof o.name === 'string' ? o.name.trim().slice(0, MAX_WINDOW_NAME) : '';
     const activePane = coerceActivePane(o.activePane);
-    out.push({ id: o.id, name: name || DEFAULT_WINDOW.name, ...(activePane !== undefined ? { activePane } : {}) });
+    out.push({ id: o.id, name: name || DEFAULT_WINDOW.name, ...(activePane !== undefined ? { activePane } : {}), ...(typeof o.kin === 'string' && WINDOW_ID_RE.test(o.kin) ? { kin: o.kin } : {}) });
   }
   return out;
 }
@@ -884,8 +887,8 @@ export async function handleAgentSessionsGet(
     return;
   }
   const saved = readSurface(contextRoot, phone);
-  // The new shell's drawer polls a project it has not mounted (D7): counts only, never the
-  // tab bodies or the drafts (up to 1 MB a project), so a poll stays a few bytes.
+  // The new shell's drawer polls a project it has not mounted (D7): counts and chat names
+  // (its rows), never the tab bodies or the drafts (up to 1 MB a project), so a poll stays a few bytes.
   if (new URL(_req.url ?? '/', 'http://x').searchParams.get('summary') === '1') {
     // A member's own Super and its children are never the owner's tabs; each member's Ekip facts ride along.
     const memberSessions = await heldRead.catch(() => new Set<string>());
@@ -945,13 +948,13 @@ export function desktopSeed(saved: Pick<SavedSurface, 'sessions'>, superState: {
 }
 
 /** `GET /api/agent/sessions?summary=1`: how many chat windows and tabs the project's saved
- *  surface holds, each window's name and tab count, and whether its Super Agent is handed over.
- *  No tab titles, no drafts. */
+ *  surface holds, each window with its chats by name (the drawer's rows of a project not open yet),
+ *  and whether its Super Agent is handed over. No drafts. */
 export interface RosterSummary {
   windows: number;
   tabs: number;
   superOn: boolean;
-  perWindow: Array<{ id: string; name: string; tabs: number }>;
+  perWindow: Array<{ id: string; name: string; tabs: number; chats: Array<{ id: string; title: string }> }>;
   /** The drawer's Super Agent row for a project not mounted: children at work, a question waiting. */
   superWorking: number;
   superAsking: boolean;
@@ -971,7 +974,10 @@ export function rosterSummary(saved: Pick<SavedSurface, 'sessions' | 'windows'>,
   const released = new Set(superState.enabled ? [] : superState.released ?? []);
   const isSupers = (id: string) => id === superState.session || (!!superState.children?.[id] && !released.has(id)) || former.has(id) || memberSessions.has(id);
   const own = settled.sessions.filter((m) => !m.sessionId || !isSupers(m.sessionId));
-  const perWindow = settled.windows.map((w) => ({ id: w.id, name: w.name, tabs: own.filter((m) => m.window === w.id).length }));
+  const perWindow = settled.windows.map((w) => {
+    const here = own.filter((m) => m.window === w.id);
+    return { id: w.id, name: w.name, tabs: here.length, chats: here.flatMap((m) => (m.sessionId ? [{ id: m.sessionId, title: m.title }] : [])) };
+  });
   // The Super row's facts: the ONE rule the phone's chat list reads too (row-facts.ts).
   const { working: superWorking, asking: superAsking, waiting: superWaiting } = superRowFacts(superState, runsNow);
   return { windows: perWindow.length, tabs: own.length, superOn: superState.enabled, perWindow, superWorking, superAsking, superWaiting };

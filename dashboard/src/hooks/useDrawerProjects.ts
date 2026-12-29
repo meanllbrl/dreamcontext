@@ -107,12 +107,16 @@ export async function readFanoutFacts(vault: string): Promise<FanoutFacts> {
 }
 
 /** The summary's windows, each checked (the reply is another project's, read over the wire). */
-export function perWindowOf(raw: unknown[]): Array<{ id: string; name: string; tabs: number }> {
+export function perWindowOf(raw: unknown[]): NonNullable<FanoutFacts['windows']> {
   return raw.flatMap((w) => {
     if (!w || typeof w !== 'object') return [];
     const o = w as Record<string, unknown>;
     if (typeof o.id !== 'string' || typeof o.name !== 'string') return [];
-    return [{ id: o.id, name: o.name, tabs: typeof o.tabs === 'number' && o.tabs >= 0 ? o.tabs : 0 }];
+    const chats = Array.isArray(o.chats) ? o.chats.flatMap((c: unknown) => {
+      const x = c as Record<string, unknown> | null;
+      return x && typeof x.id === 'string' && typeof x.title === 'string' ? [{ id: x.id, title: x.title, ...(x.shell === true ? { shell: true as const } : {}) }] : [];
+    }) : undefined;
+    return [{ id: o.id, name: o.name, tabs: typeof o.tabs === 'number' && o.tabs >= 0 ? o.tabs : 0, ...(chats ? { chats } : {}) }];
   });
 }
 

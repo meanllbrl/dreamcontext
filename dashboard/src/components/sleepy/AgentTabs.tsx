@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { pushOverlay, popOverlay, isTopOverlay } from '../../lib/overlayStack';
+import { useI18n } from '../../context/I18nContext';
 import { AgentAvatar } from '../agents/AgentAvatar';
 import { useAutomations } from '../../hooks/useAutomations';
 import type { SessionStatusInfo } from './agentStatus';
@@ -109,7 +110,7 @@ export function AgentTabs({
   drag, onTabDrop,
   chatConvertEnabled = false, onOpenInChat = () => {},
   autoTitle = false, onToggleAutoTitle = () => {},
-  leading,
+  leading, solo = false, onStandAlone,
 }: {
   pane: PaneVM;
   isActivePane: boolean;
@@ -143,7 +144,13 @@ export function AgentTabs({
   /** Pinned before the first tab, never dragged or closed: the Super Agent's tab (owner
    *  2026-10-29). Only the first pane's group gets it, so it always sits at the strip's start. */
   leading?: React.ReactNode;
+  /** New shell (owner 2026-12-26): one chat per pane, and the drawer's rows are the tabs. The bar is
+   *  the chat's name: no pill, no drag, no minimize. Rename stays on it. */
+  solo?: boolean;
+  /** Side by side only: the ✕ puts this chat back in a window of its own. It never ends the chat. */
+  onStandAlone?: (sid: string) => void;
 }) {
+  const { t } = useI18n();
   const stop = (e: React.MouseEvent) => e.stopPropagation();
   /*
    * The per-tab right-click menu. It PORTALS to <body> for two independent reasons, either
@@ -255,7 +262,7 @@ export function AgentTabs({
    *  plain click, which selects). Not from the tab's own buttons or its rename field, not a
    *  secondary or ⌃ click (that is the context menu). */
   const onTabPointerDown = (e: React.PointerEvent<HTMLDivElement>, sid: string) => {
-    if (e.button !== 0 || e.ctrlKey || renamingId === sid) return;
+    if (solo || e.button !== 0 || e.ctrlKey || renamingId === sid) return;
     if ((e.target as Element).closest('button, input')) return;
     const el = e.currentTarget;
     armTabDrag({ pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY }, el, sid, {
@@ -377,7 +384,18 @@ export function AgentTabs({
                     onClick={(e) => { e.stopPropagation(); onOpenInChat(tab.id); }}
                   ><ChatIcon /></button>
                 )}
-                <button
+                {solo && onStandAlone && (
+                  <button
+                    type="button"
+                    className="agent-tab-btn stand-alone"
+                    title={t('shell.windows.standAlone')}
+                    aria-label={`${t('shell.windows.standAlone')}: ${tab.title}`}
+                    data-testid="pane-stand-alone"
+                    onMouseDown={stop}
+                    onClick={(e) => { e.stopPropagation(); onStandAlone(tab.id); }}
+                  ><CloseIcon /></button>
+                )}
+                {!solo && <><button
                   type="button"
                   className="agent-tab-btn minimize"
                   tabIndex={-1}
@@ -394,7 +412,7 @@ export function AgentTabs({
                   aria-label={`Close ${tab.title}`}
                   onMouseDown={stop}
                   onClick={(e) => { e.stopPropagation(); onClose(tab.id); }}
-                ><CloseIcon /></button>
+                ><CloseIcon /></button></>}
               </div>
             );
       })}

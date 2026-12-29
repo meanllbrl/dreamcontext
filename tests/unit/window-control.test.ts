@@ -172,7 +172,7 @@ describe('runWindowVerb (the surface half)', () => {
 
   it('join moves a tab into the pane of --into', async () => {
     await runWindowVerb(deps, 'join', { tab: 'conv-c', into: 'conv-b' });
-    expect(deps.join).toHaveBeenCalledWith('c', 'p1');
+    expect(deps.join).toHaveBeenCalledWith('c', 'p1', 'b');
   });
 
   it('a mode switch on a busy chat is deferred, and the same mode is not a restart', async () => {
