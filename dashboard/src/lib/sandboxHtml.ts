@@ -112,7 +112,25 @@ export function resolveTokens(tokens: readonly string[]): Record<string, string>
   return out;
 }
 
+/**
+ * `hostScriptsOnly`: the author's `<meta>` (a refresh takes the frame to another page) is made an
+ * unknown tag, and a press on a link that leaves the page does nothing.
+ */
+const STAY = `<script>window.addEventListener('click', function (e) {
+  var a = e.target && e.target.closest && e.target.closest('a, area');
+  if (a && (a.getAttribute('href') || a.getAttribute('xlink:href') || '#')[0] !== '#') e.preventDefault();
+}, true);</script>`;
+
+function newNonce(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export interface SandboxSrcdocInput {
+  /**
+   * No script of the author's runs, tag, handler or `javascript:` link; the host's own do (they carry
+   * the nonce the CSP asks for). For markup nobody here asked an agent for: a Threads post.
+   */
+  hostScriptsOnly?: boolean;
   /** The author's markup — dropped in verbatim. The sandbox is the boundary. */
   html: string;
   /** The surface's class kit, embedded after the resolved tokens. */
@@ -255,13 +273,17 @@ export function withoutKitCopy(html: string, css: string): string {
 
 export function buildSandboxSrcdoc(input: SandboxSrcdocInput): string {
   const { css, tokens, scheme = 'light', overrideCss, headScript } = input;
-  const html = withoutKitCopy(input.html, css);
+  const kitless = withoutKitCopy(input.html, css);
+  const nonce = input.hostScriptsOnly ? newNonce() : null;
+  const html = nonce ? kitless.replace(/<meta/gi, '<x-meta') : kitless;
+  const csp = nonce ? SANDBOX_CSP.replace("script-src 'unsafe-inline'", `script-src 'nonce-${nonce}'`) : SANDBOX_CSP;
+  const own = (script: string) => (nonce ? script.replace('<script>', `<script nonce="${nonce}">`) : script);
 
   const parts = [
     '<!doctype html><html><head>',
-    `<meta http-equiv="Content-Security-Policy" content="${SANDBOX_CSP}">`,
+    `<meta http-equiv="Content-Security-Policy" content="${csp}">`,
     '<meta charset="utf-8">',
-    SRCDOC_BASE,
+    own(SRCDOC_BASE),
     // The face BEFORE the tokens that name it: `--font-family` resolves to a stack starting
     // with 'Inter', and inside this frame that name means nothing unless the @font-face is
     // already declared. See lib/sandboxFont.ts for why it has to travel in the document.
@@ -271,8 +293,9 @@ export function buildSandboxSrcdoc(input: SandboxSrcdocInput): string {
   ];
   if (overrideCss) parts.push(`<style ${HOST_STYLE_ATTR}>${overrideCss}</style>`);
   // A touch phone: two fingers in the frame never zoom the page around it (lib/noPagePinch.ts).
-  parts.push(`<script>${FRAME_NO_PAGE_PINCH}</script>`);
-  if (headScript) parts.push(`<script>${headScript}</script>`);
+  parts.push(own(`<script>${FRAME_NO_PAGE_PINCH}</script>`));
+  if (headScript) parts.push(own(`<script>${headScript}</script>`));
+  if (nonce) parts.push(own(STAY));
   parts.push('</head><body>', html);
   parts.push('</body></html>');
   return parts.join('\n');

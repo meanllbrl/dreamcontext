@@ -1,3 +1,4 @@
+import { plainWithBlocks } from './post-blocks.js';
 import type { AgentFace } from '../agents/figure.js';
 import type { FeedAuthor, FeedPost } from './feed.js';
 
@@ -124,11 +125,20 @@ export function faceLook(author: FeedAuthor, project: string): FaceLook {
 
 /**
  * The body as one plain line (D6): code fences and inline code, images, link targets, markdown
- * marks, HTML tags and line breaks gone; cut at {@link SNIPPET_MAX} characters on a word boundary
- * with "…".
+ * marks, HTML tags and line breaks gone, a drawing or a card told in its words; cut at
+ * {@link SNIPPET_MAX} characters on a word boundary with "…".
  */
 export function plainSnippet(body: string, max = SNIPPET_MAX): string {
-  let s = String(body ?? '');
+  const s = plainWithBlocks(String(body ?? ''), bareLine).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const chars = Array.from(s);
+  if (chars.length <= max) return s;
+  const cut = chars.slice(0, max - 1).join('');
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s.,;:!?-]+$/u, '')}…`;
+}
+
+function bareLine(text: string): string {
+  let s = text;
   s = s.replace(/```[\s\S]*?(```|$)/g, ' ');
   s = s.replace(/`([^`]*)`/g, '$1');
   s = s.replace(/!\[[^\]]*\]\([^)]*\)/g, ' ');
@@ -136,12 +146,7 @@ export function plainSnippet(body: string, max = SNIPPET_MAX): string {
   s = s.replace(/<[^>]{0,200}>/g, ' ');
   s = s.replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '');
   s = s.replace(/(\*\*|__|~~|\*|_)(?=\S)([^\n]*?\S)\1/g, '$2');
-  s = s.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const chars = Array.from(s);
-  if (chars.length <= max) return s;
-  const cut = chars.slice(0, max - 1).join('');
-  const space = cut.lastIndexOf(' ');
-  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s.,;:!?-]+$/u, '')}…`;
+  return s;
 }
 
 /** Who a post is from, for grouping: a run groups under the agent it ran as. */

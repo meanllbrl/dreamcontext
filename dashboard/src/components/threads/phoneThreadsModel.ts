@@ -10,6 +10,7 @@
  * (`noAgent`, told by the server: a scheduled job that names only itself, a deleted agent). His own channel message goes to the first agent
  * he tagged in it (it is his side of that conversation); one that reached no one has no row.
  */
+import { plainWithBlocks } from '../../../../src/lib/threads/post-blocks.js';
 import { foldCase, highlight } from '../sleepy/phoneList';
 import {
   channelDisplay, initials, isHidden, localDay, postChannel, tintSlot,
@@ -94,9 +95,14 @@ export function postActivity(post: FeedPost): string {
   return at;
 }
 
-/** A post's body as plain words: markdown marks and tags dropped, on one line. */
+/** A post's body as plain words: markdown marks and tags dropped, a drawing or a card told in its
+ *  words, on one line. */
 export function plainBody(post: Pick<FeedPost, 'body'>): string {
-  return post.body
+  return plainWithBlocks(post.body, plainMarkdown);
+}
+
+function plainMarkdown(text: string): string {
+  return text
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/<[^>]*>/g, ' ')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')

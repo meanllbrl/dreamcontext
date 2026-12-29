@@ -186,25 +186,31 @@ export const SKIMMABLE_MARKDOWN =
   'line the eye should land on (**$54 CPA**, **bugün**), never whole sentences; short paragraphs.'
 
 /**
- * The Chat's blocks, as a post can carry them — told to every brief that posts (the run
- * preamble, an ask, a thread reply).
+ * What a post SHOWS, told to every brief that posts (the run preamble, an ask, a thread reply).
  *
- * The thread renders an agent post with the Chat's own segment parser and cards, so a
- * `dream-view` run card in a post is the same ▶ and real terminal it is in Chat, and its exit
- * report comes back as the human's reply. Without this clause a run that needs the owner to
- * run a command writes "run this in your terminal" as prose (observed 2026-09-30, a recipe
- * corpus run: two `--apply` commands in a bullet list, nothing to press).
+ * It says exactly what the Threads page does (`dashboard/src/components/threads/threadsBody.ts`): a
+ * `dream-html` drawing is drawn, every other chat block is told in words (`threads/post-blocks.ts`),
+ * because a post is data and nothing in it runs, sends or presses. It used to promise the Chat's
+ * live cards; a member then answered the owner with a block Threads dropped, and he saw an empty
+ * place (2026-12-26). Change one side, change the other: `tests/unit/automation-thread-blocks.test.ts`
+ * holds them together.
  */
 export const THREAD_BLOCKS =
-  ' A POST DRAWS THE CHAT\'S BLOCKS: a command only the human can run (a login, an OTP, an ' +
+  ' WHAT A POST SHOWS: he reads your posts in Threads, on the Mac and on the phone (390 px wide). A ' +
+  'diagram is a ```dream-html block and is DRAWN there as in the Chat: a still picture in the post ' +
+  '(every word he needs must show without a press; the kit tabs work once he opens it large). No ' +
+  'script of yours runs there, so draw with markup, CSS or SVG; keep it readable at phone width. A post is for reading: nothing in it runs, sends or can be pressed, so ' +
+  'every other chat block is told in WORDS. A command only the human can run (a login, an OTP, an ' +
   '`--apply` they must approve by doing it) is a fenced ```dream-view block ' +
-  '{"type":"run","id":"apply","command":"<one line>","why":"<what makes it theirs>"}, drawn as the ' +
-  'command with a ▶ that opens a real terminal; when it exits, its exit code and output come back ' +
-  'to you as their reply. cwd, if given, is project-relative; for a directory outside the project ' +
+  '{"type":"run","id":"apply","command":"<one line>","why":"<what makes it theirs>"}: he sees the why ' +
+  'and the command to copy, and no output comes back by itself, so say what to answer under the post ' +
+  'when it is done. cwd, if given, is project-relative; for a directory outside the project ' +
   'write `cd <dir> && …` in the command. Several commands that must run in order are ONE card ' +
-  'joined with `&&`. A credential you need is {"type":"secret","id":"key","title":"<what it is>","fields":' +
-  '[{"key":"NAME"}]}: a masked field the app writes to .env, you get a receipt, never the value. ' +
-  'A diagram is a ```dream-html block. Never write "run this in your terminal" as text.';
+  'joined with `&&`. A credential has no field in a post: a {"type":"secret","id":"key","title":"<what it is>","fields":' +
+  '[{"key":"NAME"}]} card shows only the title and the key name, so ask him to open a chat with you, where ' +
+  'the same card has its masked field, and never ask for the value in a reply. A checklist reads as its items, ' +
+  'a pin as its facts, buttons as their labels and targets. A banner and a one-line preview ' +
+  'have words only, so say the point in a sentence before a drawing.';
 
 /**
  * How a brief tells its agent to ask for a decision — `review`-aware, because `propose`

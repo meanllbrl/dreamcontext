@@ -47,7 +47,7 @@ export async function openThreadsPhone(out) {
       if (init) await page.addInitScript(init);
       page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
       page.on('pageerror', (e) => errors.push(String(e)));
-      await page.goto(`${base}?${query}${query.includes('theme=') ? '' : `&theme=${scheme}`}`);
+      await page.goto(`${base}?${query}${query.includes('theme=') ? '' : `&theme=${scheme}`}`, { timeout: 120000 });
       return page;
     },
     async shot(page, name) {

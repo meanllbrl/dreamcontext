@@ -448,6 +448,8 @@ ${KIT_HUG}
 ${KIT_GRAPH}`;
 
 export interface ChatSrcdocInput {
+  /** No script of the author's runs (`sandboxHtml.ts`): a drawing on a page that is data. */
+  hostScriptsOnly?: boolean;
   html: string;
   tokens: Record<string, string>;
   scheme?: 'light' | 'dark';
@@ -478,6 +480,7 @@ export function buildChatSrcdoc(input: ChatSrcdocInput): string {
     tokens,
     scheme,
     overrideCss,
+    hostScriptsOnly: input.hostScriptsOnly,
     // BOTH modes now. The bridge's height leg still only matters inline (the fullscreen
     // host owns the height, and its listener returns early), but its SNAPSHOT leg is what
     // the export bar talks to — and that bar lives in the fullscreen header.

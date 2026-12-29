@@ -2,11 +2,13 @@ import { marked, type Token } from 'marked';
 // The lexer here must read text the way the renderer does, `==highlight==` included.
 import '../../lib/markdownMark';
 import { splitPictureParts } from '../sleepy/chat/chatEntities';
+import { MAX_HTML_BYTES, MAX_HTMLS_PER_MESSAGE } from '../sleepy/chat/chatActions';
+import { blockWords, drawingLines, postPieces } from '../../../../src/lib/threads/post-blocks.js';
 import type { MentionRow } from './threadsModel';
 
 /**
  * A Threads body (plan threads, C1: a post is DATA). Every Threads surface draws a body through
- * {@link threadsBody}, and only there: the feed, the thread's post, its replies, the owner's
+ * {@link threadsParts}, and only there: the feed, the thread's post, its replies, the owner's
  * lines and a run's entries (all of them through `ThreadPostMessage`).
  *
  * What counts as code and what counts as a tag is decided by `marked`'s own lexer, never by a
@@ -170,72 +172,6 @@ export function withMentionChips(safe: string, rows: readonly MentionRow[]): str
   return found !== null && found.every((h) => h === CHIP_OPEN || h === CHIP_CLOSE) ? out : safe;
 }
 
-// ─── Chat cards ─────────────────────────────────────────────────────────────
-
-/** A fence long enough to hold `s` as code. */
-function fenceFor(s: string): string {
-  let n = 3;
-  for (const m of s.matchAll(/`{3,}/g)) n = Math.max(n, m[0].length + 1);
-  return '`'.repeat(n);
-}
-
-const oneLine = (v: unknown): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
-
-/**
- * A chat card as words a post can carry. A run's last reply is written for the Chat view, where a
- * ```` ```dream-view ```` fence becomes a card; a post is data and never a live control, so the
- * card is told in plain markdown instead of printed as its raw JSON: a command as text plus its
- * command in a code block (copy it, nothing runs from here), a checklist as its items, a pin as
- * its facts. A card with nothing to read in a post (a tab title, a secret's form, buttons, a chat
- * drawing, an MCP ask) is dropped; JSON that does not parse stays as written.
- */
-function cardAsText(lang: string, code: string): string | null {
-  if (lang === 'dream-actions' || lang === 'dream-html') return '';
-  let card: Record<string, unknown>;
-  try { card = JSON.parse(code) as Record<string, unknown>; } catch { return null; }
-  if (!card || typeof card !== 'object' || Array.isArray(card)) return null;
-  switch (card.type) {
-    case 'run': {
-      const command = typeof card.command === 'string' ? card.command.trim() : '';
-      if (!command) return '';
-      const why = oneLine(card.why);
-      const f = fenceFor(command);
-      return `${why ? `${why}\n\n` : ''}${f}sh\n${command}\n${f}`;
-    }
-    case 'checklist': {
-      const items = Array.isArray(card.items) ? card.items.map((i) => oneLine((i as { text?: unknown })?.text)).filter(Boolean) : [];
-      const title = oneLine(card.title);
-      return [title ? `**${title}**` : '', ...items.map((x) => `- [ ] ${x}`)].filter(Boolean).join('\n');
-    }
-    case 'pin': {
-      const facts = Array.isArray(card.facts) ? card.facts.map((x) => oneLine((x as { label?: unknown })?.label)).filter(Boolean) : [];
-      return facts.join(' · ');
-    }
-    default:
-      return '';
-  }
-}
-
-/** `md` with every top-level ```` ```dream-view ```` / ```` ```dream-actions ```` fence told as
- *  words ({@link cardAsText}); every other block byte for byte. Runs BEFORE {@link postAsData}, so
- *  the words it writes are made safe like any other. */
-export function chatCardsAsText(md: string): string {
-  if (!md.includes('dream-')) return md;
-  let toks: Token[];
-  try { toks = lex(md.replace(/\r\n?/g, '\n')); } catch { return md; }
-  let changed = false;
-  const out = toks.map((t) => {
-    const c = t as Token & { lang?: string; text?: string };
-    if (t.type !== 'code' || !c.lang || !/^dream-(view|actions|html)$/.test(c.lang.trim())) return t.raw;
-    const words = cardAsText(c.lang.trim(), c.text ?? '');
-    if (words === null) return t.raw;
-    changed = true;
-    const tail = /\n+$/.exec(t.raw)?.[0] ?? '';
-    return words ? `${words}${tail || '\n'}` : tail;
-  });
-  return changed ? out.join('') : md;
-}
-
 // ─── What he attached ───────────────────────────────────────────────────────
 
 /**
@@ -260,8 +196,49 @@ export function attachedIn(md: string): { text: string; paths: string[]; voices:
   return { text: text.trim(), paths, voices };
 }
 
-/** THE one way a Threads body becomes what MarkdownPreview draws: chat cards as words, data, then
- *  the chips. */
+/** One run of a body's markdown as MarkdownPreview draws it: data, then the chips. */
 export function threadsBody(md: string, rows: readonly MentionRow[] = []): string {
-  return withMentionChips(postAsData(chatCardsAsText(md)), rows);
+  return withMentionChips(postAsData(md), rows);
+}
+
+// ─── The chat's blocks ──────────────────────────────────────────────────────
+
+export type ThreadPart =
+  | { kind: 'md'; text: string }
+  | { kind: 'drawing'; html: string };
+
+/** Drawn by its own script alone: nothing would show, since none runs here (`HtmlView`'s `locked`). */
+const onlyScripted = (html: string) => /<script/i.test(html) && !/<(?:svg|img)\b/i.test(html) && drawingLines(html).length === 0;
+
+const LINK_DEFS = /^ {0,3}\[[^\]\n]+\]:\s.*$/gm;
+
+/**
+ * THE one way a Threads body becomes what is on the page, in written order: runs of markdown
+ * ({@link threadsBody}) and drawings (`ThreadDrawing`). Every other chat block, an unfinished
+ * drawing and one past the chat's own limits are told in words (`src/lib/threads/post-blocks.ts`),
+ * so no block is ever an empty place. What `THREAD_BLOCKS` (src/lib/automations/runner.ts) promises
+ * an agent is exactly this.
+ */
+export function threadsParts(md: string, rows: readonly MentionRow[] = []): ThreadPart[] {
+  const pieces = postPieces(md);
+  if (!pieces.some((p) => p.kind === 'block')) return md.trim() ? [{ kind: 'md', text: threadsBody(md, rows) }] : [];
+  const out: ThreadPart[] = [];
+  let drawn = 0;
+  const say = (text: string) => {
+    const words = text.replace(/^\n+|\s+$/g, '');
+    const last = out.at(-1);
+    if (!words) return;
+    if (last?.kind === 'md') last.text += `\n\n${words}`; else out.push({ kind: 'md', text: words });
+  };
+  for (const p of pieces) {
+    if (p.kind === 'text') { say(p.text); continue; }
+    const draws = p.name === 'html' && p.closed && !!p.code.trim() && drawn < MAX_HTMLS_PER_MESSAGE && !onlyScripted(p.code)
+      && new TextEncoder().encode(p.code).length <= MAX_HTML_BYTES;
+    if (!draws) { say(blockWords(p, 'md')); continue; }
+    drawn++;
+    out.push({ kind: 'drawing', html: p.code });
+  }
+  // A link's definition reaches every run of the body, whichever side of a drawing it was written on.
+  const defs = out.flatMap((p) => (p.kind === 'md' ? p.text.match(LINK_DEFS) ?? [] : [])).join('\n');
+  return out.map((p) => (p.kind === 'md' ? { kind: 'md', text: threadsBody(defs ? `${p.text}\n\n${defs}` : p.text, rows) } : p));
 }

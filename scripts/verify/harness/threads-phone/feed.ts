@@ -117,7 +117,11 @@ if (SLACK) Object.assign(posts.find((p) => p.ref === 'orchard:p-price')!, {
 });
 if (SLACK) channels.push({ id: 'pulse', name: 'pulse', purpose: 'Pulse notes', archived: false, unread: 0 }, { id: 'support', name: 'support', purpose: '', archived: false, unread: 0 });
 export function addChannel(name: string) { const c = { id: name, name, purpose: '', archived: false, unread: 0 }; channels.push(c); return c; }
-const all = (LONG ? [...OLDER, ...posts, ...NEWER] : [...EXTRA, ...posts]) as typeof posts;
+// `window.__posts` (set before the page loads): a walk's own posts, each over the sample post's fields.
+const GIVEN = ((typeof window === 'undefined' ? null : (window as unknown as { __posts?: object[] }).__posts) ?? []).map((p) => ({
+  ...base, author: atlas, title: '', priority: 'normal', postKind: 'report', channel: 'design', at: day(0, 21, 0), unread: false, last: day(0, 21, 0), lastId: 'g1', ...p,
+}));
+const all = (LONG ? [...OLDER, ...posts, ...NEWER] : [...EXTRA, ...posts, ...GIVEN]) as typeof posts;
 
 // `?live=1`: the stub keeps what he does, as the server would: a reply lands under its post, a
 // channel message becomes his post with its hand-offs, a read stays read, the counts follow.

@@ -100,11 +100,28 @@ const HEIGHT_RETRY_MS = 250;
 const HEIGHT_RETRIES = 16;
 
 /**
+ * A drawing on a page that is data (a Threads post, maybe a teammate's synced file): the same
+ * sandbox with less in it, and no say in the app.
+ *  - No script of its own runs, so it cannot take the cursor from the field he types in, send a key
+ *    or a press, or take its frame to another page. The kit's own behaviour (tabs) still works.
+ *  - In the page it is a picture: `inert`, so no press, Tab or scroll of his goes into it. It is used
+ *    in the large view, which he opens himself; Esc in it closes that view and nothing else.
+ */
+interface LockedProps {
+  locked?: boolean;
+  /** The height the frame stands at before it has measured itself. */
+  pendingHeight?: number;
+  onHeight?: (height: number) => void;
+}
+
+/**
  * The iframe itself. `mode` decides both the kit's slide behaviour and who owns the height:
  * inline the CONTENT does (via the bridge), fullscreen the OVERLAY does (the frame fills it,
  * and the document scrolls inside).
  */
-function HtmlFrame({ html, overrideCss, mode, title, reading, frameRefOut, onCommented }: {
+function HtmlFrame({ html, overrideCss, mode, title, reading, frameRefOut, onCommented, locked = false, pendingHeight = HTML_PENDING_HEIGHT, onHeight, onEsc }: LockedProps & {
+  /** `locked`: what Esc inside the large view does. */
+  onEsc?: () => void;
   /** Comment took a selection here: full screen closes, so the composer can be seen. */
   onCommented?: () => void;
   html: string;
@@ -145,8 +162,9 @@ function HtmlFrame({ html, overrideCss, mode, title, reading, frameRefOut, onCom
       overrideCss,
       mode,
       lang: locale,
+      hostScriptsOnly: locked,
     }),
-    [html, theme, overrideCss, mode, reading, locale, zoom],
+    [html, theme, overrideCss, mode, reading, locale, zoom, locked],
   );
 
   /**
@@ -163,7 +181,9 @@ function HtmlFrame({ html, overrideCss, mode, title, reading, frameRefOut, onCom
    */
   const height = measured?.html === html ? measured.height : null;
 
-  useFrameSelection(frameRef, onCommented);
+  const said = useRef({ onHeight, onEsc });
+  said.current = { onHeight, onEsc };
+  useFrameSelection(frameRef, onCommented, locked);
 
   // useLayoutEffect, NOT useEffect — this is the defect at the heart of this file. Passive
   // effects are flushed after paint, and under a busy main thread (a streaming turn is
@@ -180,7 +200,7 @@ function HtmlFrame({ html, overrideCss, mode, title, reading, frameRefOut, onCom
       // thing that actually distinguishes them.
       if (!frameRef.current || event.source !== frameRef.current.contentWindow) return;
       const next = readHeightMessage(event.data);
-      if (next !== null) setMeasured({ html, height: next });
+      if (next !== null) { setMeasured({ html, height: next }); said.current.onHeight?.(next); }
     }
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
@@ -217,6 +237,10 @@ function HtmlFrame({ html, overrideCss, mode, title, reading, frameRefOut, onCom
       // which every other sandboxed frame on the page reports too.
       if (!frameRef.current || event.source !== frameRef.current.contentWindow) return;
       const frame = frameRef.current;
+      if (locked) {
+        if (readChordMessage(event.data)?.key === 'Escape') said.current.onEsc?.();
+        return;
+      }
       const press = readPressMessage(event.data);
       if (press) {
         frame.dispatchEvent(new MouseEvent(press === 'down' ? 'mousedown' : 'mouseup', {
@@ -241,7 +265,7 @@ function HtmlFrame({ html, overrideCss, mode, title, reading, frameRefOut, onCom
     }
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, []);
+  }, [locked]);
 
   /** "Tell me again" — answered forcibly, past the bridge's own dedupe. */
   const askForHeight = useCallback(() => {
@@ -271,11 +295,14 @@ function HtmlFrame({ html, overrideCss, mode, title, reading, frameRefOut, onCom
       allow={CHAT_HTML_ALLOW}
       srcDoc={srcdoc}
       onLoad={mode === 'card' ? askForHeight : undefined}
+      inert={locked && mode === 'card'}
+      tabIndex={locked && mode === 'card' ? -1 : undefined}
       style={{
+        pointerEvents: locked && mode === 'card' ? 'none' : undefined,
         // Pre-measurement the frame stands exactly where the placeholder stood, so a block
         // arriving GROWS out of the slot it was already holding instead of collapsing to a
         // 40px sliver and snapping open. See HTML_PENDING_HEIGHT.
-        height: mode === 'full' ? '100%' : (height ?? HTML_PENDING_HEIGHT),
+        height: mode === 'full' ? '100%' : (height ?? pendingHeight),
         colorScheme: theme,
       }}
     />
@@ -423,7 +450,7 @@ function ExportActions({ frameRef, html, reading, overrideCss, lang, theme, sour
   );
 }
 
-function HtmlFullscreen({ html, overrideCss, onClose, reading, source }: {
+function HtmlFullscreen({ html, overrideCss, onClose, reading, source, locked }: LockedProps & {
   html: string;
   overrideCss?: string;
   onClose: () => void;
@@ -455,7 +482,7 @@ function HtmlFullscreen({ html, overrideCss, onClose, reading, source }: {
     >
       <div className="chat-htmlview-full">
         <HtmlFrame html={html} overrideCss={overrideCss} mode="full" onCommented={onClose} title="Presentation"
-          reading={reading} frameRefOut={fullFrame} />
+          reading={reading} frameRefOut={fullFrame} locked={locked} onEsc={onClose} />
       </div>
     </FullscreenOverlay>,
     document.body,
@@ -501,7 +528,7 @@ export function HtmlPending({ partial }: { partial: string }) {
   );
 }
 
-export function HtmlView({ html, full: fullProp, onFull }: {
+export function HtmlView({ html, full: fullProp, onFull, locked, pendingHeight, onHeight }: LockedProps & {
   html: string;
   /** Held by the host when it opens the fullscreen from a door of its own (a question card's
    *  "Open whole" bar); absent = this block keeps it. */
@@ -530,7 +557,8 @@ export function HtmlView({ html, full: fullProp, onFull }: {
 
   return (
     <div className="chat-htmlview" ref={setReading}>
-      <HtmlFrame html={html} overrideCss={overrideCss} mode="card" title="Rendered answer" reading={reading} />
+      <HtmlFrame html={html} overrideCss={overrideCss} mode="card" title="Rendered answer" reading={reading}
+        locked={locked} pendingHeight={pendingHeight} onHeight={onHeight} />
       <button
         type="button"
         className="chat-htmlview-full-btn"
@@ -542,7 +570,7 @@ export function HtmlView({ html, full: fullProp, onFull }: {
       </button>
       {data?.notice && <p className="chat-htmlview-notice" role="status">{data.notice}</p>}
       {/* A question card's preview is set at card type; open whole, it reads at the pane's size. */}
-      {full && <HtmlFullscreen html={html} overrideCss={overrideCss} onClose={() => setFull(false)} reading={reading?.closest('.chat-surveycard') ?? reading} />}
+      {full && <HtmlFullscreen html={html} overrideCss={overrideCss} onClose={() => setFull(false)} reading={reading?.closest('.chat-surveycard') ?? reading} locked={locked} />}
     </div>
   );
 }
