@@ -1258,10 +1258,11 @@ function runsAhead(l: ChatItem): boolean {
  * cannot tell that from a row its answer no longer holds (past its window, before a handoff, a
  * slash command), so there the transcript stays authoritative (review 91bd1857a).
  *
- * Returns, per kept live item, its old index, so position bookkeeping can be remapped.
+ * Returns, per kept live item, its old index, so position bookkeeping can be remapped, and
+ * `twins`: each transcript row that takes a live row's place, under the live row's id.
  */
-export function mergeReplay(transcript: ChatItem[], live: ChatItem[], firstRead = false): { history: ChatItem[]; kept: number[] } {
-  if (!live.length) return { history: transcript, kept: [] };
+export function mergeReplay(transcript: ChatItem[], live: ChatItem[], firstRead = false): { history: ChatItem[]; kept: number[]; twins: ChatItem[] } {
+  if (!live.length) return { history: transcript, kept: [], twins: [] };
   const ahead = (l: ChatItem) => firstRead && runsAhead(l);
   const ordered = live.map((_, i) => i).filter((i) => !ahead(live[i]));
   /** Live index → the transcript row that records it. */
@@ -1292,7 +1293,41 @@ export function mergeReplay(transcript: ChatItem[], live: ChatItem[], firstRead 
   }
   const lastHit = Math.max(-1, ...best.keys());
   const kept = live.map((_, i) => i).filter((i) => !best.has(i) && (i > lastHit || ahead(live[i])));
-  return { history: transcript, kept };
+  return { history: transcript, kept, twins: [...best].map(([i, k]) => ({ ...transcript[k], id: live[i].id })) };
+}
+
+const isStep = (it: ChatItem | undefined): boolean => it?.kind === 'tool' || it?.kind === 'thinking';
+
+/**
+ * What is history and what stays live, so that a stretch of steps is never cut in two: a transcript
+ * read while the steps ran holds only the first of them, and drawn as history those would leave the
+ * line he may be reading in. They stay live, whole and in the order on screen, until a read holds
+ * them all. `history` names the rows it took from `live` by their live ids; `kept` are the live
+ * indexes it does not hold. `head`, the conversation's first recorded row, never moves; without one
+ * (just handed off) every row is an earlier conversation's, and stays there.
+ */
+export function splitAtSteps(history: ChatItem[], live: readonly ChatItem[], kept: readonly number[], head: string | null): { history: ChatItem[]; items: ChatItem[] } {
+  const whole = { history, items: kept.map((i) => live[i]) };
+  // A picture strip or a steer he wrote runs ahead of the transcript: it does not say where that ends.
+  const first = kept.find((i) => !runsAhead(live[i]));
+  if (!head || first === undefined || !isStep(live[first])) return whole;
+  const wasLive = new Set(live.map((it) => it.id));
+  let end = history.length;
+  // Either side may hold a step the other does not (a thought), so the whole stretch is walked.
+  for (let i = history.length - 1; i >= 0 && isStep(history[i]); i -= 1) {
+    if (history[i].id === head) return whole;
+    if (wasLive.has(history[i].id)) end = i;
+  }
+  const steps = history.slice(end);
+  const stays = new Set(kept);
+  const items: ChatItem[] = [];
+  live.forEach((it, i) => {
+    if (i === first) items.push(...steps.splice(0));
+    if (stays.has(i)) { items.push(it); return; }
+    const at = steps.findIndex((row) => row.id === it.id);
+    if (at >= 0) items.push(...steps.splice(0, at + 1));
+  });
+  return { history: history.slice(0, end), items };
 }
 
 /** A member Super's `delegate` frame carries `crewTicket` (opaque, the server's): the window binds
@@ -4562,22 +4597,36 @@ export function createChatSession(
     if (!current.length && (currentHead || !olderItems.length)) return;
     // Matched against the whole chain: a live row of the conversation before a handoff is in an
     // earlier page now, and must not stay behind as a second copy at the bottom.
-    const { history: transcript, historyMore, historyBreaks } = joinHistory(current, above);
-    const { kept } = mergeReplay(matchIn ?? transcript, conv.items, !!matchIn);
-    const history = transcript;
-    const remap = new Map<number, number>();
-    kept.forEach((oldPos, newPos) => remap.set(oldPos, newPos));
-    // Live position bookkeeping follows the items that stayed; a block whose item went to the
-    // history simply starts a fresh card if more of it streams.
+    const { history: transcript, historyMore } = joinHistory(current, above);
+    const { kept, twins } = mergeReplay(matchIn ?? transcript, conv.items, !!matchIn);
+    // A live row that moves into the history keeps its id, so it stays the same element on screen: a
+    // reader on it is held there when the past lands above him (gecmis-gec-gelince). Not one whose
+    // row the history already draws: that row keeps its own.
+    const drawn = new Set(conv.history.map(historyRowKey));
+    const named = keepRowIds(twins.filter((it) => !drawn.has(historyRowKey(it))), transcript);
+    const renamed = new Map(transcript.flatMap((it, i) => (it.id === named[i].id ? [] : [[it.id, named[i].id] as const])));
+    if (renamed.size) {
+      const now = (id: string) => renamed.get(id) ?? id;
+      olderItems = olderItems.map((it) => (renamed.has(it.id) ? { ...it, id: now(it.id) } : it));
+      olderHeads = olderHeads.map(now);
+      if (currentHead) currentHead = now(currentHead);
+    }
+    const historyBreaks = breaksNow();
+    const { history, items } = splitAtSteps(named, conv.items, kept, currentHead);
+    const at = new Map(items.map((it, i) => [it.id, i]));
+    const nowAt = (pos: number) => at.get(conv.items[pos]?.id);
+    // Live position bookkeeping follows the items that stayed; a block whose item is recorded
+    // simply starts a fresh card if more of it streams. A recorded step that stays live still
+    // takes its result.
+    const stays = new Set(kept);
     for (const [index, pos] of [...openBlocksByIndex]) {
-      const next = remap.get(pos);
+      const next = stays.has(pos) ? nowAt(pos) : undefined;
       if (next === undefined) openBlocksByIndex.delete(index); else openBlocksByIndex.set(index, next);
     }
     for (const [toolId, pos] of [...toolCardPos]) {
-      const next = remap.get(pos);
+      const next = nowAt(pos);
       if (next === undefined) toolCardPos.delete(toolId); else toolCardPos.set(toolId, next);
     }
-    const items = kept.map((i) => conv.items[i]);
     applyAndNotify(() => { conv = { ...conv, history, items, historyMore, historyBreaks }; });
   }
 
