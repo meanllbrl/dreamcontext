@@ -2,6 +2,13 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.41] - 2026-12-29
+
+Local build: a large whiteboard opens at its beginning, at a size you can read.
+
+- **A board too large to show whole is no longer an unreadable strip.** It opens at its start, with its usual text at 10px or more.
+- **A view you left is kept,** even a very far one. Boards that already fit, and Studio, open as before.
+
 ## [0.50.40] - 2026-12-29
 
 Local build: a timed-jobs scheduler that stopped is noticed and repaired by the app.
