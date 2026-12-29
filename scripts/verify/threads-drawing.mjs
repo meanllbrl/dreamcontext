@@ -4,7 +4,7 @@
  * `dream-html` drawing and he saw an empty place). The real Threads components over the
  * threads-phone harness (Vite dev, real CSS, stubbed /api), an invented reply. No build.
  *
- *   node scripts/verify/threads-drawing.mjs [outDir] [reply|graph|hostile|links|scrolled|many]
+ *   node scripts/verify/threads-drawing.mjs [outDir] [reply|still|graph|hostile|links|scrolled|many]
  *
  * CHECKS, at 1440x900 (`?view=mac`) and 390x844 (`?view=tab`):
  *   - the reply shows its words, the drawing at its own height, the words after it; nothing is
@@ -307,16 +307,32 @@ async function many(name, phone) {
   await p.context().close();
 }
 
+// WebKit (the Mac app and the iPhone) with a bar that takes width: the drawing once changed its
+// height without end. Its frame must come to rest at its content's height.
+async function still(name, phone) {
+  console.log(`\n${name}: the drawing stands still in WebKit`);
+  const p = await open(phone, [GARDEN], { engine: 'webkit' });
+  await p.locator(id('threads-post'), { hasText: GARDEN.title }).locator('.th-title').click();
+  const frame = p.locator(id('threads-thread-body')).locator('iframe');
+  await frame.waitFor({ timeout: 20000 });
+  await sleep(2000);
+  const seen = [];
+  for (let k = 0; k < 8; k++) { seen.push(Math.round((await frame.boundingBox()).height)); await sleep(130); }
+  const content = await frame.contentFrame().locator('body').evaluate((b) => b.getBoundingClientRect().height);
+  check('its height stands still, at its content', Math.max(...seen) - Math.min(...seen) <= 1 && Math.abs(seen[0] - content) <= 4, `${seen.join(' ')} / ${Math.round(content)}`);
+  await p.context().close();
+}
+
 // Vite's first page of a cold cache reloads itself once its packages are ready: that one is thrown away.
 const warm = await open(false, [GARDEN]);
 await warm.locator(id('threads-post'), { hasText: GARDEN.title }).locator('.th-title').click();
 await sleep(4000);
 await warm.context().close();
-for (const job of [reply, graph, hostile, links, scrolled, many].filter((j) => !process.argv[3] || j.name === process.argv[3])) {
+for (const job of [reply, still, graph, hostile, links, scrolled, many].filter((j) => !process.argv[3] || j.name === process.argv[3])) {
   await Promise.all([['desktop', false], ['phone', true]].map(([n, phone]) => job(n, phone).catch((e) => check(`${n} ${job.name}: ${String(e).slice(0, 400)}`, false))));
 }
 // The browser says so each time it stops a hostile script.
-const real = app.errors.filter((e) => !/Executing inline (?:script|event handler)|ERR_BLOCKED_BY_CSP|Blocked autofocusing|Framing '|data:text\/html|127\.0\.0\.1:\d+\/ |Unsafe attempt|sandboxed|Blocked opening|navigate the top/i.test(e));
+const real = app.errors.filter((e) => !/Executing inline (?:script|event handler)|ERR_BLOCKED_BY_CSP|Blocked autofocusing|Refused to execute|Framing '|data:text\/html|127\.0\.0\.1:\d+\/ |Unsafe attempt|sandboxed|Blocked opening|navigate the top/i.test(e));
 check('no console error of ours', real.length === 0, real.slice(0, 4).join(' | ').slice(0, 600));
 other.close();
 await app.done();

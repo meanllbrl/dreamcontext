@@ -159,7 +159,9 @@ function HtmlFrame({ html, overrideCss, mode, title, reading, frameRefOut, onCom
       html,
       tokens: resolveChatKitTokens(reading),
       scheme: theme,
-      overrideCss,
+      // A locked card cannot be scrolled, and its height follows the drawing: a bar there only
+      // takes width while the frame grows, and in WebKit the two then chase each other forever.
+      overrideCss: locked && mode === 'card' ? `${overrideCss ?? ''}\nhtml { overflow-y: hidden; }` : overrideCss,
       mode,
       lang: locale,
       hostScriptsOnly: locked,
