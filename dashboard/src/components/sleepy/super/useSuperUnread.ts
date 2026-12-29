@@ -37,7 +37,7 @@ function rowOf(root: HTMLElement, u: UnreadUnit): HTMLElement | null {
   if (u.itemId) return root.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(u.itemId)}"]`);
   // A question's card, or an owner card a child left (it is a message of the chat, in its place).
   const q = CSS.escape(u.question ?? '');
-  return root.querySelector<HTMLElement>(`[data-testid="super-question-card"][data-item="${q}"], [data-testid="super-owner-card"][data-item="${q}"]`);
+  return root.querySelector<HTMLElement>(`[data-testid="super-question-card"][data-item="${q}"], [data-testid="super-owner-card"][data-item="${q}"], [data-testid="super-member-card"][data-item="${q}"]`);
 }
 
 /** The line stands in the gap above a message, so above its reply strip when it wears one. */

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { ChatItem } from '../../dashboard/src/components/sleepy/chatSession';
 import type { SuperQueueItem } from '../../dashboard/src/lib/superTypes';
@@ -30,5 +31,18 @@ describe('cards whose place is below the rows left out (chatEntities nextRowsEnd
     const cut = rowsCutAt([row('u3', 0, 'user')]);
     expect(cut.ts).toBe(Number.POSITIVE_INFINITY);
     expect(cardsPastCut(drawn, [card('late', 70)], NONE, cut)).toEqual([]);
+  });
+});
+
+describe('every door to a card tells the chat before it scrolls (a card may lie below the rows left out)', () => {
+  const read = (f: string) => readFileSync(new URL(`../../dashboard/src/components/sleepy/super/${f}`, import.meta.url), 'utf-8');
+  const body = (src: string, name: string) => { const a = src.indexOf(`export function ${name}(`); return src.slice(a, src.indexOf('\n}\n', a)); };
+
+  it.each([['JobBar.tsx', 'showQuestionCard'], ['JobBar.tsx', 'showMemberCard'], ['superJobsStore.ts', 'showOwnerSlot']])('%s %s goes through the pane', (file, name) => {
+    expect(body(read(file), name)).toContain('new CustomEvent(SUPER_QUESTION_EVENT');
+  });
+
+  it('a card inside a row not mounted yet has the rows mounted first', () => {
+    expect(body(read('JobBar.tsx'), 'showOwnerCard')).toContain('new CustomEvent(MOUNT_ROWS_EVENT');
   });
 });

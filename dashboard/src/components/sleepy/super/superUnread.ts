@@ -504,3 +504,7 @@ export function landingFor(unit: 'prose' | 'question', rowHeight: number, viewHe
  *  `detail.item` the question; the pane sets `detail.landed` to what it went to. */
 export const SUPER_QUESTION_EVENT = 'dc:super-question';
 export interface SuperQuestionDetail { item: string; landed?: 'card' }
+
+/** Bubbles from a chat's `[data-rows-cut]` mark: its pane mounts the rows left out below, for a
+ *  door that looks for a card inside one of them (`showOwnerCard`). */
+export const MOUNT_ROWS_EVENT = 'dc:chat-mount-rows';

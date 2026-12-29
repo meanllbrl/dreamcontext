@@ -134,7 +134,7 @@ import { requestRowDetail } from './super/agendaRowDetail';
 import { earlierNeeded, lineThread, type ThreadCard } from './super/lineThread';
 import { SuperThreadChip, SuperThreadEmpty } from './super/SuperThreadChip';
 import { anchorIndex, findAnchorRow, readThreadAnchor } from './super/threadAnchor';
-import { injectedTurnOf, landingFor, SUPER_QUESTION_EVENT, type SuperQuestionDetail, type UnreadUnit } from './super/superUnread';
+import { injectedTurnOf, landingFor, MOUNT_ROWS_EVENT, SUPER_QUESTION_EVENT, type SuperQuestionDetail, type UnreadUnit } from './super/superUnread';
 import './super/SuperSurface.css';
 import './chat/cards.css';
 import './chat/overlays.css';
@@ -3858,6 +3858,13 @@ export function ChatPane({
     setFirstShownState(Number.MAX_SAFE_INTEGER);
     setRowsEndState(Number.MAX_SAFE_INTEGER);
   }, [unreadRowOf]);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return undefined;
+    const onMount = () => setRowsEndState(Number.MAX_SAFE_INTEGER);
+    el.addEventListener(MOUNT_ROWS_EVENT, onMount);
+    return () => el.removeEventListener(MOUNT_ROWS_EVENT, onMount);
+  }, []);
   // The doors to a question (the agenda's waiting row): showQuestionCard asks this pane through
   // the event, and the pane goes straight to the card.
   useEffect(() => {
