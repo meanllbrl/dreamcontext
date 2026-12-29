@@ -20,6 +20,7 @@ import type {
   MatrixRow,
   MatrixTotal,
 } from './types.js';
+import { pickHeadline } from './headline.js';
 import type {
   EmptyReason,
   Frame,
@@ -325,9 +326,8 @@ function buildFunnel(slug: string, cache: InsightCache): FunnelFrame | null {
   return frame;
 }
 
-function buildValue(slug: string, cache: InsightCache, ref: DataRef): ValueFrame | 'missing-dataset' {
-  const first = Array.isArray(cache.series) ? cache.series[0] : undefined;
-  const spark = first ? first.points.map((p) => p.v).filter((v) => Number.isFinite(v)) : [];
+function buildValue(manifest: InsightManifest, cache: InsightCache, ref: DataRef): ValueFrame | 'missing-dataset' {
+  const slug = manifest.slug;
   if (ref.dataset !== null) {
     const ds = cache.datasets?.bundle ? findDataset(cache.datasets.bundle, ref.dataset) : null;
     if (!ds) return 'missing-dataset';
@@ -342,14 +342,16 @@ function buildValue(slug: string, cache: InsightCache, ref: DataRef): ValueFrame
       unit: ds.unit ?? cache.unit ?? null,
     };
   }
-  const latest = typeof cache.latest === 'number' && Number.isFinite(cache.latest) ? cache.latest : null;
+  const h = pickHeadline(manifest, cache);
+  const spark = h.points.map((p) => p.v);
   return {
     kind: 'value',
     insight: slug,
-    value: latest ?? (spark.length > 0 ? spark[spark.length - 1] : null),
+    value: h.value,
     prev: spark.length >= 2 ? spark[spark.length - 2] : null,
     spark,
     unit: cache.unit ?? null,
+    ...(h.part ? { part: h.part } : {}),
   };
 }
 
@@ -391,7 +393,7 @@ export function resolveFrame(
       if (t === 'missing-dataset') { missingDataset = true; continue; }
       if (t) return t;
     } else if (kind === 'value') {
-      const v = buildValue(slug, cache, parsed);
+      const v = buildValue(memo.manifests.get(slug)!, cache, parsed);
       if (v === 'missing-dataset') { missingDataset = true; continue; }
       return v;
     } else if (parsed.dataset === null) {

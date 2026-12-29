@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { useLabInsight } from '../../hooks/useLab';
 import { formatValue } from '../lab/chartBody';
+import { unitWithPart } from '../../lib/labValueFormat';
 import { chartEntry } from '../lab/chartRegistry';
 import { InsightView } from '../sleepy/chat/InsightView';
 import { PhoneSheet, PhoneSheetClose } from '../sleepy/super/PhoneSheet';
@@ -43,7 +44,7 @@ export function sheetFresh(
   t: (k: string) => string,
 ): { text: string; tone: 'muted' | 'warn' | 'ok' | 'busy'; dot: boolean; never: boolean } {
   if (refresh !== 'idle' && refresh !== 'gone' && foot.tone !== 'muted') return { ...foot, dot: false, never: false };
-  if (h.value === null || h.freshness === 'never') return { text: t('phone.widgets.insight.never'), tone: 'muted', dot: false, never: true };
+  if (h.freshness === 'never' || (h.value === null && !h.noNumber)) return { text: t('phone.widgets.insight.never'), tone: 'muted', dot: false, never: true };
   if (foot.tone !== 'muted' || h.failing || h.freshness !== 'fresh' || h.manual) return { ...foot, dot: false, never: false };
   return { text: t('phone.widgets.insight.updatedAgo').replace('{ago}', ageWords(h.ageMin, t)), tone: 'muted', dot: true, never: false };
 }
@@ -117,7 +118,7 @@ export function PhoneInsightSheet({ vault, slug, headline, asleep, autoRefresh, 
           <div className="pg-wi-card">
             <div className="pg-wi-fig" data-busy={running || undefined}>
               <b className="pg-wi-value" data-testid="pg-wi-value">{formatValue(headline.value, null)}</b>
-              {headline.unit ? <span className="pg-wd-lab-unit">{headline.unit}</span> : null}
+              {unitWithPart(headline.unit, headline.part) ? <span className="pg-wd-lab-unit">{unitWithPart(headline.unit, headline.part)}</span> : null}
               {ch ? <span className="pg-wi-delta pg-wd-lab-change" data-dir={ch.dir}><b>{ch.dir === 'up' ? '▲' : ch.dir === 'down' ? '▼' : '='} {ch.amount}</b></span> : null}
             </div>
             <div className="pg-wi-chart"><SheetChart slug={slug} h={headline} /></div>

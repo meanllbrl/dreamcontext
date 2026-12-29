@@ -7,6 +7,7 @@ import { readCredentials, redactSecrets } from './credentials.js';
 import { getInsight, listInsights, readCache, writeCache, writeInsightBinding } from './store.js';
 import { resolveTweaks } from './tweaks.js';
 import { insidePull, runPull, type PullOutcome } from './pull.js';
+import { bindingIsMissing, namedSeries, pickHeadline } from './headline.js';
 import { rollupSeries } from './rollup.js';
 import {
   appendFunnelHistory,
@@ -88,6 +89,8 @@ export interface SyncResult {
   slug: string;
   status: SyncStatus;
   latest?: number | null;
+  /** The part `latest` belongs to, when the parts have no total. */
+  latestPart?: string | null;
   granularity?: string;
   error?: string;
   /** Set on `fresh` and `skipped` results — shown on the card and in the CLI. */
@@ -176,23 +179,15 @@ function aggFor(manifest: InsightManifest): Agg {
   return source && source.adapter === 'http' ? source.extract.agg : 'last';
 }
 
-/** The bound value: the last point of the binding series (or the default). */
-/** The series `latest` comes from: the binding's named series, else the first. */
-export function bindingSeriesOf(series: Series[], binding: Binding | null): Series | null {
-  if (series.length === 0) return null;
-  let target: Series | undefined;
-  if (binding && binding.value.startsWith('series:')) {
-    const name = binding.value.slice('series:'.length).trim();
-    target = series.find((s) => s.name === name);
-  }
-  return target ?? series[0];
-}
-
-function computeLatest(series: Series[], binding: Binding | null): number | null {
-  const target = bindingSeriesOf(series, binding);
-  if (!target) return null;
-  const pts = target.points;
-  return pts.length > 0 ? pts[pts.length - 1].v : null;
+/**
+ * What an objective gets from this insight: the headline (`headline.ts`), so a binding by name keeps
+ * its own series and an unnamed one reads the total of a pie, not its first slice. A binding that
+ * names a series the data no longer has gets NOTHING: another series' number is not its value.
+ */
+function boundValue(slug: string, series: Series[], binding: Binding, headline: number | null): number | null {
+  if (!bindingIsMissing(series, binding)) return headline;
+  console.warn(`[lab] ${slug}: the binding to "${binding.objective}" names "${binding.value}", which this data does not have.`);
+  return null;
 }
 
 /** sha256 of the custom-script file, or null (non-script / missing file). */
@@ -275,7 +270,11 @@ export function bindInsight(
   let seededCurrent: number | null = null;
   const cache = readCache(contextRoot, slug);
   if (objective.metric && cache) {
-    const latest = computeLatest(Array.isArray(cache.series) ? cache.series : [], manifest.binding);
+    const series = Array.isArray(cache.series) ? cache.series : [];
+    const named = namedSeries(series, binding);
+    const latest = named
+      ? named.points[named.points.length - 1]?.v ?? null
+      : boundValue(slug, series, binding, pickHeadline(manifest, cache).value);
     if (latest !== null && Number.isFinite(latest)) {
       try {
         updateObjectiveMetric(contextRoot, binding.objective, { current: latest });
@@ -893,7 +892,7 @@ export async function syncInsight(
       const rolled = rollupSeries(result, resolvedTweaks.spanDays, aggFor(manifest));
       series = rolled.series;
       granularity = rolled.granularity;
-      latest = computeLatest(series, manifest.binding);
+      latest = pickHeadline(manifest, { series }).value;
     }
 
     const cache: InsightCache = {
@@ -938,12 +937,17 @@ export async function syncInsight(
     if (freshness) cache.sourceFreshness = { ...freshness, queryKey };
     writeCache(contextRoot, slug, cache);
 
-    if (manifest.binding) writeBinding(contextRoot, slug, manifest.binding, latest);
+    if (manifest.binding) {
+      // A typed payload feeds its own total whatever the binding names; its series are rows.
+      const typed = !!(funnel || matrix || datasets);
+      writeBinding(contextRoot, slug, manifest.binding, typed ? latest : boundValue(slug, series, manifest.binding, latest));
+    }
 
     return {
       slug,
       status: 'ok',
       latest,
+      latestPart: pickHeadline(manifest, cache).part,
       granularity,
       ...(freshness?.note ? { freshnessNote: freshness.note } : {}),
     };

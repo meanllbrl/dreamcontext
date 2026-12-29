@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useI18n } from '../../../context/I18nContext';
 import { emitInstance, useVault } from '../../../context/VaultContext';
+import { unitWithPart } from '../../../lib/labValueFormat';
 import { phoneAllows } from '../../../lib/phoneSurface';
 import { refreshScorecard, useScorecardWrite, type ScorecardWrite } from '../../../hooks/useScorecard';
 import { useLabSyncJob, useStartLabSyncJob } from '../../../hooks/useLab';
@@ -133,7 +134,7 @@ function WatchRow({ row, slug, name, phone, canWrite, canGoal, onStop, onGoal, b
   const state = watchRowState(row);
   const title = row.title || row.insight;
   const value = !row.here || row.gone ? null
-    : row.numeric && typeof row.latest === 'number' ? valueOf(row.latest, row.unit) : null;
+    : row.numeric && typeof row.latest === 'number' ? unitWithPart(valueOf(row.latest, row.unit), row.part) : null;
   return (
     <li className="mw-row" data-testid="sc-watch-row" data-state={state} data-insight={row.insight} data-by={row.by}>
       <div className="mw-line">
@@ -271,7 +272,7 @@ function PickRow({ c, canGoal, busy, onWatch, onGoal }: { c: WatchCandidate; can
     <li className="mw-pick" data-testid="sc-watch-pick" data-insight={c.slug}>
       <span className="mw-pick-name">
         <span className="mw-name">{c.title}</span>
-        <span className="mcb-muted mw-pick-val">{typeof c.latest === 'number' ? valueOf(c.latest, c.unit) : t('scorecard.watch.noNumber')}</span>
+        <span className="mcb-muted mw-pick-val">{typeof c.latest === 'number' ? unitWithPart(valueOf(c.latest, c.unit), c.part) : t('scorecard.watch.noNumber')}</span>
       </span>
       <button type="button" className="mcb-link mw-pick-watch" disabled={busy} data-testid="sc-watch-pick-watch" onClick={onWatch}>{t('scorecard.watch.watchBtn')}</button>
       {canGoal && c.numeric

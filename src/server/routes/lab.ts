@@ -7,6 +7,7 @@ import {
   readCache,
   writeWindowTweaks,
 } from '../../lib/lab/store.js';
+import { pickHeadline } from '../../lib/lab/headline.js';
 import { resolveTweaks } from '../../lib/lab/tweaks.js';
 import { computeFunnelPrev } from '../../lib/lab/funnel.js';
 import { bindInsight, lastCheckedAt, lastConfirmedMs, normalizeSyncForce, syncInsight, syncAll } from '../../lib/lab/sync.js';
@@ -70,6 +71,7 @@ function toPublicManifest(m: InsightManifest) {
  */
 export function toSummary(contextRoot: string, m: InsightManifest) {
   const cache = readCache(contextRoot, m.slug);
+  const headline = pickHeadline(m, cache);
   let staleMinutes: number | null = null;
   let stale: boolean | null = null;
   const confirmedMs = lastConfirmedMs(contextRoot, m.slug, cache);
@@ -92,7 +94,9 @@ export function toSummary(contextRoot: string, m: InsightManifest) {
     height: m.height,
     unit: m.unit,
     binding: m.binding,
-    latest: cache?.latest ?? null,
+    latest: headline.value,
+    /** The part `latest` belongs to when the parts have no total, else null. */
+    latestPart: headline.part,
     fetchedAt: cache?.fetchedAt || null,
     granularity: cache?.granularity ?? null,
     error: cache?.error ?? null,
@@ -160,7 +164,9 @@ export async function handleLabShow(
       sendError(res, 404, 'not_found', `Insight not found: ${params.slug}`);
       return;
     }
-    const cache = readCache(contextRoot, params.slug);
+    const stored = readCache(contextRoot, params.slug);
+    const headline = pickHeadline(manifest, stored);
+    const cache = stored ? { ...stored, latest: headline.value } : null;
     // Funnel insights: previous-period values (adapter `prev` wins, else the
     // best equal-length history snapshot) are computed HERE so the dashboard
     // and `lab show` share one delta implementation.
@@ -173,6 +179,8 @@ export async function handleLabShow(
       // The window the tweaks resolve to today: what a surface prints when the cache carries no window of its own.
       resolvedRange: resolved.range,
       cache: withoutHistoryTrails(cache),
+      // The one number a small surface shows, what it is the number of, and its trend.
+      headline: { ...headline, points: headline.points.slice(-60) },
       funnelPrev,
     });
   } catch (err) {

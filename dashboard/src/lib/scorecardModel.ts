@@ -91,7 +91,7 @@ export interface ScorePoint { t: string; v: number }
 export interface ScoreGoal {
   insight: string; project: { key: string; vault: string; name: string }; here: boolean;
   baseline?: number; target?: number; linkedAt?: string; gone?: boolean;
-  title?: string; latest?: number; unit?: string | null; points?: ScorePoint[];
+  title?: string; latest?: number; part?: string | null; unit?: string | null; points?: ScorePoint[];
 }
 export interface ScorecardData {
   card: { criteria: ScoreCriterion[]; ratings: Record<string, ScoreRating>; checks: Record<string, ScoreCheck>; lessons: ScoreLesson[] };
@@ -121,10 +121,10 @@ export interface ScorecardData {
 
 // ─── What the member watches (plan uye-insight-izleme C2/C9): MIRROR of scorecard-ops `WatchRow` ──
 
-export interface WatchCandidate { slug: string; title: string; latest: number | null; unit: string | null; numeric: boolean }
+export interface WatchCandidate { slug: string; title: string; latest: number | null; part?: string | null; unit: string | null; numeric: boolean }
 export interface WatchProject { key: string; vault: string; name: string }
 export interface WatchFactsData {
-  here: true; gone: boolean; title: string; numeric: boolean; latest: number | null; unit: string | null;
+  here: true; gone: boolean; title: string; numeric: boolean; latest: number | null; part?: string | null; unit: string | null;
   fetchedAt: string | null; freshness: 'fresh' | 'stale' | 'never'; ttlMinutes: number;
   error: string | null; errorAt: string | null; points: ScorePoint[];
 }

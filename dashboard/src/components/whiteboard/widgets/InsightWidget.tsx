@@ -6,6 +6,7 @@ import { useBlockSize } from '../../lab/blocks/blockCommon';
 import '../../lab/blocks/dataBlocks.css';
 import { EMPTY_VIEW, setTab, type CardView } from '../../lab/board/cardViewState';
 import { chartEntry, detailBodyFor } from '../../lab/chartRegistry';
+import { unitWithPart } from '../../../lib/labValueFormat';
 import { formatValue } from '../../lab/chartBody';
 import { HtmlInsightBody } from '../../lab/HtmlInsightBody';
 import { LabAppBody } from '../../lab/LabAppBody';
@@ -201,9 +202,9 @@ function FunnelExplorerBody({ slug, fullscreen, onExitFullscreen, fallback }: {
  */
 function InsightHeadline({ detail, variant }: { detail: InsightDetail; variant: 'number' | 'trend' | 'delta' }) {
   const tx = useWbText();
-  const points = detail.cache?.series?.[0]?.points ?? [];
+  const points = detail.headline?.points ?? detail.cache?.series?.[0]?.points ?? [];
   const latest = detail.cache?.latest ?? points[points.length - 1]?.v ?? null;
-  const unit = detail.cache?.unit ?? detail.insight.unit ?? null;
+  const unit = unitWithPart(detail.cache?.unit ?? detail.insight.unit, detail.headline?.part);
   const prev = points.length >= 2 ? points[points.length - 2].v : null;
   const delta = latest !== null && prev !== null ? latest - prev : null;
   const value = formatValue(latest, null);

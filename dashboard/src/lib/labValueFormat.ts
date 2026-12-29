@@ -7,3 +7,8 @@ export function formatValue(v: number | null, unit: string | null): string {
   if (v === null) return '\u2014';
   return `${v.toLocaleString()}${unit ? ` ${unit}` : ''}`;
 }
+
+/** What stands beside a number: "x · Autumn", "$", or '' (mirror of `src/lib/lab/headline.ts`): a part's number never goes without its name. */
+export function unitWithPart(unit: string | null | undefined, part: string | null | undefined): string {
+  return [unit, part].filter(Boolean).join(' · ');
+}

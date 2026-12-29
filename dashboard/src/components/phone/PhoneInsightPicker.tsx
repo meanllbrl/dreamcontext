@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { useLabInsights, type InsightSummary } from '../../hooks/useLab';
 import { fold, foldRange } from '../../lib/textFold';
+import { unitWithPart } from '../../lib/labValueFormat';
 import { formatValue } from '../lab/chartBody';
 import { LabScope } from './LabScope';
 import { ageWords, ProjectMark, shortDate } from './PhoneInsightFace';
@@ -68,7 +69,7 @@ function Row({ i, added, busy, query = '', onAdd }: { i: InsightSummary; added: 
       </span>
       <span className="pg-wi-val">
         <b>{i.latest === null ? '—' : formatValue(i.latest, null)}</b>
-        <small data-tone={warn ? 'warn' : undefined}>{age}</small>
+        <small data-tone={warn ? 'warn' : undefined}>{unitWithPart(i.latestPart, age)}</small>
       </span>
       {added ? (
         <span className="pg-wg-added" data-testid="pg-wg-added"><PgIcon name="check" size={18} />{t('phone.widgets.gallery.added')}</span>

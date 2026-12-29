@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { InsightSummary } from '../../hooks/useLab';
+import { unitWithPart } from '../../lib/labValueFormat';
 import { fmtMetricValue } from './chrome';
 import './InsightPicker.css';
 
@@ -85,7 +86,7 @@ export function InsightPicker({ insights, selected, objectiveSlug, onSelect, dis
           <span className="inp-chip-icon"><FlaskIcon /></span>
           <span className="inp-chip-label">{current.title}</span>
           {current.latest !== null && (
-            <span className="inp-chip-value">{fmtMetricValue(current.latest, current.unit)}</span>
+            <span className="inp-chip-value">{unitWithPart(fmtMetricValue(current.latest, current.unit), current.latestPart)}</span>
           )}
           {current.stale && <span className="inp-chip-stale" title="Cached value is past its TTL — refresh from the Insights page">stale</span>}
           <button type="button" className="inp-chip-change" onClick={() => setOpen((o) => !o)} disabled={disabled} title="Connect a different insight">change</button>
@@ -122,7 +123,7 @@ export function InsightPicker({ insights, selected, objectiveSlug, onSelect, dis
                       <span className="inp-row-title">{i.title}</span>
                       {feedsOther && <span className="inp-row-feeds" title={`Currently feeds "${feedsOther}" — picking it moves it here`}>feeds {feedsOther}</span>}
                     </span>
-                    <span className="inp-row-value">{i.latest !== null ? fmtMetricValue(i.latest, i.unit) : '—'}</span>
+                    <span className="inp-row-value">{i.latest !== null ? unitWithPart(fmtMetricValue(i.latest, i.unit), i.latestPart) : '—'}</span>
                     <span className="inp-row-slug">{i.slug}</span>
                   </div>
                 );

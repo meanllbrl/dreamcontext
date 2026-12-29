@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useTheses } from '../../hooks/useTheses';
 import { useLabInsights } from '../../hooks/useLab';
+import { unitWithPart } from '../../lib/labValueFormat';
 import { fmtMetricValue } from '../roadmap/chrome';
 import { ConfidenceBar } from './ConfidenceBar';
 import './LearningSection.css';
@@ -85,7 +86,7 @@ export function LearningSection({ objectiveSlug, onOpenThesis, onOpenBoard }: Le
                   <span className="ls-insight-chip-icon">◈</span>
                   <span className="ls-insight-chip-label">{summary?.title ?? slug}</span>
                   {summary && summary.latest !== null && (
-                    <span className="ls-insight-chip-value">{fmtMetricValue(summary.latest, summary.unit)}</span>
+                    <span className="ls-insight-chip-value">{unitWithPart(fmtMetricValue(summary.latest, summary.unit), summary.latestPart)}</span>
                   )}
                 </span>
               );
