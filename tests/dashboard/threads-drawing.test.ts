@@ -87,6 +87,9 @@ describe('a post\'s drawing has no say in the app', () => {
     expect(body).not.toMatch(/<meta/i);
     const held = buildChatSrcdoc({ html: '<BASE href="https://x.test"><div><template shadowRootMode="closed">a</template></div>', tokens: {}, hostScriptsOnly: true }).split('</head><body>')[1];
     expect(held).not.toMatch(/<base|[^-]shadowrootmode/i);
+    // A chart saved by a drawing program: its notes are no refresh, and stay as written.
+    const chart = '<svg><metadata>made by</metadata><g><rect width="80" height="90"/></g></svg>';
+    expect(buildChatSrcdoc({ html: chart, tokens: {}, hostScriptsOnly: true })).toContain(chart);
     expect(buildChatSrcdoc({ html, tokens: {}, hostScriptsOnly: true })).not.toContain(nonce as string);
     // The chat is as it was.
     const chat = buildChatSrcdoc({ html, tokens: {} });

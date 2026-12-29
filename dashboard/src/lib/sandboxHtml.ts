@@ -116,7 +116,7 @@ export function resolveTokens(tokens: readonly string[]): Record<string, string>
  * `hostScriptsOnly`: no press or key takes the frame to another page, whatever element carries the
  * address. So EVERY press loses the browser's own answer, with no exception to get wrong, and the few
  * answers that stay inside the page are given here by hand: a `#` link, a fold, a label, a tick box.
- * The menu of a link (its "Open Link") does not open either.
+ * The browser's own menu ("Open Link") does not open either.
  */
 const STAY = `<style>a, area, [href] { -webkit-touch-callout: none !important; }</style><script>(function () {
   function near(e, s) { return e.target && e.target.closest ? e.target.closest(s) : null; }
@@ -145,12 +145,13 @@ const STAY = `<style>a, area, [href] { -webkit-touch-callout: none !important; }
     }
   }, true);
   window.addEventListener('auxclick', function (e) { e.preventDefault(); }, true);
-  window.addEventListener('contextmenu', function (e) { if (near(e, 'a, area, [href]')) e.preventDefault(); }, true);
+  window.addEventListener('contextmenu', function (e) { e.preventDefault(); }, true);
 })();</script>`;
 
 /** What the parser would act on by itself, made unknown to it: a refresh, another base for the page's
- *  addresses, and a shadow root (where a link hides from the page). */
-const inertMarkup = (html: string): string => html.replace(/<(meta|base)/gi, '<x-$1').replace(/shadowrootmode/gi, 'x-$&');
+ *  addresses, and a shadow root (where a link hides from the page). Whole names only: an SVG's
+ *  `<metadata>` is not a refresh, and renamed it would swallow every shape after it. */
+const inertMarkup = (html: string): string => html.replace(/<(meta|base)(?=[\s/>])/gi, '<x-$1').replace(/shadowrootmode/gi, 'x-$&');
 
 function newNonce(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');

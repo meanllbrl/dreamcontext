@@ -195,7 +195,7 @@ const LINKS = {
   ticked: `<a href="${AWAY}"><input type="checkbox" id="go"></a>`,
   folded: `<details><summary><a href="${AWAY}">${GO}</a></summary><p>In</p></details>`,
 };
-const WORKS = draw(`<p>Works words</p><details><summary>Fold</summary><p>Inside the fold</p></details>
+const WORKS = draw(`<p>Works words</p><svg width="120" height="100"><metadata>made by</metadata><g><rect id="bar" width="80" height="90"/></g></svg><details><summary>Fold</summary><p>Inside the fold</p></details>
 <label id="lab">Tick <input type="checkbox" id="box"></label><input type="radio" name="r" id="r1" checked><input type="radio" name="r" id="r2"><label>Turn <button id="turn">Turn</button></label><p><a href="#far">Down</a></p><div style="height:3000px"></div><p id="far">Far end</p>`);
 
 async function links(name, phone) {
@@ -234,6 +234,8 @@ async function links(name, phone) {
       await p.context().close();
     }));
     const { p, frame, text } = await large(engine, 'What works', WORKS);
+    const bar = await frame.locator('#bar').boundingBox();
+    check(`${engine}: a chart with its program's notes is drawn`, bar?.width === 80 && bar.height === 90, JSON.stringify(bar));
     await frame.locator('summary').click();
     const folds = /Inside the fold/.test(await text());
     await frame.locator('summary').click();
