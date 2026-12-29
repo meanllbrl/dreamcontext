@@ -22,7 +22,7 @@ import { dc } from './lib/dc.mjs';
 | `dc.team.thread(member)` | ✗ | ✓ | |
 | `dc.mcp.call(server, tool, args)` | ✗ | ✓ | key-based MCP only (no Claude, no OAuth connectors) |
 | `dc.notify({body, sound, banner, notch, path})` | ✓ | ✓ | Mac banner titled with the app's name, wearing the app's icon (never a notch row); 30/min. See "dc.notify" below |
-| `dc.automations.create(manifest)` / `.list()` | ✗ | ✓ | agent automations owned by this app |
+| `dc.automations.create(manifest)` / `.list()` | ✗ | ✓ | agent automations owned by this app; may carry a `condition`. See "dc.automations.create" below |
 | `dc.schedules.list()` | ✓ | ✓ | next/last runs |
 | `dc.theme()` | ✓ | ✓ | `light` / `dark` / `system`; the page also gets `<html data-theme>` and a `dc-theme` event |
 | `dc.copy(text)` | ✓ | ✗ | the Mac pasteboard, Turkish intact |
@@ -82,6 +82,35 @@ for permission, and until the owner allows it banners stay silent and off screen
 the answer says `banner: true`.
 
 A backend-less app (only `public/`) can use every ✓-page call; anything backend-only needs a backend.
+
+### dc.automations.create
+
+`{ title, prompt }` makes a routine with its own prompt; `{ title, agent, job }` gives a job to an
+AI Team member. When: `days` (`'daily'` or `['mon', …]`) with `at: '09:00'`, or `slots`.
+
+Give it a `condition` when it should act only if something is true: a shell script the scheduled
+fire runs first, with no model, so a check that finds nothing costs no tokens.
+
+```js
+const { automation } = await dc.automations.create({
+  title: 'New orders', prompt: 'Summarise the new orders.', days: 'daily', at: '09:00',
+  condition: 'test -s orders/new.csv && cat orders/new.csv',
+});
+```
+
+- Exit 0 = true, exit 1 = false, anything else = a loud error. On true the agent wakes and reads
+  what the script printed. `conditionWake: false` turns it round: wake when the script is NOT true.
+- It runs in the project folder, not the app's: write paths from there. At most 4000 characters and
+  60 seconds. A `{ title, prompt, mode: 'call' }` routine has no scheduled fire, so it cannot have one
+  (with `agent`, `mode` is ignored: the routine is always scheduled).
+- **It waits for the owner.** A routine with a condition never runs until the owner reads the script
+  and approves it in dreamcontext; the app cannot approve it. The answer says so:
+  `automation.approved` is `false`. Show that in the app, never "scheduled":
+  `automation.approved ? 'Scheduled' : 'Waiting for your approval in dreamcontext'`. To see it
+  change, find the routine by `slug` in `(await dc.automations.list()).automations` and read
+  `approved` again.
+- Backend only, like the rest of this call, and refused with `shared_live` while a live link is open.
+  A script that cannot be stored is an `invalid` error whose message says why.
 
 ### dc.data
 

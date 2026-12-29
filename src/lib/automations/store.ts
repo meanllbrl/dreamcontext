@@ -1642,7 +1642,8 @@ export interface CreateAutomationInput {
   /** Where the `ok` summary is also posted (slack-izin-profili C5). Consent as `reply`. */
   post?: string[];
   /** The condition script a scheduled fire runs before any model (kosullu-otomasyon C1). Set by the
-   *  CLI's `--condition` and the `super schedule` verb, never by a page. */
+   *  CLI's `--condition`, the `super schedule` verb and an app's backend (`/__dc/automations`),
+   *  never by a page: a dashboard body that carries one is a 400. */
   condition?: string;
   /** `false`: wake when the script is NOT true. Needs `condition`. */
   conditionWake?: boolean;
