@@ -28,6 +28,7 @@ import {
   type ThreadPostKind,
   type ThreadPostPriority,
 } from '../automations/types.js';
+import { shortWords } from './post-blocks.js';
 import {
   globalAgentHome,
   globalAgentsDir,
@@ -155,14 +156,13 @@ export interface FeedHanded {
 export interface FeedSaid {
   kind: 'owner' | 'agent';
   at: string;
-  /** What was said: his words whole, an agent's cut to {@link SAID_TEXT_MAX} (the phone's conversation draws it as a bubble). */
+  /** What was said, whole (the phone's conversation draws it as a bubble). */
   text?: string;
+  /** An older version cut it when it saved it (`ThreadEntry.cut`). */
+  cut?: true;
   /** His message's own id (`ThreadEntry.sayId`). */
   sayId?: string;
 }
-
-/** The longest `said` text the feed carries (the thread holds the rest). */
-export const SAID_TEXT_MAX = 2000;
 
 export interface FeedPost {
   ref: string;
@@ -171,6 +171,8 @@ export interface FeedPost {
   source: 'post' | 'run';
   title: string;
   body: string;
+  /** An older version cut the body when it saved it (`ThreadEntry.cut`). */
+  cut?: true;
   /** The title is only the body's own first line cut short (an untitled run post whose first
    *  line is too long): the row draws no separate title line. */
   titleInBody?: true;
@@ -700,8 +702,7 @@ function titleFromText(text: string): string {
   const lines = text.split('\n');
   const words = lines.filter((l) => !ATTACHED_LINE.test(l)).join('\n');
   const plain = plainPostText(words) || (ATTACHED_LINE.exec(lines.find((l) => ATTACHED_LINE.test(l)) ?? '')?.[1] ?? '');
-  if (plain.length <= THREAD_POST_TITLE_MAX_CHARS) return plain;
-  return `${plain.slice(0, THREAD_POST_TITLE_MAX_CHARS - 1).trimEnd()}…`;
+  return shortWords(plain, THREAD_POST_TITLE_MAX_CHARS);
 }
 
 function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: number): Built[] {
@@ -782,6 +783,7 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
         source: b.source,
         title: b.title,
         body: b.body ?? b.first.text,
+        ...(b.first.cut ? { cut: true as const } : {}),
         ...(b.titleInBody ? { titleInBody: true as const } : {}),
         ...(from && from !== b.project && visible(from) ? { attachedIn: from } : {}),
         ...(b.first.files ? { files: b.first.files } : {}),
@@ -796,7 +798,7 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
         handed,
         said: b.own
           .filter((e) => e !== b.first && ((e.kind === 'user' && e.text.trim() !== '') || (b.source === 'run' && e.kind === 'agent')))
-          .map((e): FeedSaid => ({ kind: e.kind === 'user' ? 'owner' : 'agent', at: e.at, text: e.kind === 'user' ? e.text : e.text.slice(0, SAID_TEXT_MAX), ...(e.sayId ? { sayId: e.sayId } : {}) })),
+          .map((e): FeedSaid => ({ kind: e.kind === 'user' ? 'owner' : 'agent', at: e.at, text: e.text, ...(e.cut ? { cut: true as const } : {}), ...(e.sayId ? { sayId: e.sayId } : {}) })),
         last: lastVisible.at,
         lastId: lastVisible.id,
         ...(b.run ? { run: b.run } : {}),

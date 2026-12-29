@@ -4,6 +4,7 @@ import { listSharedAgentSlugs, listSharedSlugs } from './sharing.js';
 import { automationCacheDir, listAutomationJobs, readAutomationCache } from './store.js';
 import { plainPostText, readThread } from './threads.js';
 import type { ThreadEntry } from './types.js';
+import { shortWords } from '../threads/post-blocks.js';
 import { threadEntriesHere } from '../agents/agent-sync.js';
 import { recentTalkRows } from '../agents/talks.js';
 
@@ -87,7 +88,7 @@ function stamp(iso: string): string {
 function lineFor(e: ThreadEntry & { source: string }, agentSlug: string, perItem: number): string {
   const rows = e.summary?.map((r) => `${r.key}: ${r.value}`).join('; ') ?? '';
   let text = [plainPostText(e.text), rows].filter(Boolean).join(' — ');
-  if (text.length > perItem) text = `${text.slice(0, Math.max(0, perItem - 1)).trimEnd()}…`;
+  text = shortWords(text, perItem);
   const where = e.source === TALK_SOURCE ? ' (in a chat with you)' : e.source === agentSlug ? '' : ` (in ${e.source})`;
   // An app's words are never the owner's, whoever typed them (dreamcontext-apps plan r19).
   // A Super relay row opens with a Super envelope (the markers `ownerWords` cuts at): it is the

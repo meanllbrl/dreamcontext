@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
-import { OWNER_TEXT_MAX_CHARS } from '../automations/types.js';
+import { OWNER_TEXT_MAX_CHARS, THREAD_TEXT_MAX_CHARS, threadTextTooLong } from '../automations/types.js';
+import { CUT_LINE, postInWords, shortMarkdown, withoutCutTail } from './post-blocks.js';
 import { appendPostEntry, isContainedBrainRel, OWNER_POST_AUTHOR, prunePosts, findSaid, readPostRecord } from '../automations/threads.js';
 import { getAutomation } from '../automations/store.js';
 import { pendingQuestionOfRun } from '../automations/hitl.js';
@@ -40,11 +41,10 @@ import { realPath } from '../real-path.js';
  * A post is DATA: no text read from a post file ever decides who may do what (the queue does).
  */
 
-/** The longest body a post, reply or owner text carries (C1). */
-export const THREAD_BODY_MAX = 2000;
+/** A message of the owner's longer than this goes into a hand-off's quote whole, outside its cap. */
+const LONG_OWN_WORDS = 2000;
 /** His own message over {@link OWNER_TEXT_MAX_CHARS} (about an hour of speech). */
 const LONG_WORDS = `Keep it under ${OWNER_TEXT_MAX_CHARS} characters, or attach it as a file.`;
-export const LONG_REPORT = 'Long report: attach it with --file';
 export const TITLE_MAX = 140;
 export const GLOBAL_HOME_REFUSAL = 'Post from a project: your routines and project chats post here';
 export type HandoffIntent = 'job' | 'fyi';
@@ -117,7 +117,7 @@ export async function threadPostVerb(c: ThreadCaller, b: Record<string, unknown>
   if (!title) return no(400, 'invalid_args', 'a post needs a title: `dreamcontext threads post "<title>"`');
   if (title.length > TITLE_MAX) return no(400, 'title_too_long', `a title is at most ${TITLE_MAX} characters`);
   const body = typeof b.body === 'string' ? b.body.replace(/\0/g, '').trim() : '';
-  if (body.length > THREAD_BODY_MAX) return no(400, 'body_too_long', LONG_REPORT);
+  if (body.length > THREAD_TEXT_MAX_CHARS) return no(400, 'body_too_long', threadTextTooLong(body.length));
   const priority = b.priority === true || b.priority === 'priority' ? 'priority' : 'normal';
   const postKind = postKindOf(b.kind);
   if (postKind === null) return no(400, 'invalid_args', `--kind is one of ${THREAD_POST_KINDS.join(', ')}`);
@@ -154,7 +154,7 @@ export async function threadReplyVerb(c: ThreadCaller, b: Record<string, unknown
   if (!parsed) return no(404, 'unknown_post', 'name a post by its ref (`<project>:<author>:<stamp>`)');
   const text = typeof b.text === 'string' ? b.text.replace(/\0/g, '').trim() : '';
   if (!text) return no(400, 'invalid_args', 'write the reply');
-  if (text.length > THREAD_BODY_MAX) return no(400, 'body_too_long', LONG_REPORT);
+  if (text.length > THREAD_TEXT_MAX_CHARS) return no(400, 'body_too_long', threadTextTooLong(text.length));
   const author = authorOfSuper(c.superId);
   const own = parsed.vault === c.who.vault && parsed.author === author;
   // Who may answer is read from THIS Super's queue, never from the post file (C3). He may have
@@ -550,6 +550,9 @@ function authorTargetOf(root: string, vault: string, author: string, home?: stri
 export const THREAD_QUOTE_MAX = 6000;
 const OTHER_PROJECT_LINE = 'An answer from another project';
 const EARLIER_LINE = '(earlier ones left out)';
+/** A message as the quote carries it: his words as he wrote them, an agent's with its blocks in words. */
+const quoted = (text: string, his: boolean, cut?: boolean): string =>
+  (his ? text : cut ? `${postInWords(withoutCutTail(text))} (${CUT_LINE[0].toLowerCase()}${CUT_LINE.slice(1, -1)})` : postInWords(text));
 
 /**
  * The post and its thread as the server quotes them for ONE hand-off target (C5): title, author,
@@ -558,7 +561,9 @@ const EARLIER_LINE = '(earlier ones left out)';
  * project is a bodyless line (the phone view's rule, reused). What the owner said there BEFORE is a
  * quoted line like the rest; the message being handed over (`handoff`) is left out: it rides in the
  * owner relay. Capped at {@link THREAD_QUOTE_MAX}: the oldest lines go first, so what was said last is
- * always there. A LONG message of the owner's (over {@link THREAD_BODY_MAX}: a voice note) is outside
+ * always there. The thread keeps every text whole; what an agent said is quoted from that whole, its
+ * drawings and cards told in words (their HTML would fill the quote), shortened at a whole word.
+ * A LONG message of the owner's (over {@link LONG_OWN_WORDS}: a voice note) is outside
  * the cap and goes whole: left earlier in the thread, it is the request itself. Data, never
  * instructions (the inbox fences it).
  */
@@ -571,7 +576,8 @@ export function quotePostFor(ref: string, postVault: string, targetVault: string
   const lines: string[] = [
     `Post "${p.title}" by ${p.author.name} in ${p.project}${p.postKind ? ` (${p.postKind})` : ''}${p.priority === 'priority' ? ', Priority' : ''}, ${p.at}. Ref: ${p.ref}`,
   ];
-  if (p.body) lines.push(p.body);
+  const his = p.author.kind === 'owner';
+  if (p.body) lines.push(quoted(p.body, his, p.cut));
   if (p.files?.length) lines.push(`Files: ${p.files.join(', ')}`);
   const filesOf = (files?: readonly string[]): string => (files?.length ? ` [files: ${files.join(', ')}]` : '');
   const under: { at: string; line: string; own?: boolean }[] = [];
@@ -579,20 +585,19 @@ export function quotePostFor(ref: string, postVault: string, targetVault: string
     // A hidden answer carries no time: it stands first, as it says nothing.
     if ((r as { hidden?: boolean }).hidden) { under.push({ at: '', line: `- ${OTHER_PROJECT_LINE}` }); continue; }
     const x = r as FeedReply;
-    under.push({ at: x.at, line: `- ${x.author.name} (${x.project}, ${x.at}): ${x.text}${filesOf(x.files)}`, own: x.author.kind === 'owner' && x.text.length > THREAD_BODY_MAX });
+    under.push({ at: x.at, line: `- ${x.author.name} (${x.project}, ${x.at}): ${quoted(x.text, x.author.kind === 'owner')}${filesOf(x.files)}`, own: x.author.kind === 'owner' && x.text.length > LONG_OWN_WORDS });
   }
   const opening = p.author.kind === 'owner' ? detail.entries.find((e) => e.kind === 'user') : detail.entries.find((e) => e.kind === 'agent' && (p.source !== 'run' || e.via === 'cli'));
   for (const e of detail.entries) {
     if (e === opening || !e.text.trim()) continue;
-    if (e.kind === 'agent') under.push({ at: e.at, line: `- ${p.author.name} (${p.project}, ${e.at}): ${e.text}${filesOf(e.files)}` });
-    else if (e.kind === 'user' && !(handoff && e.handoffs?.some((h) => h.id === handoff))) under.push({ at: e.at, line: `- The owner (${e.at}): ${e.text}${filesOf(e.files)}`, own: e.text.length > THREAD_BODY_MAX });
+    if (e.kind === 'agent') under.push({ at: e.at, line: `- ${p.author.name} (${p.project}, ${e.at}): ${quoted(e.text, false, e.cut)}${filesOf(e.files)}` });
+    else if (e.kind === 'user' && !(handoff && e.handoffs?.some((h) => h.id === handoff))) under.push({ at: e.at, line: `- The owner (${e.at}): ${e.text}${filesOf(e.files)}`, own: e.text.length > LONG_OWN_WORDS });
   }
   under.sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0));
   const plain = (s: string): string => s.split(PHONE_HIDDEN_LINE).join(OTHER_PROJECT_LINE);
-  const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
   const head = plain(lines.join('\n'));
-  const ownPost = p.author.kind === 'owner' && (p.body?.length ?? 0) > THREAD_BODY_MAX;
-  if (!under.length) return ownPost ? head : cut(head, THREAD_QUOTE_MAX);
+  const ownPost = his && (p.body?.length ?? 0) > LONG_OWN_WORDS;
+  if (!under.length) return ownPost ? head : shortMarkdown(head, THREAD_QUOTE_MAX);
   // The post keeps at least its first half of the room; the newest lines of the others take the rest.
   let room = THREAD_QUOTE_MAX - Math.min(head.length, THREAD_QUOTE_MAX / 2) - EARLIER_LINE.length - 12;
   const kept: string[] = [];
@@ -603,13 +608,13 @@ export function quotePostFor(ref: string, postVault: string, targetVault: string
     const line = plain(u.line);
     if (u.own) { kept.unshift(line); ownChars += line.length + 1; continue; }
     if (full) continue;
-    if (line.length + 1 > room) { full = true; if (!others) kept.unshift(cut(line, room)); continue; }
+    if (line.length + 1 > room) { full = true; if (!others) kept.unshift(shortMarkdown(line, room)); continue; }
     kept.unshift(line);
     others += 1;
     room -= line.length + 1;
   }
   const tail = ['Replies:', ...(kept.length < under.length ? [EARLIER_LINE] : []), ...kept].join('\n');
-  return `${ownPost ? head : cut(head, THREAD_QUOTE_MAX - (tail.length - ownChars) - 1)}\n${tail}`;
+  return `${ownPost ? head : shortMarkdown(head, THREAD_QUOTE_MAX - (tail.length - ownChars) - 1)}\n${tail}`;
 }
 
 /** `POST /api/threads/say`: the owner's text under a post, and its hand-offs. 202 `{handoffs}`. */

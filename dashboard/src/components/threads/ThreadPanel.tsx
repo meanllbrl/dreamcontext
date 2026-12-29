@@ -166,6 +166,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, onGone, phone
               at={hhmm(post.at)}
               title={post.titleInBody ? undefined : post.title}
               body={post.body}
+              cut={post.cut}
               attachedProject={post.attachedIn}
               mentions={mentions.rows}
               files={post.files}
@@ -204,7 +205,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, onGone, phone
                 return (
                   <ThreadPostMessage key={l.key} testId="threads-thread-reply" itemId={l.key}
                     author={author}
-                    at={hhmm(l.at)} body={l.text} mentions={mentions.rows}
+                    at={hhmm(l.at)} body={l.text} cut={l.cut} mentions={mentions.rows}
                     files={l.files} />
                 );
               }

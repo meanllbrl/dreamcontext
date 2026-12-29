@@ -177,7 +177,7 @@ export function drawingLines(html: string): string[] {
 
 // ─── Every other block's words ──────────────────────────────────────────────
 
-const clip = (s: string, max: number): string => { const c = Array.from(s); return c.length > max ? `${c.slice(0, max - 1).join('').trimEnd()}…` : s; };
+const clip = shortWords;
 /** A value of a card as one line of text; anything but a string is nothing. */
 const str = (v: unknown, max = 400): string => (typeof v === 'string' ? clip(v.replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim(), max) : '');
 const list = (v: unknown, max: number): Record<string, unknown>[] => (Array.isArray(v) ? v.slice(0, max) : [])
@@ -290,10 +290,77 @@ export function blockWords(b: PostBlock, form: 'md' | 'bare'): string {
 }
 
 /** The post as markdown with every block told in words: what goes on the clipboard. */
-export function postInWords(md: string): string {
+export const postInWords = (md: string): string => wordsOf(md, 'md');
+/** The same for a place that sends the text as it is (Telegram, Slack): a block's words with no markdown
+ *  of their own, what was written around the blocks untouched. */
+export const postInBareWords = (md: string): string => wordsOf(md, 'bare');
+
+function wordsOf(md: string, form: 'md' | 'bare'): string {
   const pieces = postPieces(md);
   if (!pieces.some((p) => p.kind === 'block')) return md;
-  return pieces.map((p) => (p.kind === 'text' ? p.text.trim() : blockWords(p, 'md'))).filter(Boolean).join('\n\n');
+  return pieces.map((p) => (p.kind === 'text' ? p.text.trim() : blockWords(p, form))).filter(Boolean).join('\n\n');
+}
+
+// ─── The short forms ────────────────────────────────────────────────────────
+//
+// A thread keeps what was said whole. A place with little room makes its short form HERE, from the
+// whole text: never half a word, never the inside of a block.
+
+/** `s` in at most `max` characters, "…" included, ending at a whole word. */
+export function shortWords(s: string, max: number): string {
+  if (s.length <= max) return s;
+  if (max <= 1) return max === 1 ? '…' : '';
+  let at = max - 1;
+  if (!/\s/.test(s[at])) {
+    let space = at - 1;
+    while (space > 0 && !/\s/.test(s[space])) space--;
+    // One word longer than half the room is cut inside: an address, never a sentence's word.
+    if (space > max / 2) at = space;
+  }
+  // Never between the two halves of one character (an emoji).
+  if (/[\ud800-\udbff]/.test(s[at - 1])) at--;
+  return `${s.slice(0, at).trimEnd()}…`;
+}
+
+/** Does this text stop inside a code fence that was never closed? Where that fence starts, or -1. */
+function openFence(md: string): number {
+  let at = 0;
+  let open: { mark: string; at: number } | null = null;
+  for (const line of md.split('\n')) {
+    const m = /^(?:[ \t]*(?:>|[-*+][ \t]|\d{1,9}[.)][ \t]))*[ \t]*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (m && !open && !(m[1][0] === '`' && m[2].includes('`'))) open = { mark: m[1], at };
+    else if (m && open && m[1][0] === open.mark[0] && m[1].length >= open.mark.length && !m[2].trim()) open = null;
+    at += line.length + 1;
+  }
+  return open ? open.at : -1;
+}
+export const endsInsideBlock = (md: string): boolean => openFence(md.replace(/\r\n?/g, '\n')) >= 0;
+
+/** The post as markdown in at most `max` characters: its chat blocks told in words, then cut at a whole
+ *  word, before a code block that does not fit (one that opens the post is closed again). */
+export function shortMarkdown(md: string, max: number): string {
+  const words = postInWords(md).replace(/\r\n?/g, '\n').trim();
+  if (words.length <= max) return words;
+  const cut = shortWords(words, max);
+  const fence = openFence(cut);
+  if (fence < 0) return cut;
+  const before = cut.slice(0, fence).trimEnd();
+  if (before) return `${before}…`;
+  const mark = /`{3,}|~{3,}/.exec(cut)![0];
+  return `${shortWords(words, max - mark.length - 1)}\n${mark}`;
+}
+
+/** What an old record that was cut is shown with, after its text. */
+export const CUT_LINE = 'The rest of this message was not kept.';
+
+/** The text of a record that was cut when it was saved, without the half word (or half tag) it ends in. */
+export function withoutCutTail(md: string): string {
+  const inside = endsInsideBlock(md);
+  let at = md.length;
+  while (at > 0 && !/\s/.test(md[at - 1]) && !(inside && md[at - 1] === '>')) at--;
+  // One unbroken run of characters: there is no half word to tell.
+  if (at === 0) return md;
+  return inside ? md.slice(0, at) : `${md.slice(0, at).trimEnd()}…`;
 }
 
 /**

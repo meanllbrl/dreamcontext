@@ -3,7 +3,6 @@ import { join, resolve } from 'node:path';
 import { defaultNotify } from '../lib/automations/runner.js';
 import { checkScheduler, newWatchMemory, WATCH_EVERY_MS, type Outage } from '../lib/automations/scheduler-watch.js';
 import { appendPostEntry } from '../lib/automations/threads.js';
-import { THREAD_POST_BODY_MAX_CHARS } from '../lib/automations/types.js';
 import { both } from '../lib/telegram/both.js';
 import type { RoomLang } from '../lib/telegram/room-lines.js';
 import { resolvePostChannel } from '../lib/threads/channels.js';
@@ -46,7 +45,10 @@ const when = (iso: string, lang: RoomLang): string =>
 
 const plain = (s: string): string => s.replace(/[\r\n`*_[\]]+/g, ' ').trim();
 
-/** The message, whole: every routine by name; past a post's length, counts per project instead. */
+/** Past this the message names projects, not every routine: a page of names is not read. */
+const NAMED_MAX = 2000;
+
+/** The message, whole: every routine by name; past {@link NAMED_MAX}, counts per project instead. */
 export function outageText(o: Outage, lang: RoomLang, nameOf: (root: string) => string): { title: string; body: string } {
   const say = LINES[lang];
   const lost = o.missed.filter((m) => m.lost > 0);
@@ -59,7 +61,7 @@ export function outageText(o: Outage, lang: RoomLang, nameOf: (root: string) => 
     ...(late.length ? ['', say.late, ...rows(late, false)] : []),
   ].join('\n');
   const named = build((list, counts) => list.map((m) => `- ${plain(nameOf(m.projectRoot))} · ${plain(m.title)}${counts ? say.times(m.lost) : ''}`));
-  if (named.length <= THREAD_POST_BODY_MAX_CHARS) return { title: say.title, body: named };
+  if (named.length <= NAMED_MAX) return { title: say.title, body: named };
   return { title: say.title, body: build((list) => {
     const n = new Map<string, number>();
     for (const m of list) n.set(m.projectRoot, (n.get(m.projectRoot) ?? 0) + 1);

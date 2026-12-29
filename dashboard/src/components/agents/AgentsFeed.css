@@ -1059,6 +1059,9 @@ div.agent-msg-file--board:hover { border-color: var(--color-border); background:
   overflow-wrap: anywhere;
 }
 
+/* Under a message an older version cut when it saved it. */
+.agent-msg-cut { margin: 0; font-size: var(--font-size-sm); color: var(--color-text-secondary); }
+
 /* A post that carries the Chat's blocks: prose runs and cards are siblings in written order,
    spaced like the chat's own answer row. */
 .agent-msg-md--blocks {

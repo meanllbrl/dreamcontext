@@ -7,6 +7,7 @@ import { attachedIn, threadsParts } from './threadsBody';
 import { ThreadDrawing } from './ThreadDrawing';
 import { threadFilePath } from './threadsModel';
 import { LongMessage } from './LongMessage';
+import { withoutCutTail } from '../../../../src/lib/threads/post-blocks.js';
 import { AnswerBody } from '../sleepy/chat/AnswerBody';
 import { AnswerFiles } from '../sleepy/chat/AnswerFiles';
 import { SentMediaChip } from '../sleepy/chat/SentMediaChip';
@@ -72,17 +73,22 @@ export function ThreadFace({ author, size = 36 }: { author: ThreadRowAuthor; siz
  * picture he put in his message (`[Picture 1: <path>]` as the agent reads it) is one of its files. A
  * file, named in the words or attached, is read from the project the post came from and opens there.
  */
-export function ThreadContent({ project, attachedProject = project, body, mentions = NO_ROWS, files = NO_FILES, title }: {
+export function ThreadContent({ project, attachedProject = project, body: saved, cut = false, mentions = NO_ROWS, files = NO_FILES, title }: {
   project: string | null;
   /** Where what he put in the message was saved, when it is not `project`. */
   attachedProject?: string | null;
   /** The body as its author wrote it: never pre-escaped by a caller. */
   body: string;
+  /** An older version cut it when it was saved: it ends at its last whole word, and a line says the
+   *  rest was not kept. */
+  cut?: boolean;
   mentions?: readonly MentionRow[];
   /** The post's files, as it names them. */
   files?: readonly string[];
   title?: string;
 }) {
+  const { t } = useI18n();
+  const body = useMemo(() => (cut ? withoutCutTail(saved) : saved), [cut, saved]);
   const { text, paths: put, voices } = useMemo(() => attachedIn(body), [body]);
   const parts = useMemo(() => threadsParts(text, mentions), [text, mentions]);
   const drawing = parts.some((p) => p.kind === 'drawing');
@@ -99,6 +105,7 @@ export function ThreadContent({ project, attachedProject = project, body, mentio
             : <div key={i} data-hold-part={drawing ? '' : undefined}><AnswerBody reading onOpenFile={openNamed}><MarkdownPreview content={p.text} /></AnswerBody></div>))}
         </LongMessage>
       )}
+      {cut && <p className="th-cut" data-testid="threads-cut">{t('threads.msg.cut')}</p>}
       <AnswerFiles paths={paths} title={title ?? ''} onOpen={(path, group) => setOpen({ project, path, group })} />
     </>
   );
@@ -125,7 +132,7 @@ export function ThreadContent({ project, attachedProject = project, body, mentio
  * (the Mac, the tablet) the row has no gesture and no extra markup.
  */
 export function ThreadPostMessage({
-  author, at, title, body, attachedProject, mentions = NO_ROWS, files, footer, priority = false, unread = false, selected = false, seen, onOpen, testId, itemId, children, actions, sub,
+  author, at, title, body, cut, attachedProject, mentions = NO_ROWS, files, footer, priority = false, unread = false, selected = false, seen, onOpen, testId, itemId, children, actions, sub,
 }: {
   author: ThreadRowAuthor;
   /** hh:mm, already formatted. */
@@ -133,6 +140,8 @@ export function ThreadPostMessage({
   title?: string;
   /** The body as its author wrote it: never pre-escaped by a caller. */
   body: string;
+  /** The body was cut when an older version saved it (`FeedPost.cut`). */
+  cut?: boolean;
   /** Where his attached things were saved, when it is not the author's project (`FeedPost.attachedIn`). */
   attachedProject?: string;
   /** The thread's mention rows, so `@<token>` draws as its chip. */
@@ -196,7 +205,7 @@ export function ThreadPostMessage({
         {who}
         {sub}
         {title && <div className="th-title" data-testid="threads-post-title">{title}</div>}
-        <ThreadContent project={author.project ?? null} attachedProject={attachedProject} body={body} mentions={mentions} files={files} title={title} />
+        <ThreadContent project={author.project ?? null} attachedProject={attachedProject} body={body} cut={cut} mentions={mentions} files={files} title={title} />
         {footer}
         {children}
       </div>
@@ -216,7 +225,7 @@ export function ThreadPostMessage({
                 <div className="th-mb">
                   {who}
                   {title && <div className="th-title">{title}</div>}
-                  <ThreadContent project={author.project ?? null} body={body} mentions={mentions} files={files} title={title} />
+                  <ThreadContent project={author.project ?? null} body={body} cut={cut} mentions={mentions} files={files} title={title} />
                 </div>
               </div>
             </div>

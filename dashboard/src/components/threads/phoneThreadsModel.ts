@@ -318,7 +318,7 @@ export type ConversationItem =
    *  that unread post goes read on screen. */
   | { kind: 'mine'; key: string; at: string; text: string; ref: string; post?: FeedPost; seen?: SeenMark }
   /** `project`: where the reply was written (who spoke is told by `authorKey`). */
-  | { kind: 'reply'; key: string; at: string; text: string; author: FeedAuthor; project: string; ref: string; files?: string[]; seen?: SeenMark };
+  | { kind: 'reply'; key: string; at: string; text: string; cut?: true; author: FeedAuthor; project: string; ref: string; files?: string[]; seen?: SeenMark };
 
 /** The post a bubble marks read when it is on screen (the card's `data-seen-*` pair). */
 export interface SeenMark { ref: string; last: string }
@@ -367,7 +367,7 @@ export function conversationItems(posts: readonly FeedPost[], unreadFrom?: Unrea
       const text = s.text?.trim();
       if (!text) return;
       if (s.kind === 'owner') own.push({ at: s.at, item: { kind: 'mine', key: `said:${p.ref}:${i}`, at: s.at, text, ref: p.ref } });
-      else own.push({ at: s.at, item: { kind: 'reply', key: `said:${p.ref}:${i}`, at: s.at, text, author: p.author, project: p.project, ref: p.ref } });
+      else own.push({ at: s.at, item: { kind: 'reply', key: `said:${p.ref}:${i}`, at: s.at, text, author: p.author, project: p.project, ref: p.ref, ...(s.cut ? { cut: true as const } : {}) } });
     });
     for (const r of p.replies) {
       if (isHidden(r) || !r.text.trim()) continue;

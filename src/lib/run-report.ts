@@ -93,7 +93,7 @@ export function buildInterruptedReport(command: string): string {
 
 /**
  * Fit a run report into a host with a hard length cap — an agent thread's reply is at most
- * 2,000 characters (`THREAD_TEXT_MAX_CHARS`, server-enforced) where the chat's is not capped,
+ * 65,536 characters (`OWNER_TEXT_MAX_CHARS`, server-enforced) where the chat's is not capped,
  * and a refused report is a command that ran and never said so. The OUTPUT TAIL gives way,
  * from its oldest lines, because the head (the command, the exit code) is what the agent
  * cannot work without and the newest output is where an error is. Anything that is not a

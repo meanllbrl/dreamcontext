@@ -3,7 +3,7 @@ import { parseJsonBody, sendJson } from '../middleware.js';
 import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 import { isMacExposed, isMacOriginAllowed, isPhoneSocket, macExposedVaults } from '../phone-origin.js';
 import { hasValidDeviceSession } from '../handsfree-auth.js';
-import { buildThreadsFeed, readThreadDetail, threadsViewOpts, unreadSummary, type FeedFilters } from '../../lib/threads/feed.js';
+import { buildThreadsFeed, readThreadDetail, threadsViewOpts, unreadSummary, type FeedFilters, type FeedPost } from '../../lib/threads/feed.js';
 import { parseRef, resolvePostRef } from '../../lib/threads/ref.js';
 import { agentActivity } from '../automation-job.js';
 import { markPostRead, markPostsRead } from '../../lib/threads/read.js';
@@ -138,11 +138,19 @@ function readSeen(req: IncomingMessage, res: ServerResponse, raw: unknown[]): vo
   sendJson(res, 200, { ok: true, read: marks.map((m) => ({ ref: m.ref, read: m.lastId })) });
 }
 
+/** A feed row as it is sent: a reply's own words once. Its record's entries repeat them, and they are
+ *  whole now, so the list would carry every long answer twice. */
+export function onTheWire(p: FeedPost): FeedPost {
+  if (!p.replies.length) return p;
+  return { ...p, replies: p.replies.map((r) => ('entries' in r ? { ...r, entries: r.entries.map((e) => (e.text === r.text ? { ...e, text: '' } : e)) } : r)) };
+}
+
 /** The handlers on an already parsed body: the routes below and the tests call these. */
 export const THREADS_HANDLERS = {
   async feed(req: IncomingMessage, res: ServerResponse): Promise<void> {
     try {
-      sendJson(res, 200, buildThreadsFeed({ ...phoneOpts(req), filters: feedFilters(queryOf(req)) }));
+      const feed = buildThreadsFeed({ ...phoneOpts(req), filters: feedFilters(queryOf(req)) });
+      sendJson(res, 200, { ...feed, posts: feed.posts.map(onTheWire) });
     } catch { refuse(res, 500, 'threads_unreadable', 'Threads could not be read.'); }
   },
   async unread(req: IncomingMessage, res: ServerResponse): Promise<void> {

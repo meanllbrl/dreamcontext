@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { runDocumentPath } from '../automations/feed.js';
 import { readAutomationCache } from '../automations/store.js';
 import { readThreadRun } from '../automations/threads.js';
+import { postInWords } from '../threads/post-blocks.js';
 import { findChatReply } from './scorecard-subjects.js';
 import { OWNER_WORDS_MAX_AGE_DAYS, readOwnerTurns } from '../owner-words.js';
 import { findTranscriptBySessionId } from '../transcript-locate.js';
@@ -114,7 +115,7 @@ export function readRunText(projectRoot: string, sessionKey: string, opts: { hom
   try {
     posts = readThreadRun(contextRoot, parts.source, parts.runId)
       .filter((e) => e.kind === 'agent')
-      .map((e) => [e.text, ...(e.summary ?? []).map((r) => `- ${r.key}: ${r.value}`)].filter(Boolean).join('\n'))
+      .map((e) => [postInWords(e.text), ...(e.summary ?? []).map((r) => `- ${r.key}: ${r.value}`)].filter(Boolean).join('\n'))
       .join('\n\n');
   } catch { posts = ''; }
   let document = '';

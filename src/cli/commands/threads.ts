@@ -2,7 +2,7 @@ import { dirname } from 'node:path';
 import { Command } from 'commander';
 import { callSuper } from './super.js';
 import { activeChannels } from '../../lib/threads/channels.js';
-import { postKindOf, THREAD_POST_KINDS } from '../../lib/automations/types.js';
+import { postKindOf, THREAD_POST_KINDS, THREAD_TEXT_MAX_CHARS, threadTextTooLong } from '../../lib/automations/types.js';
 import { agentDriven } from '../../lib/agent-filing-guard.js';
 import { ensureContextRoot } from '../../lib/context-path.js';
 import { vaultAtPath } from '../../lib/vaults.js';
@@ -81,12 +81,21 @@ export interface PostOpts {
   channel?: string;
 }
 
+/** A text over the ceiling is refused HERE by its size: a request past the server's 1 MB would only
+ *  see its connection drop. */
+const tooLong = (text: string): string | null => {
+  const chars = text.replace(/\0/g, '').trim().length;
+  return chars > THREAD_TEXT_MAX_CHARS ? threadTextTooLong(chars) : null;
+};
+
 /** The `thread-post` body exactly as the server reads it (Seams A3 → A4), or a refusal line. */
 export function buildPostBody(title: string, opts: PostOpts): { body: Record<string, unknown> } | { error: string } {
   const t = title.trim();
   if (!t) return { error: 'A post needs a title.' };
   const kind = postKindOf(opts.kind);
   if (kind === null) return { error: `Unknown --kind "${opts.kind}": one of ${THREAD_POST_KINDS.join(', ')}.` };
+  const long = tooLong(opts.body ?? '');
+  if (long) return { error: long };
   const body: Record<string, unknown> = { title: t };
   if (opts.body !== undefined && opts.body.trim()) body.body = opts.body;
   const files = opts.file.map((f) => f.trim()).filter(Boolean);
@@ -102,6 +111,8 @@ export function buildReplyBody(ref: string, text: string, files: string[], job?:
   const r = ref.trim();
   if (!r) return { error: 'A reply needs the post\'s ref.' };
   if (!text.trim()) return { error: 'A reply needs something to say.' };
+  const long = tooLong(text);
+  if (long) return { error: long };
   const body: Record<string, unknown> = { ref: r, text, ...(job?.trim() ? { job: job.trim() } : {}) };
   const kept = files.map((f) => f.trim()).filter(Boolean);
   if (kept.length > 0) body.files = kept;
@@ -121,7 +132,7 @@ export function registerThreadsCommand(program: Command, deps: ThreadsDeps = {})
     .command('post')
     .argument('<title>', 'The post\'s title, plain text (at most 140 characters)')
     .description('Post a report or an announcement for the owner, never a question (Super sessions only)')
-    .option('--body <text>', 'The post, in skimmable markdown (at most 2000 characters; longer: attach it with --file)')
+    .option('--body <text>', 'The post, in skimmable markdown: kept and shown whole, a drawing included (a long report: attach it with --file)')
     .option('--file <path>', 'Brain-relative path to attach (repeatable)', collect, [])
     .option('--priority', 'Rings once on his phone and Mac: a plan or proposal that waits for his yes, something broken in production or money, a deadline today')
     .option('--kind <kind>', `What it is: ${THREAD_POST_KINDS.join('|')}`)

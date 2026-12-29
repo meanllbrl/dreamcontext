@@ -1066,6 +1066,8 @@ export interface ThreadEntry {
   event?: 'started' | 'ok' | 'unclear' | 'failed' | 'timeout' | 'asked' | 'replied' | 'skipped' | 'routine';
   at: string;
   text: string;
+  /** An older version cut the text when it saved it: the rest is gone. */
+  cut?: true;
   files?: string[];
   /** Figures posted with `--kv`. Absent, never empty. */
   summary?: ThreadSummaryRow[];

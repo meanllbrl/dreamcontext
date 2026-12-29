@@ -28,6 +28,8 @@ export interface ThreadEntry {
   event?: string;
   at: string;
   text: string;
+  /** An older version cut the text when it saved it: the rest is gone. */
+  cut?: true;
   files?: string[];
   summary?: { key: string; value: string }[];
   via: string;
@@ -103,6 +105,8 @@ export interface FeedPost {
   source: 'post' | 'run';
   title: string;
   body: string;
+  /** An older version cut the body when it saved it. */
+  cut?: true;
   files?: string[];
   priority: ThreadPostPriority;
   postKind: ThreadPostKind | null;
@@ -113,7 +117,7 @@ export interface FeedPost {
   replies: (FeedReply | FeedHidden)[];
   handed: (FeedHanded | FeedHidden)[];
   /** His own words and a run's later agent entries under the post (counted with replies). */
-  said?: { kind: 'owner' | 'agent'; at: string; text?: string; sayId?: string }[];
+  said?: { kind: 'owner' | 'agent'; at: string; text?: string; sayId?: string; cut?: true }[];
   /** His own channel message's own id. */
   sayId?: string;
   last: string;
@@ -927,7 +931,7 @@ export function rowsAsPeerMentions(rows: readonly MentionRow[]): PeerMention[] {
 /** One line of a thread under its post, in time order. */
 export type ThreadsLine =
   | { kind: 'owner'; key: string; at: string; text: string; went?: OwnerWent }
-  | { kind: 'agent'; key: string; at: string; text: string; files?: string[] }
+  | { kind: 'agent'; key: string; at: string; text: string; cut?: true; files?: string[] }
   | { kind: 'reply'; key: string; at: string; reply: FeedReply }
   | { kind: 'handed'; key: string; at: string; handed: FeedHanded }
   | { kind: 'hidden'; key: string; line: string };
@@ -961,7 +965,7 @@ export function threadsLines(detail: ThreadDetail): ThreadsLine[] {
           : { to: 'nowhere' };
       timed.push({ kind: 'owner', key: e.sayId ?? e.id, at: e.at, text: e.text, ...(went ? { went } : {}) });
     }
-    else if (e.kind === 'agent' && e !== firstAgent && detail.post.source === 'run') timed.push({ kind: 'agent', key: e.id, at: e.at, text: e.text, ...(e.files ? { files: e.files } : {}) });
+    else if (e.kind === 'agent' && e !== firstAgent && detail.post.source === 'run') timed.push({ kind: 'agent', key: e.id, at: e.at, text: e.text, ...(e.cut ? { cut: true as const } : {}), ...(e.files ? { files: e.files } : {}) });
   }
   detail.replies.forEach((r, i) => {
     if (isHidden(r)) hidden.push({ kind: 'hidden', key: `hr${i}`, line: r.line });

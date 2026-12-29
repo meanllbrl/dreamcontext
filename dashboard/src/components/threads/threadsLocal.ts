@@ -21,7 +21,7 @@ export function feedFor(sel: ChannelSel, f: FeedFilterState): (all: FeedResult) 
 
 /**
  * A post's page from its feed row: the post, its replies and hand-offs whole, and the words said
- * under it (the feed carries those cut to a length and without their files). His words keep the
+ * under it (the feed carries those without their files). His words keep the
  * hand-offs they carried (the same time stamp). When the feed cannot tell where they went (a
  * hand-off hidden from a phone), they are marked as handed on, so the page never says "reached no
  * one" of words that did.
@@ -33,9 +33,9 @@ export function detailFromFeed(post: FeedPost): ThreadDetail {
   return {
     post,
     entries: [
-      entry(0, post.author.kind === 'owner' ? 'user' : 'agent', post.at, post.body),
+      { ...entry(0, post.author.kind === 'owner' ? 'user' : 'agent', post.at, post.body), ...(post.cut ? { cut: true as const } : {}) },
       ...(post.said ?? []).map((s, i): ThreadEntry => {
-        const e = { ...entry(i + 1, s.kind === 'owner' ? 'user' : 'agent', s.at, s.text ?? ''), ...(s.sayId ? { sayId: s.sayId } : {}) };
+        const e = { ...entry(i + 1, s.kind === 'owner' ? 'user' : 'agent', s.at, s.text ?? ''), ...(s.sayId ? { sayId: s.sayId } : {}), ...(s.cut ? { cut: true as const } : {}) };
         if (s.kind !== 'owner') return e;
         const handoffs = post.handed.flatMap((h) => (!isHidden(h) && h.at === s.at ? [{ id: h.id, target: h.target, intent: h.intent }] : []));
         if (handoffs.length === 0 && someHidden) return { ...e, handedAway: 1 };
