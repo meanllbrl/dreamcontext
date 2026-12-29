@@ -15,6 +15,8 @@ import { outageText } from '../../src/server/scheduler-watch.js';
 
 let dir: string; let home: string; let bin: string; let project: string;
 let held: string | null; let running: boolean; let bootstrapOk: boolean; let calls: string[];
+/** The running pass has a timed job inside it. */
+let job = false;
 let answers: boolean; let answersDisabled: boolean; let disabled: boolean;
 let now: Date; let mem: WatchMemory; let back: Outage[]; let stuck: string[];
 
@@ -27,6 +29,7 @@ const runner: ExecRunner = async (file, args) => {
   if (args[0] === 'print-disabled' && !answersDisabled) return { ...no, code: null };
   if (args[0] === 'print-disabled') return { ...yes, stdout: `\t"com.dreamcontext.automations" => ${disabled ? 'disabled' : 'enabled'}\n` };
   if (args[0] === 'print') return held ? { ...yes, stdout: `x = {\n\tpath = ${held}\n${running ? '\tpid = 42\n' : ''}}` } : no;
+  if (args[0] === '-P') return job ? yes : no;
   if (args[0] === 'bootout') { const had = held; held = null; return had ? yes : no; }
   if (args[0] === 'bootstrap') { if (!bootstrapOk) return no; held = args[2]; return yes; }
   return no;
@@ -42,7 +45,7 @@ beforeEach(async () => {
   home = join(dir, 'home'); project = join(dir, 'proj');
   mkdirSync(home); mkdirSync(join(project, '_dream_context'), { recursive: true });
   bin = join(dir, 'dreamcontext'); writeFileSync(bin, '#!/bin/sh\n'); chmodSync(bin, 0o755);
-  held = null; running = false; answers = true; answersDisabled = true; disabled = false; bootstrapOk = true; calls = []; back = []; stuck = []; mem = newWatchMemory();
+  held = null; running = false; job = false; answers = true; answersDisabled = true; disabled = false; bootstrapOk = true; calls = []; back = []; stuck = []; mem = newWatchMemory();
   now = new Date(2026, 11, 24, 22, 15);
   await installDispatcher({ ...base(), force: true, accountHome: home });
   recordTickStarted(now, home);
@@ -64,6 +67,14 @@ describe('the one registration', () => {
     if (!r.bootstrapped) await installDispatcher({ ...base(), force: true, accountHome: home });
     expect(held).toBe(dispatcherPlistPath(home));
     expect((await inspectDispatcher(base())).bootstrapped).toBe(true);
+  });
+
+  it('installing again never ends a pass with a timed job inside it', async () => {
+    running = true; job = true; calls = [];
+    await expect(installDispatcher({ ...base(), force: true, accountHome: home })).rejects.toThrow(/timed job is running/);
+    expect(calls).not.toContain('bootout');
+    job = false;
+    expect((await installDispatcher({ ...base(), force: true, accountHome: home })).bootstrapped).toBe(true);
   });
 
   it('a trial home cannot take a live scheduler, even with force, and cannot stop it', async () => {

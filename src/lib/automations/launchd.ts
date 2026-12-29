@@ -502,6 +502,11 @@ export async function installDispatcher(
     return { check, wroteWrapper: false, wrotePlist: false, bootstrapped: true, method: 'none', warnings };
   }
 
+  // The reload below ends the running pass and the job inside it, which would then run a second time.
+  if (await tickHasWorkInFlight(runner, uid)) {
+    throw new AutomationError('A timed job is running right now. Try again when it ends.');
+  }
+
   const wrapperPath = dispatcherWrapperPath(home);
   const plistPath = dispatcherPlistPath(home);
   const logPath = automationsLogPath(home);
