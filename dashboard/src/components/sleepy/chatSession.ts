@@ -1258,10 +1258,11 @@ function runsAhead(l: ChatItem): boolean {
  * cannot tell that from a row its answer no longer holds (past its window, before a handoff, a
  * slash command), so there the transcript stays authoritative (review 91bd1857a).
  *
- * Returns, per kept live item, its old index, so position bookkeeping can be remapped.
+ * Returns, per kept live item, its old index, so position bookkeeping can be remapped, and
+ * `twins`: each transcript row that takes a live row's place, under the live row's id.
  */
-export function mergeReplay(transcript: ChatItem[], live: ChatItem[], firstRead = false): { history: ChatItem[]; kept: number[] } {
-  if (!live.length) return { history: transcript, kept: [] };
+export function mergeReplay(transcript: ChatItem[], live: ChatItem[], firstRead = false): { history: ChatItem[]; kept: number[]; twins: ChatItem[] } {
+  if (!live.length) return { history: transcript, kept: [], twins: [] };
   const ahead = (l: ChatItem) => firstRead && runsAhead(l);
   const ordered = live.map((_, i) => i).filter((i) => !ahead(live[i]));
   /** Live index → the transcript row that records it. */
@@ -1292,7 +1293,7 @@ export function mergeReplay(transcript: ChatItem[], live: ChatItem[], firstRead 
   }
   const lastHit = Math.max(-1, ...best.keys());
   const kept = live.map((_, i) => i).filter((i) => !best.has(i) && (i > lastHit || ahead(live[i])));
-  return { history: transcript, kept };
+  return { history: transcript, kept, twins: [...best].map(([i, k]) => ({ ...transcript[k], id: live[i].id })) };
 }
 
 /** A member Super's `delegate` frame carries `crewTicket` (opaque, the server's): the window binds
@@ -4562,9 +4563,21 @@ export function createChatSession(
     if (!current.length && (currentHead || !olderItems.length)) return;
     // Matched against the whole chain: a live row of the conversation before a handoff is in an
     // earlier page now, and must not stay behind as a second copy at the bottom.
-    const { history: transcript, historyMore, historyBreaks } = joinHistory(current, above);
-    const { kept } = mergeReplay(matchIn ?? transcript, conv.items, !!matchIn);
-    const history = transcript;
+    const { history: transcript, historyMore } = joinHistory(current, above);
+    const { kept, twins } = mergeReplay(matchIn ?? transcript, conv.items, !!matchIn);
+    // A live row that moves into the history keeps its id, so it stays the same element on screen: a
+    // reader on it is held there when the past lands above him (gecmis-gec-gelince). Not one whose
+    // row the history already draws: that row keeps its own.
+    const drawn = new Set(conv.history.map(historyRowKey));
+    const history = keepRowIds(twins.filter((it) => !drawn.has(historyRowKey(it))), transcript);
+    const renamed = new Map(transcript.flatMap((it, i) => (it.id === history[i].id ? [] : [[it.id, history[i].id] as const])));
+    if (renamed.size) {
+      const now = (id: string) => renamed.get(id) ?? id;
+      olderItems = olderItems.map((it) => (renamed.has(it.id) ? { ...it, id: now(it.id) } : it));
+      olderHeads = olderHeads.map(now);
+      if (currentHead) currentHead = now(currentHead);
+    }
+    const historyBreaks = breaksNow();
     const remap = new Map<number, number>();
     kept.forEach((oldPos, newPos) => remap.set(oldPos, newPos));
     // Live position bookkeeping follows the items that stayed; a block whose item went to the

@@ -165,6 +165,7 @@ function ToolCardInner({
   return (
     <div
       className="chat-toolcard chat-step"
+      data-step-id={item.id}
       data-actor={actor}
       data-tool={item.name}
       data-status={item.status}

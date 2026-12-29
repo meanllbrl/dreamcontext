@@ -233,6 +233,13 @@ const ANCHOR_CANDIDATES = 5;
  *  leave while the history settles, and the start is what must stay in view. */
 interface HoldCandidate { node: Element; top: number; start?: boolean }
 
+/** The row again when it was drawn anew under another element: a message or a step, by its id. */
+function redrawnRow(old: Element, content: Element | null): Element | null {
+  const { itemId, stepId } = (old as HTMLElement).dataset ?? {};
+  if (!content || (!itemId && !stepId)) return null;
+  return content.querySelector(itemId ? `[data-item-id="${CSS.escape(itemId)}"]` : `[data-step-id="${CSS.escape(stepId!)}"]`);
+}
+
 function holdTopOf(c: { node: Element; start?: boolean }, scroller: HTMLElement): number {
   return contentTopOf(c.start && c.node instanceof HTMLElement ? lineHostOf(c.node) : c.node, scroller);
 }
@@ -1966,6 +1973,10 @@ export function ChatPane({
   // why the anchor below is HELD for as long as the reader is unpinned rather than armed per
   // reveal.
   //
+  /** The key the accruing steps line is drawn under, by step (`runKeyFor`). */
+  const liveRunKeysRef = useRef(new Map<string, string>());
+  /** The steps under the lines he opened (`SuperStepsLine` openedSteps); a line that lands closes. */
+  const openedStepsRef = useRef(new Set<string>());
   /** The rows the view is held against, nearest the fold first, plus a last-resort total
    *  height. `null` whenever the view is pinned (the bottom is its own anchor) or there is
    *  nothing measurable to hold. `prepend` marks a hold armed by a reveal — the one case where
@@ -2066,6 +2077,7 @@ export function ChatPane({
     const held = heldAnchorRef.current;
     const el = scrollRef.current;
     if (!held || !el || el.clientHeight === 0) return;
+    for (const c of held.candidates) if (!c.node.isConnected) c.node = redrawnRow(c.node, contentRef.current) ?? c.node;
     const anchor = held.candidates.find((c) => c.node.isConnected);
     const delta = anchor
       ? anchorHoldCorrection({
@@ -3135,13 +3147,25 @@ export function ChatPane({
   // first frame, every row node was rebuilt (so the anchor hold had nothing left to measure),
   // and "Show earlier messages" read as doing nothing at all (owner report 08-01, second
   // pass). See the helper's own doc for why the accruing tail keys off its head instead.
-  const renderSegment = (seg: RunSegment<ChatItem>, accruing: boolean, stretches: Map<string, NonNullable<Stretch>>): React.ReactNode => {
+  // `past`: a history row. A run the late history takes over while it still accrues would cross from
+  // one edge to the other there, and close under a reader inside it, so it keeps its live key.
+  const pastRunKeys = new Set<string>();
+  const runKeyFor = (items: readonly ChatItem[], accruing: boolean, past: boolean): string => {
+    const live = liveRunKeysRef.current;
+    const held = past ? items.map((it) => live.get(it.id)).find((k) => k !== undefined && !pastRunKeys.has(k)) : undefined;
+    const key = held ?? `run-${toolRunKeyItem(items, accruing).id}`;
+    if (past) pastRunKeys.add(key);
+    else for (const it of items) { if (accruing) live.set(it.id, key); else { live.delete(it.id); openedStepsRef.current.delete(it.id); } }
+    return key;
+  };
+  const renderSegment = (seg: RunSegment<ChatItem>, accruing: boolean, stretches: Map<string, NonNullable<Stretch>>, past = false): React.ReactNode => {
     if (seg.kind === 'single') return itemNode(seg.item, stretches.get(seg.item.id), accruing);
     // The same quiet line in every view; only the Super puts a landed one away behind its answer.
     return (
       <SuperStepsLine
-        key={`run-${toolRunKeyItem(seg.items, accruing).id}`}
+        key={runKeyFor(seg.items, accruing, past)}
         items={seg.items as StepLineItem[]}
+        openedSteps={openedStepsRef.current}
         stillAccruing={accruing}
         hidden={hostedRuns.has(runKeyOf(seg.items))}
         waiting={accruing && waitingOnOwner}
@@ -3601,7 +3625,7 @@ export function ChatPane({
     const current = seg === lastChipSeg;
     return [<div key={`day-${d.day}-${chipN}`} className={current ? 'pg-day-chip pg-day-chip--current' : 'pg-day-chip'} data-testid="pg-day-chip" data-settle-ignore=""><span>{phoneDayLabel(d.ts, Date.now(), { today: t('phone.chat.today'), yesterday: t('phone.row.yesterday') })}</span></div>];
   };
-  const historyNodes = historySegments.flatMap((seg) => [...dayNodes(seg), ...inlineNodesOf(inlineAt.get(seg)), ...stripNodes(seg), renderSegment(seg, false, stretches), ...questionNodes(seg)]);
+  const historyNodes = historySegments.flatMap((seg) => [...dayNodes(seg), ...inlineNodesOf(inlineAt.get(seg)), ...stripNodes(seg), renderSegment(seg, false, stretches, true), ...questionNodes(seg)]);
   const noticeNodes = (i: number) => (noticesAt.get(i) ?? []).map((n) => n.node);
   const liveNodes = [
     ...liveSegments.flatMap((seg, i) => [...noticeNodes(i), ...dayNodes(seg), ...inlineNodesOf(inlineAt.get(seg)), ...stripNodes(seg), renderSegment(seg, accruingAt(i), stretches), ...questionNodes(seg)]),
@@ -3615,6 +3639,17 @@ export function ChatPane({
       ...cardNodes(cutTurnEnd ? cardsAt([cutTurnEnd]) : [], cardsBelow.filter((q) => threadShows({ item: q.id, sessionId: q.sessionId }))),
       ...inlineNodesOf(inlineBelow),
     ] : []),
+  ];
+  // ONE keyed list, the history and the live rows: a live row the late history takes over moves
+  // within it and stays the same element, so the hold still finds what he reads, and an open card
+  // stays open. Two lists would mount it again.
+  const transcriptNodes: React.ReactNode[] = [
+    ...(showsHistory ? historyNodes : []),
+    // The kept copy is on screen and the Mac has not answered: said in one line, the read is tried
+    // again on its own (chatSession seedHistory).
+    ...(showsHistory && conv.historyKept ? [<div key="history-kept" className="chat-feed-note" role="status" data-history-kept>{t('chat.history.kept')}</div>] : []),
+    ...(resumeDivider ? [<div key="history-divider" className="chat-history-divider" aria-hidden>earlier conversation ↑ · resumed</div>] : []),
+    ...liveNodes,
   ];
   // A card still waiting on the owner that has NO anchor in what is drawn (it was posted before the
   // first drawn message: behind "Show earlier messages", or in a chat whose window moved on) is
@@ -4307,16 +4342,7 @@ export function ChatPane({
               )
               : <div className="chat-feed-note chat-history-loading" role="status" data-history-loading>{t('aiteam.history.loading')}</div>)}
             {headCards}
-            {showsHistory && (
-              <>
-                {historyNodes}
-                {/* The kept copy is on screen and the Mac has not answered: said in one line, the
-                    read is tried again on its own (chatSession seedHistory). */}
-                {conv.historyKept && <div className="chat-feed-note" role="status" data-history-kept>{t('chat.history.kept')}</div>}
-                {resumeDivider && <div className="chat-history-divider" aria-hidden>earlier conversation ↑ · resumed</div>}
-              </>
-            )}
-            {liveNodes}
+            {transcriptNodes}
             {/* His messages sent while the wire comes back: his bubbles from the tap (sohbet-anlik-acilis). */}
             {!readOnly && <OutboxBubbles session={session} />}
             {/* His voice messages sent before their words (owner 2026-12-07): at the end, as his own. */}

@@ -455,6 +455,13 @@ describe('chat replay merge (client)', () => {
     expect(kept).toEqual([]);
   });
 
+  it('a transcript row that takes a live row\'s place is named by the live row\'s id', () => {
+    const at = (it: Item, id: string): Item => ({ ...it, id }) as Item;
+    const transcript = [at(user('go'), 'h1'), at(said('old'), 'h2'), at(user('go'), 'h3'), at(said('half and the rest'), 'h4'), at(tool('t1'), 'h5')];
+    const { twins } = mergeReplay(transcript, [at(user('go'), 'l1'), at(said('half', false), 'l2'), at(tool('t1'), 'l3'), at(said('new'), 'l4')]);
+    expect(twins).toEqual([{ ...transcript[2], id: 'l1' }, { ...transcript[3], id: 'l2' }, { ...transcript[4], id: 'l3' }]);
+  });
+
   it('a block still streaming at the drop matches its finished transcript version', () => {
     const { kept } = mergeReplay([user('go'), said('half and the rest')], [user('go'), said('half', false)]);
     expect(kept).toEqual([]);

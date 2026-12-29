@@ -75,8 +75,11 @@ function SuperLiveLineInner({ label, startedAt }: { label?: string; startedAt?: 
 export const SuperLiveLine = memo(SuperLiveLineInner);
 
 function SuperStepsLineInner({
-  items, stillAccruing, waiting = false, onOpenFile, replyGroup, hidden = false, startedAt,
+  items, stillAccruing, waiting = false, onOpenFile, replyGroup, hidden = false, startedAt, openedSteps,
 }: {
+  /** The steps under a line he opened, shared by the chat's lines: when the late history takes only
+   *  the first of them, the line drawn for the rest starts open too. */
+  openedSteps?: Set<string>;
   /** When the turn began (`conv.turnStartedAt`): the live line's clock counts from here. */
   startedAt?: number;
   /** Landed and put away behind its answer (ChatPane decides): nothing shows, a failed step
@@ -91,7 +94,14 @@ function SuperStepsLineInner({
   replyGroup?: string;
 }) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(() => !!openedSteps && items.some((i) => openedSteps.has(i.id)));
+  useEffect(() => {
+    if (open) for (const i of items) openedSteps?.add(i.id);
+  }, [open, items, openedSteps]);
+  const toggle = () => {
+    if (open) for (const i of items) openedSteps?.delete(i.id);
+    setOpen(!open);
+  };
   // Only the turn's own tail counts: a landed run with an orphaned "running" step never ticks.
   const elapsed = useTurnClock(startedAt, stillAccruing && !hidden);
   // Put away behind its answer: nothing of the line shows, a failed step included. A failure is
@@ -127,7 +137,7 @@ function SuperStepsLineInner({
         className="super-steps-line"
         aria-expanded={open}
         aria-label={live ? `${label} · ${count}` : [label, ...changes, ...(failedText ? [failedText] : [])].join(' · ')}
-        onClick={() => setOpen((o) => !o)}
+        onClick={toggle}
         data-testid="super-steps-line"
       >
         {live ? (
