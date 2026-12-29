@@ -111,7 +111,7 @@ import type { SuperId, SuperQueueItem } from '../../lib/superTypes';
 import { parseSuperAnswer, placeQuestionCards, type AskRef } from './super/superQuestions';
 import { MemberWaitCard, SuperAnswerReceipt, SuperQuestionCard, SuperQuestionTail } from './super/SuperQuestionCard';
 import { OwnerCardSlot } from './super/OwnerCardSlot';
-import { anchorOwnerCards, NOTHING_TIMED, ownerCardItemsOf, placedByTime, placeOwnerCards, tailHolds, unplacedWaitingCards } from './super/cardPlacement';
+import { anchorOwnerCards, cardsPastCut, NOTHING_TIMED, ownerCardItemsOf, placedByTime, placeOwnerCards, rowsCutAt, tailHolds, unplacedWaitingCards } from './super/cardPlacement';
 import { SuperEventLine } from './super/SuperEventLine';
 import { eventWords } from './super/superEventWords';
 import { SuperRecapCard } from './super/SuperRecapCard';
@@ -3181,6 +3181,10 @@ export function ChatPane({
   };
   const historySlice = viewHistory.slice(historyFrom, historyTo);
   const liveSlice = viewItems.slice(itemsFrom, itemsTo);
+  // What came after the first row left out is drawn BELOW the cut, never piled under the last
+  // mounted row: cards, notices and an interleaved feed's runs.
+  const cutAt = rowsCut ? rowsCutAt([...viewHistory.slice(historyTo), ...viewItems.slice(itemsTo)]) : null;
+  const historyCut = historyTo < viewHistory.length;
   // The member's closing words that repeat its answer to the Super Agent: drawn once (plan r4 E4).
   doneRepeats = teamDoneRepeats([...historySlice, ...liveSlice] as never);
   const historySegments = segmentSteps(foldSuper(historySlice));
@@ -3263,11 +3267,14 @@ export function ChatPane({
     }
   }
   notices.sort((a, b) => a.cut - b.cut);
+  const pastCut = (n: { cut: number }) => rowsCut && (historyCut || n.cut > liveSlice.length);
+  const noticesBelow = notices.filter(pastCut);
   /** Notices drawn before the live segment at this index; `liveSegments.length` is the tail. */
   const noticesAt = new Map<number, typeof notices>();
   const liveSegments: RunSegment<ChatItem>[] = [];
   let pieceFrom = 0;
   for (const n of notices) {
+    if (pastCut(n)) continue;
     liveSegments.push(...segmentSteps(foldSuper(liveSlice.slice(pieceFrom, n.cut))));
     pieceFrom = Math.max(pieceFrom, n.cut);
     noticesAt.set(liveSegments.length, [...(noticesAt.get(liveSegments.length) ?? []), n]);
@@ -3279,13 +3286,16 @@ export function ChatPane({
   // reading order, and so is the map).
   const latestAsk = new Map<string, string>();
   for (const cards of questionCards.values()) for (const c of cards) latestAsk.set(c.item, c.toolItemId);
-  const cardsOf = (seg: RunSegment<ChatItem>): Array<AskRef & { live: boolean }> => {
+  /** The turn on screen goes on below the cut: the cards at its end so far belong there. */
+  const cutTurnEnd = cutAt?.turnGoesOn ? drawnForCards[drawnForCards.length - 1]?.id ?? null : null;
+  const cardsAt = (ids: readonly string[]): Array<AskRef & { live: boolean }> => {
     if (!questionCards.size) return [];
-    const ids = seg.kind === 'run' ? seg.items.map((it) => it.id) : [seg.item.id];
     return ids.flatMap((id) => questionCards.get(id) ?? [])
       .filter((c) => threadShows({ item: c.item, toolItemId: c.toolItemId }))
       .map((c) => ({ ...c, live: c.live && latestAsk.get(c.item) === c.toolItemId }));
   };
+  const cardsOf = (seg: RunSegment<ChatItem>): Array<AskRef & { live: boolean }> => (
+    cardsAt((seg.kind === 'run' ? seg.items.map((it) => it.id) : [seg.item.id]).filter((id) => id !== cutTurnEnd)));
   // Everything the owner is asked that has no asking call drawn above, under the last item drawn
   // before it was asked (cardPlacement.ts): an owner card, the Super's own open question whose
   // call is folded into an event line or not in the transcript, a member's wait with no card.
@@ -3296,10 +3306,11 @@ export function ChatPane({
   const { items: timedItems, questions: timedQuestions, members: timedMembers } = superView
     ? placedByTime(superQuestionView, placedOwnerCards, callAnchored)
     : NOTHING_TIMED;
+  const cardsBelow = cutAt && timedItems.length ? cardsPastCut(drawnForCards, timedItems, timedQuestions, cutAt) : [];
   let ownerCardsAt: Map<string, SuperQueueItem[]> | null = null;
   const settledOf = (seg: RunSegment<ChatItem>): SuperQueueItem[] => {
     if (!timedItems.length) return [];
-    ownerCardsAt ??= anchorOwnerCards(drawnForCards, timedItems, timedQuestions);
+    ownerCardsAt ??= anchorOwnerCards(drawnForCards, cardsBelow.length ? timedItems.filter((q) => !cardsBelow.includes(q)) : timedItems, timedQuestions);
     const ids = seg.kind === 'run' ? seg.items.map((it) => it.id) : [seg.item.id];
     return ids.flatMap((id) => ownerCardsAt!.get(id) ?? []).filter((q) => threadShows({ item: q.id, sessionId: q.sessionId }));
   };
@@ -3311,12 +3322,12 @@ export function ChatPane({
   const anchoredQuestions = new Set<string>();
   /** The owner cards drawn in their place above; a waiting one with no place goes to the tail. */
   const placedCards = new Set<string>();
-  const questionNodes = (seg: RunSegment<ChatItem>): React.ReactNode[] => [
-    ...cardsOf(seg).map((c) => {
+  const cardNodes = (asks: ReturnType<typeof cardsOf>, timed: readonly SuperQueueItem[]): React.ReactNode[] => [
+    ...asks.map((c) => {
       if (c.live) anchoredQuestions.add(c.item);
       return <SuperQuestionCard key={`question-${c.toolItemId}`} ask={c} session={session} />;
     }),
-    ...settledOf(seg).map((q) => {
+    ...timed.map((q) => {
       if (timedQuestions.has(q.id)) {
         anchoredQuestions.add(q.id);
         return <SuperQuestionCard key={`timed-question-${q.id}`} ask={{ item: q.id, kind: q.kind === 'ask' ? 'ask' : 'question', toolItemId: '', live: true }} session={session} />;
@@ -3334,6 +3345,7 @@ export function ChatPane({
       );
     }),
   ];
+  const questionNodes = (seg: RunSegment<ChatItem>): React.ReactNode[] => cardNodes(cardsOf(seg), settledOf(seg));
   // The accruing tail is the last segment that SHOWS something, not the last segment. An
   // empty thinking block is re-emitted after the run it sat inside (see `segmentToolRuns`),
   // and by array position alone that invisible single would demote the live run from tail to
@@ -3508,17 +3520,18 @@ export function ChatPane({
   };
   // "earlier conversation ↑ · resumed" only where he came back after a real break (resumeBreakShown):
   // never where a reconnect, reopen or handoff happened to split the transcript from the live tail.
-  const resumeDivider = showsHistory && (!feed || interleave) && !quietResume && resumeBreakShown(viewHistory, viewItems);
+  const resumeDivider = showsHistory && !historyCut && (!feed || interleave) && !quietResume && resumeBreakShown(viewHistory, viewItems);
   // An interleaved feed's runs inside the conversation: each before the first row that came after
   // it, a run in flight (and anything newer than the last row) after the last row.
   const inlineAt = new Map<RunSegment<ChatItem>, FeedGroup[]>();
   const inlineTail: FeedGroup[] = [];
+  const inlineBelow: FeedGroup[] = [];
   if (feed && inlineFeed.length > 0) {
     const shownSegs = [...(showsHistory ? historySegments : []), ...liveSegments];
     const segTs = (seg: RunSegment<ChatItem>): number => itemTimeMs(seg.kind === 'run' ? seg.items[0] : seg.item);
     const groups = feedGroups(inlineFeed);
     inlinePlacement(groups, shownSegs.map(segTs)).forEach((at, k) => {
-      if (at >= shownSegs.length) { inlineTail.push(groups[k]); return; }
+      if (at >= shownSegs.length) { (cutAt && groups[k].anchor >= cutAt.ts ? inlineBelow : inlineTail).push(groups[k]); return; }
       const seg = shownSegs[at];
       inlineAt.set(seg, [...(inlineAt.get(seg) ?? []), groups[k]]);
     });
@@ -3572,6 +3585,14 @@ export function ChatPane({
     ...liveSegments.flatMap((seg, i) => [...noticeNodes(i), ...dayNodes(seg), ...inlineNodesOf(inlineAt.get(seg)), ...stripNodes(seg), renderSegment(seg, accruingAt(i), stretches), ...questionNodes(seg)]),
     ...noticeNodes(liveSegments.length),
     ...inlineNodesOf(inlineTail),
+    // Rows are left out from here to the chat's end (`nextRowsEnd`). One keyed list with what
+    // follows, so an open card that crosses the cut moves and is never mounted again.
+    ...(rowsCut ? [
+      <div key="rows-cut" data-rows-cut hidden />,
+      ...noticesBelow.map((n) => n.node),
+      ...cardNodes(cutTurnEnd ? cardsAt([cutTurnEnd]) : [], cardsBelow.filter((q) => threadShows({ item: q.id, sessionId: q.sessionId }))),
+      ...inlineNodesOf(inlineBelow),
+    ] : []),
   ];
   // A card still waiting on the owner that has NO anchor in what is drawn (it was posted before the
   // first drawn message: behind "Show earlier messages", or in a chat whose window moved on) is
@@ -4259,8 +4280,6 @@ export function ChatPane({
               </>
             )}
             {liveNodes}
-            {/* Rows are left out from here to the chat's end (`nextRowsEnd`). */}
-            {rowsCut && <div data-rows-cut hidden />}
             {/* His messages sent while the wire comes back: his bubbles from the tap (sohbet-anlik-acilis). */}
             {!readOnly && <OutboxBubbles session={session} />}
             {/* His voice messages sent before their words (owner 2026-12-07): at the end, as his own. */}
