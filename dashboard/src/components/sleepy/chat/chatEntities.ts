@@ -2136,6 +2136,15 @@ export function nextRowsEnd(prev: number, input: { total: number; firstShown: nu
 }
 
 /**
+ * The rows' end after the history changed length (it landed late under live rows, an earlier page
+ * came, a reconnect moved live rows into it): the rows below it moved by what the chat grew, so
+ * the end moves with them and what was mounted stays mounted. A move that added nothing adds none.
+ */
+export function rowsEndAfterHistory(prev: number, input: { feedLen: number; before: number; after: number }): number {
+  return prev > input.feedLen ? prev + Math.max(0, input.after - input.before) : prev;
+}
+
+/**
  * How many more entries to mount at the lower edge: none while `gap` (px from the view's bottom to
  * the last mounted row's end) is more than the reveal zone. `tries`: extensions in a row that did
  * not fill the zone (a long run folded into one card adds no height), each asks for twice as many.

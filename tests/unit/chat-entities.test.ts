@@ -18,7 +18,7 @@ import {
   bashCommandFor, runDurationMs, formatModelName, runMetaChips,
   runReportText, reportFromHistory, reportStandfirst, reportableRuns,
   isRunFinished, runGroupPhase, isGroupOpen, groupOutcomeNote, startSubAgentRun,
-  nextFirstShown, nextRowsEnd, rowsEndStep, WINDOW_HOLD, splitWindow, noticeCut, anchorHoldCorrection, WINDOW_TAIL, WINDOW_STEP, clampLines,
+  nextFirstShown, nextRowsEnd, rowsEndStep, rowsEndAfterHistory, WINDOW_HOLD, splitWindow, noticeCut, anchorHoldCorrection, WINDOW_TAIL, WINDOW_STEP, clampLines,
   rememberMediaBox, knownMediaBox, shouldAutoReveal, WINDOW_REVEAL_PX, revealZonePx, chainedRevealStep, TRIM_SLACK,
   remainingSettleMs, SCROLL_SETTLE_MS,
   countCards, headForCards, WINDOW_TAIL_CARDS, WINDOW_STEP_CARDS, WINDOW_MAX_ENTRIES,
@@ -2793,5 +2793,22 @@ describe('a row is read where it rests while the keyboard close slides the whole
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('rowsEndAfterHistory (the lower edge when the history changes length)', () => {
+  it('history landing late under a reader of the live rows leaves those rows mounted', () => {
+    const end = rowsEndAfterHistory(45, { feedLen: 0, before: 5, after: 505 });
+    expect(nextRowsEnd(end, { total: 505, firstShown: 0, following: false })).toBeGreaterThanOrEqual(505);
+  });
+
+  it('live rows that only moved into the history mount nothing more', () => {
+    expect(rowsEndAfterHistory(120, { feedLen: 0, before: 900, after: 900 })).toBe(120);
+    expect(rowsEndAfterHistory(120, { feedLen: 0, before: 900, after: 890 })).toBe(120);
+  });
+
+  it('an end inside the feed, or asked to start over (0), stays', () => {
+    expect(rowsEndAfterHistory(0, { feedLen: 0, before: 5, after: 505 })).toBe(0);
+    expect(rowsEndAfterHistory(8, { feedLen: 10, before: 5, after: 505 })).toBe(8);
   });
 });

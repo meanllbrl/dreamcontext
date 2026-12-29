@@ -34,7 +34,7 @@ import type { QuestLineage, QuestView } from '../../lib/quest';
 import {
   classifyReference, subAgentToolUseIds, turnHasVisibleProgress, workingPillShown, answerStandsInForRun,
   nextStickToBottom, nextComposerFolded, nextRestoreTop, isAtBottom, screenScaleOf, wheelIntent, keyIntent, touchIntent, isStreamGrowth,
-  nextFirstShown, nextRowsEnd, rowsEndStep, splitWindow, anchorHoldCorrection, revealZonePx, shouldAutoReveal, revealPath, chainedRevealStep,
+  nextFirstShown, nextRowsEnd, rowsEndAfterHistory, rowsEndStep, splitWindow, anchorHoldCorrection, revealZonePx, shouldAutoReveal, revealPath, chainedRevealStep,
   remainingSettleMs, SCROLL_SETTLE_MS, segmentToolRuns, toolRunKeyItem,
   countCards, headForCards, noticeCut, WINDOW_TAIL, WINDOW_TAIL_CARDS, WINDOW_STEP, WINDOW_STEP_CARDS, WINDOW_MAX_ENTRIES, WINDOW_HOLD,
   isHeadlessAgentShell, isTeammateRun, contentTopOf, settleShiftOf, movesWithContent,
@@ -1885,11 +1885,19 @@ export function ChatPane({
   if (histHead !== shownHistHead) {
     setShownHistHead(histHead);
     const k = shownHistHead ? viewHistory.findIndex((it) => it.id === shownHistHead) : -1;
-    if (k > 0) {
-      setFirstShownState((s) => (s >= feedLen && s < Number.MAX_SAFE_INTEGER ? s + k : s));
-      setRowsEndState((n) => (n > feedLen ? n + k : n));
-    }
+    if (k > 0) setFirstShownState((s) => (s >= feedLen && s < Number.MAX_SAFE_INTEGER ? s + k : s));
   }
+  // The lower edge follows any change of the history's length, its first landing included: that
+  // one comes in above live rows he may be reading.
+  const convLen = viewHistory.length + viewItems.length;
+  const convLenRef = useRef(convLen);
+  const [shownHistLen, setShownHistLen] = useState(viewHistory.length);
+  if (viewHistory.length !== shownHistLen) {
+    setShownHistLen(viewHistory.length);
+    const before = convLenRef.current;
+    setRowsEndState((n) => rowsEndAfterHistory(n, { feedLen, before, after: convLen }));
+  }
+  useLayoutEffect(() => { convLenRef.current = convLen; }, [convLen]);
   // The thread filter reads its own earlier words (loadEarlier); the full chat pages the chain.
   const historyHasMore = !!conv.historyMore && !thread && !!session.loadOlderHistory;
   const windowTotal = feedLen + viewHistory.length + viewItems.length;
@@ -2176,7 +2184,15 @@ export function ChatPane({
   // THE LOWER EDGE: more rows are mounted when the view comes near the last one. They land below
   // the reader, so nothing is written to the scroller and it runs in mid-scroll too.
   const edgeTriesRef = useRef(0);
-  const extendRows = useCallback((fromScroll = false) => {
+  /** His fling went past the last row: no hold until the rows he reads on in are there. */
+  const holdReleasedRef = useRef(false);
+  const rehold = useCallback(() => {
+    if (!holdReleasedRef.current) return;
+    holdReleasedRef.current = false;
+    if (!stickRef.current) captureAnchor();
+  }, [captureAnchor]);
+  /** `readerMoving`: his own scroll; false for an arrival, a resize or the pane's own write. */
+  const extendRows = useCallback((fromScroll = false, readerMoving = false) => {
     if (!rowsCutRef.current) return;
     const el = scrollRef.current;
     if (!el || el.clientHeight === 0) return;
@@ -2185,15 +2201,19 @@ export function ChatPane({
     const end = last ? contentTopOf(last, el) + last.getBoundingClientRect().height / (screenScaleOf(el) || 1) : 0;
     const gap = end - el.scrollTop - el.clientHeight;
     const step = rowsEndStep(gap, el.clientHeight, edgeTriesRef.current);
-    if (!step) { edgeTriesRef.current = 0; return; }
+    if (!step) { edgeTriesRef.current = 0; rehold(); return; }
     edgeTriesRef.current += 1;
     // A fast fling went past the last row onto what trails the chat: the view stays at its offset
-    // and reads on in the rows that land there, instead of being held to the trailing cards.
-    if (gap < 0) heldAnchorRef.current = null;
+    // and reads on in the rows that land there, instead of being held to the trailing cards. Only
+    // for his own scroll: a view at rest on such a card is held while rows land above it.
+    if (gap < 0 && readerMoving) { heldAnchorRef.current = null; holdReleasedRef.current = true; }
     setRowsEndState((n) => n + step);
-  }, []);
+  }, [rehold]);
   extendRowsRef.current = extendRows;
-  useLayoutEffect(() => { if (rowsCut) extendRows(); else edgeTriesRef.current = 0; }, [rowsCut, rowsEnd, extendRows]);
+  useLayoutEffect(() => {
+    holdAnchorSteady();
+    if (rowsCut) extendRows(); else { edgeTriesRef.current = 0; rehold(); }
+  }, [rowsCut, rowsEnd, extendRows, holdAnchorSteady, rehold]);
   useLayoutEffect(() => {
     const land = landWhenMountedRef.current;
     if (!land || rowsCut) return;
@@ -4088,7 +4108,7 @@ export function ChatPane({
             });
             restoreTopRef.current = nextRestoreTop(restoreTopRef.current, metrics);
             prevTopRef.current = el.scrollTop;
-            extendRows(true);
+            extendRows(true, readerMoving);
             syncRail();
             // The hold moves with the reader: wherever they have just come to rest is the new
             // "don't move me from here". A pinned view needs no hold — the bottom is its own
@@ -4112,7 +4132,7 @@ export function ChatPane({
             // mutated, so they cost no layout, and the settle writes nothing unless something
             // really moved.
             if (stickRef.current) heldAnchorRef.current = null;
-            else if (!glideRef.current) { holdAnchorSteady(); captureAnchor(); }
+            else if (!glideRef.current && !holdReleasedRef.current) { holdAnchorSteady(); captureAnchor(); }
             // Reading upwards past the window's ceiling extends it, so scrolling back
             // through a long conversation feels continuous rather than like hitting a wall.
             //
@@ -4196,6 +4216,14 @@ export function ChatPane({
             if (intent) markActivity();
             markIntent(intent);
             armRevealFromInput(intent);
+            // The scroller's end is not the chat's end while rows are left out: End goes to the latter.
+            if (rowsCutRef.current && (e.key === 'End' || (e.key === 'ArrowDown' && e.metaKey))
+              && !(e.target as Element).closest('input, textarea, select, [contenteditable="true"]')) {
+              e.preventDefault();
+              jumpHeldRef.current = false;
+              stopGlideRef.current();
+              placeAtBottom(null);
+            }
           }}
           onClick={(e) => {
             // Click-to-focus, mirroring how clicking anywhere in an xterm focuses its input:
