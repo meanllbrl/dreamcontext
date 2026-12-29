@@ -2,6 +2,14 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.45] - 2026-12-30
+
+Local build: an insight with several parts shows the right number.
+
+- **A pie or a breakdown that adds up shows its total,** not its first slice: on the phone widget, in `lab list` and `lab show`, and in what agents read at session start. Losses count in the sum.
+- **Parts that do not add up are named.** A return, a rate or an average reads "2.6 x · Autumn", or the surface says there is no single number.
+- **No new sync is needed.** A goal or objective tied to a named series keeps its number.
+
 ## [0.50.44] - 2026-12-30
 
 Local build: a chat keeps your place when its history arrives late.
