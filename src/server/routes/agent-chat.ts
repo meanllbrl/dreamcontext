@@ -1869,8 +1869,9 @@ export async function handleAgentLiveChats(req: IncomingMessage, res: ServerResp
   // K4: a run a tab holds on the Mac is no chat of the phone's.
   // A child a Super end is closing reads as finishing, never running: the window would reopen
   // its just-closed tab before the record says ended (holdChatEnding, field 2026-12-02).
+  const liveRuns = runChecks();
   const snapshot = liveChatsSnapshot()
-    .filter((e) => !phone || !phoneReadsAsRun(join(e.projectRoot, '_dream_context'), [e.conversationId]))
+    .filter((e) => !phone || !liveRuns.phoneReadsAsRun(join(e.projectRoot, '_dream_context'), [e.conversationId]))
     .map((e) => (!e.draining && chatEndingHeld(e.conversationId) ? { ...e, draining: true as const } : e));
   const chats: LiveChatWire[] = snapshot
     .filter((e) => !e.draining)
@@ -1907,6 +1908,8 @@ export async function handleAgentLiveChats(req: IncomingMessage, res: ServerResp
     ]);
     return [path, { state, marks, held, members }] as const;
   })));
+  // Taken after the wait above, so a run recorded during it is known.
+  const runs = runChecks();
   for (const [path, name] of byPath) {
     if (!visible(name)) continue;
     const ctx = join(path, '_dream_context');
@@ -1929,7 +1932,7 @@ export async function handleAgentLiveChats(req: IncomingMessage, res: ServerResp
         working: facts.working, asking: facts.asking, unread: unseenReplies(marks),
         lastLine: stored?.text ?? tail?.line ?? null, lastAt: stored?.at ?? tail?.at ?? null,
       } } : {}),
-      children: Object.entries(state?.children ?? {}).filter(([id]) => !phoneReadsAsRun(ctx, [id])).map(([id, c]) => ({
+      children: Object.entries(state?.children ?? {}).filter(([id]) => !runs.phoneReadsAsRun(ctx, [id])).map(([id, c]) => ({
         id, title: childDigestName(state!, id), startedAt: c.startedAt,
         ...(c.endedAt !== undefined ? { endedAt: c.endedAt } : {}), ...(c.adopted ? { adopted: true } : {}),
       })),
@@ -8415,7 +8418,7 @@ import { handoffBackMap, handoffPredecessor, inHandoffChain } from '../../lib/ha
 import { historyOfFile, type FileHistory } from '../../lib/transcript-history-file.js';
 import { titleFromOwnerMessage } from '../../lib/chat-tab-title-nudge.js';
 import { findTranscriptBySessionId, liveTranscriptPath } from '../../lib/transcript-locate.js';
-import { phoneReadsAsRun, phoneRunItems } from '../../lib/automations/run-chat.js';
+import { phoneReadsAsRun, phoneRunItems, runChecks } from '../../lib/automations/run-chat.js';
 import { approvedRunTarget } from '../../lib/automations/approved-run-target.js';
 import { realPath } from '../../lib/real-path.js';
 

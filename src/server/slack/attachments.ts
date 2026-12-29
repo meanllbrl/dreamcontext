@@ -82,7 +82,7 @@ function isAudio(f: SlackSharedFile): boolean {
 function extOf(f: SlackSharedFile): string {
   const m = /\.([A-Za-z0-9]{1,8})$/.exec(f.name);
   if (m) return `.${m[1].toLowerCase()}`;
-  const byType: Record<string, string> = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp', 'application/pdf': '.pdf', 'video/mp4': '.mp4', 'video/quicktime': '.mov', 'audio/mp4': '.m4a', 'audio/mpeg': '.mp3', 'audio/ogg': '.ogg', 'audio/webm': '.webm' };
+  const byType: Record<string, string> = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp', 'application/pdf': '.pdf', 'application/zip': '.zip', 'video/mp4': '.mp4', 'video/quicktime': '.mov', 'audio/mp4': '.m4a', 'audio/mpeg': '.mp3', 'audio/ogg': '.ogg', 'audio/webm': '.webm' };
   return byType[f.mimetype.toLowerCase()] ?? '.bin';
 }
 

@@ -37,7 +37,7 @@ import { langOf } from '../rooms/owner-lang.js';
 
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
 const VIDEO_FILE = /\.(mp4|m4v|mov|webm)$/i;
-const PDF_FILE = /\.pdf$/i;
+const DOCUMENT_FILE = /\.(pdf|zip)$/i;
 
 type Obj = Record<string, unknown>;
 
@@ -254,13 +254,13 @@ export async function sendTextPictures(hub: TelegramHub, ab: ActiveBinding, text
     const head = img.link ? B.file : B.picture;
     if (!pictures) { lines.push(notSentLine(lang, head, name, NOT_SENT[lang].secret)); continue; }
     const f = readProjectFile({ contextRoot: root, mediaRoots: roots, ...(deps.isGitIgnored ? { isGitIgnored: deps.isGitIgnored } : {}) }, img.src);
-    if (!f.ok) { lines.push(notSentLine(lang, head, name, cardWhy(lang, f.reason))); continue; }
-    const kind = IMAGE_FILE.test(f.file.name) ? 'photo' : VIDEO_FILE.test(f.file.name) ? 'video' : PDF_FILE.test(f.file.name) ? 'document' : null;
+    if (!f.ok) { lines.push(notSentLine(lang, head, name, cardWhy(lang, f))); continue; }
+    const kind = IMAGE_FILE.test(f.file.name) ? 'photo' : VIDEO_FILE.test(f.file.name) ? 'video' : DOCUMENT_FILE.test(f.file.name) ? 'document' : null;
     if (!kind) { lines.push(notSentLine(lang, head, name, NOT_SENT[lang].format)); continue; }
     items.push({ kind, file: f.file, title: kind === 'photo' ? pictureTitle(f.file.data, name, lang) : name });
   }
   let sent = 0;
-  // A PDF goes as its own document message (an album never carries one).
+  // A PDF or a zip goes as its own document message (an album never carries one).
   for (const d of items.filter((m) => m.kind === 'document')) {
     if (await sendWhole(ab, d, escapeHtml(d.title))) sent++;
     else lines.push(notSentLine(lang, B.file, d.title, NOT_SENT[lang].refused));
@@ -276,7 +276,7 @@ export async function sendTextPictures(hub: TelegramHub, ab: ActiveBinding, text
     const name = cleanTitle(imageName(d), 80);
     if (!pictures) { lines.push(notSentLine(lang, B.file, name, NOT_SENT[lang].secret)); continue; }
     const f = readProjectFile({ contextRoot: root, mediaRoots: roots, ...(deps.isGitIgnored ? { isGitIgnored: deps.isGitIgnored } : {}) }, d.src);
-    if (!f.ok) { lines.push(notSentLine(lang, B.file, name, cardWhy(lang, f.reason))); continue; }
+    if (!f.ok) { lines.push(notSentLine(lang, B.file, name, cardWhy(lang, f))); continue; }
     const doc: MediaItem = { kind: 'document', file: f.file, title: name };
     if (await sendMedia(ab, doc, caption(name)).catch(() => null)) sent++;
     else lines.push(notSentLine(lang, B.file, name, NOT_SENT[lang].refused));

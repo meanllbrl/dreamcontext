@@ -2,6 +2,28 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.41] - 2026-12-29
+
+Local build: a large whiteboard opens at its beginning, at a size you can read.
+
+- **A board too large to show whole is no longer an unreadable strip.** It opens at its start, with its usual text at 10px or more.
+- **A view you left is kept,** even a very far one. Boards that already fit, and Studio, open as before.
+
+## [0.50.40] - 2026-12-29
+
+Local build: a timed-jobs scheduler that stopped is noticed and repaired by the app.
+
+## [0.50.39] - 2026-12-29
+
+Local build: the phone chat list no longer holds the Mac's server.
+
+## [0.50.38] - 2026-12-28
+
+Local build: agents can send a zip to Slack and Telegram. (0.50.37 is another local build, not part of this one.)
+
+- **A zip goes where a picture or a PDF goes:** a Slack channel, a Telegram group, a routine's result, a draft card, and as a file in your own Telegram chat.
+- **A zip that holds a private file stays on the Mac.** A key or password file, `.git` or a closed brain folder in it stops the send, and the refusal names that file. Only the file names are read; nothing is unpacked.
+
 ## [0.50.36] - 2026-12-27
 
 Local build: memory searches on your message, not on the text the app adds to it.

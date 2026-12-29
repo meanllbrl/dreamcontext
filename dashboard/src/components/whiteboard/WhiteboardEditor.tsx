@@ -21,6 +21,7 @@ import { useBoardChatRunner } from './useBoardChatRunner';
 import { BoardChatsLayer } from './BoardChats';
 import { showMemberFromPage, useSuperPresence } from '../../lib/superPageBridge';
 import type { Region } from './quickEditLogic';
+import type { BoardOpenAt } from './boardPlace';
 import { useCanvasBox } from '../../pages/whiteboards/useCanvasBox';
 import { useTopRowFit } from '../../pages/whiteboards/useTopRowFit';
 import { BoardSyncButton } from '../../pages/whiteboards/BoardSyncButton';
@@ -96,7 +97,7 @@ interface EditorProps {
   /** The board is drawn and placed (the panel fits it to its tab then). */
   onPlaced?: (api: WhiteboardCanvasApi | null) => void;
   /** Studio's flow canvas: a board too wide to read whole opens at its width, top first. */
-  openAt?: 'fit' | 'readable';
+  openAt?: BoardOpenAt;
   /** Opens framed on this place with a ring round it (`super open whiteboard … --at`, or what an
    *  agent wrote last). His first press on the board takes the ring away. */
   focus?: BoardFocus;
@@ -287,7 +288,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
         <PagePopupProvider>
           <div className="wbp-canvas" ref={setCanvasEl} onPointerDownCapture={ring ? () => setRing(null) : undefined} data-loading={placed ? undefined : ''} data-two-rows={canvasBox && canvasBox.width < TWO_ROW_CANVAS_PX ? '' : undefined}>
             <Suspense fallback={<LoadingSkeleton shape="canvas" label={t('common.loading')} />}>
-              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} memberMarks={runner.memberMarks} commentsAsk={runner.commentsAsk} commentsDock={commentsRoom ? commentsDockEl : undefined} onCommentsPanel={setCommentsDocked} commentsSuspended={!!presence?.dockOpen} onMemberMark={(slug) => showMemberFromPage(bus, slug)} region={region} onRegion={setRegion} quickBox={quickBox} onEmpty={setEmpty} onOpenBoard={onOpen} onLibraries={onLibraries} themeFrom={themeFrom}
+              <LazyWhiteboardCanvas boardSlug={slug} openAt={openAt} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} memberMarks={runner.memberMarks} commentsAsk={runner.commentsAsk} commentsDock={commentsRoom ? commentsDockEl : undefined} onCommentsPanel={setCommentsDocked} commentsSuspended={!!presence?.dockOpen} onMemberMark={(slug) => showMemberFromPage(bus, slug)} region={region} onRegion={setRegion} quickBox={quickBox} onEmpty={setEmpty} onOpenBoard={onOpen} onLibraries={onLibraries} themeFrom={themeFrom}
                 trackView={!!ring || runner.cards.length > 0 || runner.held.length > 0 || runner.readFailed}
                 overlay={(view, size) => {
                   const at = ring && focusBox(canvasRef.current?.excalidraw.getSceneElements() ?? [], ring);

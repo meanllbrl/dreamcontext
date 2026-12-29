@@ -96,12 +96,15 @@ export class FakeSlack {
   fileInfo: Record<string, Record<string, unknown>> = {};
   /** Bytes posted to an upload URL, by that URL. */
   uploaded: Record<string, number> = {};
+  /** The same uploads as their bytes, in order. */
+  uploadedFiles: { name: string; type: string; data: Buffer }[] = [];
 
   fetch: FetchLike = async (url, init) => {
     if (url.startsWith('https://files.slack.com/')) {
       if (init.method === 'POST') {
         const file = init.body instanceof FormData ? init.body.get('file') : null;
         this.uploaded[url] = file instanceof Blob ? file.size : 0;
+        if (file instanceof File) this.uploadedFiles.push({ name: file.name, type: file.type, data: Buffer.from(await file.arrayBuffer()) });
         this.calls.push({ method: 'upload', token: '', params: { url } });
         return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({}) };
       }

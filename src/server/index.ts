@@ -419,6 +419,7 @@ import { handleEarlierCopy, handleEarlierCopyClose } from './routes/earlier-copy
 import { sweepEnded } from '../lib/super/worktree-sweep.js';
 import { superWorktreeRoot } from '../lib/super/store.js';
 import { startTaskJobLoop } from './task-job-loop.js';
+import { startSchedulerWatch } from './scheduler-watch.js';
 import { startClaudeUpdateJob } from './claude-update-job.js';
 import { readyVersionOnDisk, startSelfUpdateJob } from './self-update-job.js';
 import { startCodexEnsureJob } from './codex-ensure-job.js';
@@ -2079,6 +2080,9 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
       if (isAppServer()) void startTelegramHub().catch((err) => console.warn(`[telegram] hub failed to start: ${(err as Error).message}`));
       // Task jobs: settle what died and start what is due, now and every minute (C1-3).
       startTaskJobLoop();
+      // A scheduler that died or was taken over is put back and told, never left silent. Only by the
+      // server the app started: two watches would repair twice and tell twice.
+      if (isAppServer()) startSchedulerWatch();
       // Mac mode lives in the desktop server: the CLI finds it through this hint, and a state
       // left `on` by a crashed server is repaired now (orphan tunnel, sleep, LPM, devices).
       if (isAppServer() && process.platform === 'darwin') {

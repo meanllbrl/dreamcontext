@@ -113,7 +113,7 @@ function BoardSlide({ slug: first, design, focus }: { slug: string; design?: Pre
   useEffect(() => { setSlug(first); setNote(null); }, [first]);
   const editor = () => (
     <Suspense fallback={null}>
-      <WhiteboardEditor key={slug} slug={slug} ownWindow goneNote={note} focus={slug === first ? focus : undefined}
+      <WhiteboardEditor key={slug} slug={slug} ownWindow openAt="start" goneNote={note} focus={slug === first ? focus : undefined}
         onOpen={(next) => { if (goneRef.current) goneRef.current = false; else setNote(null); setCanvas(true); setSlug(next); }}
         onGone={(_next, text) => { goneRef.current = true; setNote(text); }} />
     </Suspense>

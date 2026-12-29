@@ -379,10 +379,28 @@ export function isUnattendedRun(firstPrompt: string): boolean {
   return lower.startsWith(SCHEDULED_BRIEF) || !OWN_AGENT_BRIEFS.some((b) => lower.startsWith(b.prefix));
 }
 
+const unattendedTranscripts = new Map<string, { stamp: string; yes: boolean }>();
+const MAX_UNATTENDED_KEPT = 4000;
+
+function transcriptStamp(path: string): string {
+  const st = statSync(path, { bigint: true });
+  return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+}
+
+/** Read again only when the file changed: a finished chat answers from memory, a running one is
+ *  asked each time it grew. A file that did not read, or changed meanwhile, is never kept. */
 export function transcriptIsUnattendedRun(path: string): boolean {
   try {
+    const stamp = transcriptStamp(path);
+    const known = unattendedTranscripts.get(path);
+    if (known?.stamp === stamp) return known.yes;
     const { head, tail } = readEnds(path);
-    return isUnattendedRun(promptLabel(scanChunk(head, 1).prompts[0] ?? (tail ? scanChunk(tail, 1).prompts[0] : '') ?? ''));
+    const yes = isUnattendedRun(promptLabel(scanChunk(head, 1).prompts[0] ?? (tail ? scanChunk(tail, 1).prompts[0] : '') ?? ''));
+    if (head && transcriptStamp(path) === stamp) {
+      if (unattendedTranscripts.size >= MAX_UNATTENDED_KEPT) unattendedTranscripts.clear();
+      unattendedTranscripts.set(path, { stamp, yes });
+    }
+    return yes;
   } catch { return false; }
 }
 
