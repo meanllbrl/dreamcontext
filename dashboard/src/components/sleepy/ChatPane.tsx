@@ -34,9 +34,9 @@ import type { QuestLineage, QuestView } from '../../lib/quest';
 import {
   classifyReference, subAgentToolUseIds, turnHasVisibleProgress, workingPillShown, answerStandsInForRun,
   nextStickToBottom, nextComposerFolded, nextRestoreTop, isAtBottom, screenScaleOf, wheelIntent, keyIntent, touchIntent, isStreamGrowth,
-  nextFirstShown, splitWindow, anchorHoldCorrection, revealZonePx, shouldAutoReveal, revealPath, chainedRevealStep,
+  nextFirstShown, nextRowsEnd, rowsEndStep, splitWindow, anchorHoldCorrection, revealZonePx, shouldAutoReveal, revealPath, chainedRevealStep,
   remainingSettleMs, SCROLL_SETTLE_MS, segmentToolRuns, toolRunKeyItem,
-  countCards, headForCards, noticeCut, WINDOW_TAIL_CARDS, WINDOW_STEP, WINDOW_STEP_CARDS, WINDOW_MAX_ENTRIES,
+  countCards, headForCards, noticeCut, WINDOW_TAIL, WINDOW_TAIL_CARDS, WINDOW_STEP, WINDOW_STEP_CARDS, WINDOW_MAX_ENTRIES, WINDOW_HOLD,
   isHeadlessAgentShell, isTeammateRun, contentTopOf, settleShiftOf, movesWithContent,
   type SubAgentRun, type ScrollIntent, type RunSegment, type CardWindow,
 } from './chat/chatEntities';
@@ -1111,7 +1111,7 @@ export function ChatPane({
     if (!inner) return [];
     return Array.from(inner.children).filter((c): c is HTMLElement => c instanceof HTMLElement
       && !c.classList.contains('chat-reply-lines') && !c.classList.contains('chat-window-more')
-      && !c.hasAttribute('data-items-end'));
+      && !c.hasAttribute('data-items-end') && !c.hasAttribute('data-rows-cut'));
   }, []);
   /** The rows the follow may anchor on: messages, by a stable item id (`data-item-id`), above the
    *  `data-items-end` mark. Never a row the turn itself redraws or drops (the steps line, whose key
@@ -1307,12 +1307,24 @@ export function ChatPane({
     });
   }, [superStep]);
 
+  /** Rows are left out below the view (`nextRowsEnd`): the scroller's end is not the chat's end. */
+  const rowsCutRef = useRef(false);
+  /** A landing at the chat's end that waits for it to be mounted. */
+  const landWhenMountedRef = useRef<{ own: string | null; ownRow: HTMLElement | null } | null>(null);
+  const [, redrawWindow] = useReducer((n: number) => n + 1, 0);
   /** His own choice of the end (his send, Latest): straight to the bottom, the follow begins there.
    *  `own`: the item id of the message he just sent, the new answer's anchor. `ownRow`: his
    *  message's row when it has no item yet (a voice message still being written out). When what
    *  trails the list is taller than the view (a question card that waits), the view lands with his
    *  message on screen instead and rests there (`ownSendLanding`). */
   const placeAtBottom = useCallback((own: string | null, ownRow: HTMLElement | null = null) => {
+    // The chat's end is not mounted (`nextRowsEnd`): it is mounted first, and the landing runs in
+    // that same commit, before the paint.
+    if (rowsCutRef.current) {
+      landWhenMountedRef.current = { own, ownRow };
+      redrawWindow();
+      return;
+    }
     const el = scrollRef.current;
     stickRef.current = true;
     setPinned(true);
@@ -1801,6 +1813,10 @@ export function ChatPane({
   // (Read at render time, not reactively: if no event arrives after the quiet elapses, the
   // snap simply waits for the next one — a delay in a memory optimization, not a leak.)
   const [firstShownState, setFirstShownState] = useState(0);
+  /** Find in chat: > 0 while its bar is open (the rule is with its keys, further down). */
+  const [findSignal, setFindSignal] = useState(0);
+  // …and where the mounted rows end (`nextRowsEnd`). Every shift of the index space below moves both.
+  const [rowsEndState, setRowsEndState] = useState(0);
   const allFeedItems: readonly FeedItem[] = feed?.items ?? NO_FEED;
   // An interleaved feed (a member's Super page): only runs older than the conversation take the
   // head of the window; the rest are drawn between its rows by time (`inlineFeed`, chatFeed.ts).
@@ -1825,6 +1841,7 @@ export function ChatPane({
     const shifted = feedShift(feedIds, nextIds, firstShownState);
     setFeedIds(nextIds);
     if (shifted !== firstShownState) setFirstShownState(shifted);
+    if (nextIds.length !== feedIds.length) setRowsEndState((n) => Math.max(0, n + nextIds.length - feedIds.length));
   }
   // The filter's way in and out (C4): entering lands on the thread's newest entry; leaving by ×,
   // Esc or the same row puts the full chat back where he was; leaving by the gate lets the jump
@@ -1839,6 +1856,7 @@ export function ChatPane({
     setShownThreadMode(threadMode);
     threadAnimRef.current = true;
     setFirstShownState(Number.MAX_SAFE_INTEGER);
+    setRowsEndState(Number.MAX_SAFE_INTEGER);
     threadRestoreRef.current = null;
     threadLandRef.current = false;
     if (threadMode !== null && threadSid) {
@@ -1855,6 +1873,7 @@ export function ChatPane({
           // mounted (the layout effect below then confirms it with setStick(false)).
           stickRef.current = false;
           setFirstShownState(feedLen + Math.max(0, at - 2));
+          setRowsEndState(0);
         }
       } else if (c?.reason !== 'gate') threadLandRef.current = true;
     }
@@ -1866,7 +1885,10 @@ export function ChatPane({
   if (histHead !== shownHistHead) {
     setShownHistHead(histHead);
     const k = shownHistHead ? viewHistory.findIndex((it) => it.id === shownHistHead) : -1;
-    if (k > 0) setFirstShownState((s) => (s >= feedLen && s < Number.MAX_SAFE_INTEGER ? s + k : s));
+    if (k > 0) {
+      setFirstShownState((s) => (s >= feedLen && s < Number.MAX_SAFE_INTEGER ? s + k : s));
+      setRowsEndState((n) => (n > feedLen ? n + k : n));
+    }
   }
   // The thread filter reads its own earlier words (loadEarlier); the full chat pages the chain.
   const historyHasMore = !!conv.historyMore && !thread && !!session.loadOlderHistory;
@@ -1888,13 +1910,30 @@ export function ChatPane({
   // ~20 entries and the entry tail (40) is wider, so it changes nothing at all; it only bites
   // when a window's worth of entries has folded into a card or two and left nothing to scroll.
   const tailHead = headForCards(WINDOW_TAIL_CARDS, WINDOW_MAX_ENTRIES, cardWindow);
-  const firstShown = nextFirstShown(firstShownState, {
-    total: windowTotal, pinned: stickRef.current && settledNow, tailHead,
-  });
+  // Going to the end over rows that were left out: the window moves there whole, at once. Waiting
+  // for the scroller to settle, or keeping the head, would mount everything in between.
+  const toEnd = stickRef.current || landWhenMountedRef.current !== null;
+  const firstShown = toEnd && rowsCutRef.current
+    ? Math.min(Math.max(0, windowTotal - WINDOW_TAIL), tailHead)
+    : nextFirstShown(firstShownState, { total: windowTotal, pinned: stickRef.current && settledNow, tailHead });
   if (firstShown !== firstShownState) setFirstShownState(firstShown);
   const { hiddenCount, historyFrom, itemsFrom, showsHistory, feedFrom } = splitWindow(
     viewHistory.length, viewItems.length, firstShown, feedLen,
   );
+  // Find in chat reads the mounted rows, so an open find bar has them all below the head.
+  const rowsEnd = nextRowsEnd(rowsEndState, { total: windowTotal, firstShown, following: toEnd || findSignal > 0 });
+  if (rowsEnd !== rowsEndState) setRowsEndState(rowsEnd);
+  const rowsCut = rowsEnd < windowTotal;
+  rowsCutRef.current = rowsCut;
+  /** The feed is drawn whole: only the conversation's own rows are left out. */
+  const historyTo = Math.max(0, rowsEnd - feedLen);
+  const itemsTo = Math.max(0, rowsEnd - feedLen - viewHistory.length);
+  const notMountedYet = useCallback((itemId: string): boolean => {
+    if (!rowsCut) return false;
+    for (let i = viewItems.length - 1; i >= itemsTo; i -= 1) if (viewItems[i].id === itemId) return true;
+    for (let i = viewHistory.length - 1; i >= historyTo; i -= 1) if (viewHistory[i].id === itemId) return true;
+    return false;
+  }, [rowsCut, viewItems, viewHistory, itemsTo, historyTo]);
   const feedHasMore = !!feed && feed.hasMore && !feed.loading && !feed.failed;
 
   // ── The hold: what keeps an unpinned reader exactly where they are ──────────────────
@@ -1990,6 +2029,8 @@ export function ChatPane({
   }, []);
 
   captureAnchorRef.current = captureAnchor;
+  /** `extendRows` (the lower edge) is defined further down; the size observer reads it here. */
+  const extendRowsRef = useRef<(fromScroll?: boolean) => void>(() => {});
 
   /**
    * Put the reader back on their row if the content above them changed height. Called from
@@ -2132,6 +2173,35 @@ export function ChatPane({
     armSettledReveal();
   };
 
+  // THE LOWER EDGE: more rows are mounted when the view comes near the last one. They land below
+  // the reader, so nothing is written to the scroller and it runs in mid-scroll too.
+  const edgeTriesRef = useRef(0);
+  const extendRows = useCallback((fromScroll = false) => {
+    if (!rowsCutRef.current) return;
+    const el = scrollRef.current;
+    if (!el || el.clientHeight === 0) return;
+    if (fromScroll) edgeTriesRef.current = 0;
+    const last = contentRef.current?.querySelector(':scope > [data-rows-cut]')?.previousElementSibling;
+    const end = last ? contentTopOf(last, el) + last.getBoundingClientRect().height / (screenScaleOf(el) || 1) : 0;
+    const gap = end - el.scrollTop - el.clientHeight;
+    const step = rowsEndStep(gap, el.clientHeight, edgeTriesRef.current);
+    if (!step) { edgeTriesRef.current = 0; return; }
+    edgeTriesRef.current += 1;
+    // A fast fling went past the last row onto what trails the chat: the view stays at its offset
+    // and reads on in the rows that land there, instead of being held to the trailing cards.
+    if (gap < 0) heldAnchorRef.current = null;
+    setRowsEndState((n) => n + step);
+  }, []);
+  extendRowsRef.current = extendRows;
+  useLayoutEffect(() => { if (rowsCut) extendRows(); else edgeTriesRef.current = 0; }, [rowsCut, rowsEnd, extendRows]);
+  useLayoutEffect(() => {
+    const land = landWhenMountedRef.current;
+    if (!land || rowsCut) return;
+    landWhenMountedRef.current = null;
+    placeAtBottom(land.own, land.ownRow);
+    if (land.own) riseFromComposer(scrollRef.current, land.own);
+  });
+
   // The reveal's own commit: React has just prepended the entries, so the hold is settled here,
   // synchronously, before the browser paints a single frame of the un-corrected position.
   useLayoutEffect(() => { holdAnchorSteady(); }, [firstShown, holdAnchorSteady]);
@@ -2176,10 +2246,19 @@ export function ChatPane({
     }
     if (idx < 0) return null;
     setStick(false);
+    if (idx >= rowsEnd) {
+      // Below the mounted rows: the window moves to it, the rows he leaves are a scroll up away.
+      heldAnchorRef.current = null;
+      setFirstShownState(Math.max(feedLen, idx - WINDOW_TAIL));
+      setRowsEndState(idx + WINDOW_HOLD);
+      return true;
+    }
     const reveal = idx < firstShown;
     if (reveal) {
       captureAnchor(true);
       setFirstShownState(nextFirstShown(firstShown, { total: windowTotal, pinned: false, reveal: true, tailHead, revealHead: idx }));
+      // He leaves the rows he was on: what is mounted runs on from the target only so far.
+      setRowsEndState(idx + WINDOW_HOLD);
     }
     return reveal;
   };
@@ -2423,7 +2502,8 @@ export function ChatPane({
       // Content growing below a resting view moves no offset and fires no scroll event. A view
       // that follows counts as at the end: on a phone the follow glides a few frames behind the
       // newest line (`easeFollowTo`), and ↓ must not blink in and out under every line.
-      if (el.clientHeight > 0) setAtBottom(stickRef.current || isAtBottom(el));
+      if (el.clientHeight > 0) setAtBottom(stickRef.current || (!rowsCutRef.current && isAtBottom(el)));
+      extendRowsRef.current();
       drawReplyLinesRef.current();
       // Content growing ABOVE an unpinned view moves the card without a scroll event of
       // its own — the rail would otherwise still be showing a card that is back in view.
@@ -2514,7 +2594,6 @@ export function ChatPane({
   // Bound on the pane root for the same reason as ⌃C above: in a split, only the pane that
   // holds focus opens its bar. `findSignal` doubles as "open" (> 0) and as the re-focus
   // nudge a second ⌘F sends to an already-open bar.
-  const [findSignal, setFindSignal] = useState(0);
   useEffect(() => {
     const root = paneRef.current;
     if (!root) return;
@@ -2608,6 +2687,7 @@ export function ChatPane({
   const showItemInThread = useCallback((itemId: string) => {
     const row = scrollRef.current?.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(itemId)}"]`);
     if (row) scrollRowIntoView(row, 'center');
+    else replyJumpRef.current.jumpToReplyTarget(itemId);
   }, []);
   /** A find jump is the reader moving the view — release stick-to-bottom so the next
    *  streamed token does not drag it straight back down. */
@@ -2635,7 +2715,7 @@ export function ChatPane({
     if (!openedAtEndRef.current) return;
     window.setTimeout(() => {
       const anchor = openedAtEndRef.current;
-      if (!anchor || scrollRef.current !== el || stickRef.current || jumpHeldRef.current || glideRef.current || !isAtBottom(el)) return;
+      if (!anchor || scrollRef.current !== el || stickRef.current || jumpHeldRef.current || glideRef.current || rowsCutRef.current || !isAtBottom(el)) return;
       openedAtEndRef.current = null;
       setStick(true);
       superAnchorRef.current = anchor;
@@ -3099,8 +3179,8 @@ export function ChatPane({
     if (superView) drawnForCards.push(...drawn);
     return kept;
   };
-  const historySlice = viewHistory.slice(historyFrom);
-  const liveSlice = viewItems.slice(itemsFrom);
+  const historySlice = viewHistory.slice(historyFrom, historyTo);
+  const liveSlice = viewItems.slice(itemsFrom, itemsTo);
   // The member's closing words that repeat its answer to the Super Agent: drawn once (plan r4 E4).
   doneRepeats = teamDoneRepeats([...historySlice, ...liveSlice] as never);
   const historySegments = segmentSteps(foldSuper(historySlice));
@@ -3265,7 +3345,7 @@ export function ChatPane({
     if (seg.kind === 'run' || !rendersNothing(seg.item)) break;
     liveTail -= 1;
   }
-  const accruingAt = (i: number) => i === liveTail && session.busy;
+  const accruingAt = (i: number) => i === liveTail && session.busy && !rowsCut;
   /** The live steps line is the turn's tail: it already says the turn is running, with its
    *  clock, so no separate Working line is drawn under it (owner 2026-11-07, every view since
    *  2026-11-28). */
@@ -3544,7 +3624,7 @@ export function ChatPane({
   // line runs unseen, and then the one Thinking line speaks for it.
   const progressItems = superView && !thread ? drawnForCards.slice(liveDrawnFrom).filter((it) => !inClosedRecap.has(it.id)) : conv.items;
   const working = !ended && session.busy
-    && !turnHasVisibleProgress(progressItems, conv.pending.length, !superView);
+    && (rowsCut || !turnHasVisibleProgress(progressItems, conv.pending.length, !superView));
   /** The one live line at the chat's end: with no steps line at the tail, or while the phone compacts. */
   const liveLineShown = compacting || (!stepsLineLive
     && (superView ? working : workingPillShown(!ended && session.busy, conv.pending.length, askRouting != null)));
@@ -3665,6 +3745,7 @@ export function ChatPane({
     // still at the bottom (D2).
     isPinned: () => atBottomRef.current,
     isGliding: () => !!glideRef.current,
+    notMountedYet,
     // Declared below with the landing; read only after a render.
     landed: () => landedRef.current,
     hidden: threadUnitHidden,
@@ -3689,7 +3770,7 @@ export function ChatPane({
       if (!el || el.clientHeight === 0) return null;
       // Opened long enough to be read, or touched: the opening is over, nothing lands elsewhere.
       const landed = landedRef.current || lastActivityAtRef.current > openedAtRef.current || performance.now() - openedAtRef.current > OPENING_MS;
-      if (stickRef.current || isAtBottom(el)) return { landed };
+      if (stickRef.current || (!rowsCutRef.current && isAtBottom(el))) return { landed };
       const fold = el.scrollTop;
       const row = itemRows().find((r) => contentTopOf(r, el) + r.getBoundingClientRect().height / (screenScaleOf(el) || 1) > fold);
       const m = session.getModel();
@@ -3727,7 +3808,7 @@ export function ChatPane({
     setScrollTop(el, contentTopOf(row, el) - (at.offset ?? 0));
     prevTopRef.current = el.scrollTop;
     restoreTopRef.current = el.scrollTop;
-    setAtBottom(isAtBottom(el));
+    setAtBottom(!rowsCutRef.current && isAtBottom(el));
     captureAnchor();
   });
   const openedAtRef = useRef(performance.now());
@@ -3745,6 +3826,17 @@ export function ChatPane({
     jumpHeldRef.current = true;
     goToUnread(firstUnread, { instant: true });
   }, [superView, unreadReady, historyPending, firstUnread, releaseToItem, unreadRowOf, setStick, goToUnread, thread, session]);
+  /** A question's card that trails the chat while rows are left out above it: the window moves to
+   *  the end first, or those rows would land between him and the card he was sent to. */
+  const showEndFor = useCallback((item: string) => {
+    if (!rowsCutRef.current) return;
+    const card = unreadRowOf({ key: '', ts: 0, itemId: null, question: item });
+    const cut = contentRef.current?.querySelector(':scope > [data-rows-cut]');
+    if (card && cut && !(cut.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
+    heldAnchorRef.current = null;
+    setFirstShownState(Number.MAX_SAFE_INTEGER);
+    setRowsEndState(Number.MAX_SAFE_INTEGER);
+  }, [unreadRowOf]);
   // The doors to a question (the agenda's waiting row): showQuestionCard asks this pane through
   // the event, and the pane goes straight to the card.
   useEffect(() => {
@@ -3758,12 +3850,13 @@ export function ChatPane({
       // drawn but whose question unit the filter hides still lands normally.
       setStick(false);
       jumpHeldRef.current = true;
+      showEndFor(detail.item);
       goToUnread(superUnread.units.find((u) => u.question === detail.item) ?? { key: `q:${detail.item}`, ts: 0, itemId: null, question: detail.item });
       detail.landed = 'card';
     };
     el.addEventListener(SUPER_QUESTION_EVENT, onDoor);
     return () => el.removeEventListener(SUPER_QUESTION_EVENT, onDoor);
-  }, [superView, setStick, goToUnread, superUnread.units]);
+  }, [superView, setStick, goToUnread, showEndFor, superUnread.units]);
   /** The jump button takes the focus from the composer and unmounts at the bottom: the typing goes
    *  back to the composer, on a pointer screen only (under a finger the keyboard would pop up). */
   const refocusComposer = () => { if (window.matchMedia('(hover: hover)').matches) session.focus(); };
@@ -3951,7 +4044,7 @@ export function ChatPane({
             // pane's own write (plan r1 C3/E4).
             const readerMoving = metrics.userDriven || performance.now() - inputAt() < SCROLL_SETTLE_MS;
             if (!jumpHeldRef.current) {
-              const stick = nextStickToBottom(stickRef.current, metrics);
+              const stick = !rowsCutRef.current && nextStickToBottom(stickRef.current, metrics);
               // The Super chat follows again only when HE brings the view to the bottom: the
               // follow's own stop near the end, a clamp or a hold never re-arms it (rule C).
               setStick(stick && !stickRef.current && !readerMoving ? false : stick, true);
@@ -3959,7 +4052,7 @@ export function ChatPane({
             // In the Super chat the composer folds on his own scroll only, never on the follow's
             // hold (a report landing must not fold it under him on a phone, r1 E7).
             const stuckNow = stickRef.current;
-            const bottomNow = isAtBottom(metrics);
+            const bottomNow = !rowsCutRef.current && isAtBottom(metrics);
             atBottomRef.current = bottomNow;
             scrollMirror(() => {
               setComposerFolded((prev) => (!readerMoving && !stuckNow ? prev : nextComposerFolded(prev, stuckNow, metrics)));
@@ -3967,6 +4060,7 @@ export function ChatPane({
             });
             restoreTopRef.current = nextRestoreTop(restoreTopRef.current, metrics);
             prevTopRef.current = el.scrollTop;
+            extendRows(true);
             syncRail();
             // The hold moves with the reader: wherever they have just come to rest is the new
             // "don't move me from here". A pinned view needs no hold — the bottom is its own
@@ -4165,6 +4259,8 @@ export function ChatPane({
               </>
             )}
             {liveNodes}
+            {/* Rows are left out from here to the chat's end (`nextRowsEnd`). */}
+            {rowsCut && <div data-rows-cut hidden />}
             {/* His messages sent while the wire comes back: his bubbles from the tap (sohbet-anlik-acilis). */}
             {!readOnly && <OutboxBubbles session={session} />}
             {/* His voice messages sent before their words (owner 2026-12-07): at the end, as his own. */}

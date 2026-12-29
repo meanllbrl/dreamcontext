@@ -18,7 +18,7 @@ import {
   bashCommandFor, runDurationMs, formatModelName, runMetaChips,
   runReportText, reportFromHistory, reportStandfirst, reportableRuns,
   isRunFinished, runGroupPhase, isGroupOpen, groupOutcomeNote, startSubAgentRun,
-  nextFirstShown, splitWindow, noticeCut, anchorHoldCorrection, WINDOW_TAIL, WINDOW_STEP, clampLines,
+  nextFirstShown, nextRowsEnd, rowsEndStep, WINDOW_HOLD, splitWindow, noticeCut, anchorHoldCorrection, WINDOW_TAIL, WINDOW_STEP, clampLines,
   rememberMediaBox, knownMediaBox, shouldAutoReveal, WINDOW_REVEAL_PX, revealZonePx, chainedRevealStep, TRIM_SLACK,
   remainingSettleMs, SCROLL_SETTLE_MS,
   countCards, headForCards, WINDOW_TAIL_CARDS, WINDOW_STEP_CARDS, WINDOW_MAX_ENTRIES,
@@ -1397,6 +1397,53 @@ describe('nextRestoreTop', () => {
 // both are silent when broken: a window that slides while UNPINNED yanks content out from
 // above a reader mid-sentence, and a window that never slides while PINNED is just the
 // unbounded mount it replaced, wearing a slice.
+
+describe('nextRowsEnd — the lower edge of the mounted rows', () => {
+  /** The pane's own two steps per arrival: the head, then the end. Answers what is mounted. */
+  const arrive = (from: number, to: number, pinned: boolean, s = { first: 0, end: 0 }) => {
+    let most = 0;
+    for (let total = from; total <= to; total += 1) {
+      s.first = nextFirstShown(s.first, { total, pinned });
+      s.end = nextRowsEnd(s.end, { total, firstShown: s.first, following: pinned });
+      most = Math.max(most, Math.min(total, s.end) - s.first);
+    }
+    return { ...s, most };
+  };
+
+  it('a view at rest does not mount a day of arrivals (3 GB in 23 hours)', () => {
+    const at = arrive(1, 200, true);
+    const rested = arrive(201, 5000, false, at);
+    expect(rested.most).toBeLessThanOrEqual(WINDOW_HOLD + WINDOW_STEP);
+    // Nothing is taken from above him while he is away.
+    expect(rested.first).toBe(at.first);
+  });
+
+  it('a following view always has the newest row mounted', () => {
+    const s = { first: 0, end: 0 };
+    for (let total = 1; total < 400; total += 1) {
+      s.first = nextFirstShown(s.first, { total, pinned: true });
+      s.end = nextRowsEnd(s.end, { total, firstShown: s.first, following: true });
+      expect(s.end).toBeGreaterThanOrEqual(total);
+    }
+  });
+
+  it('never takes a mounted row from under a reader', () => {
+    expect(nextRowsEnd(900, { total: 1000, firstShown: 100, following: false })).toBe(900);
+  });
+
+  it('MAX_SAFE_INTEGER means to the end, and does not stay open for ever', () => {
+    const end = nextRowsEnd(Number.MAX_SAFE_INTEGER, { total: 500, firstShown: 460, following: false });
+    expect(end).toBeGreaterThanOrEqual(500);
+    expect(nextRowsEnd(end, { total: 5000, firstShown: 460, following: false })).toBeLessThan(5000);
+  });
+
+  it('mounts more only near the edge, and doubles while a step adds no height', () => {
+    expect(rowsEndStep(revealZonePx(900), 900)).toBe(0);
+    expect(rowsEndStep(10, 900)).toBe(WINDOW_STEP);
+    expect(rowsEndStep(-500, 900, 3)).toBe(WINDOW_STEP * 8);
+    expect(rowsEndStep(10, 0)).toBe(0); // parked in the garage: nothing to measure
+  });
+});
 
 describe('nextFirstShown — pinned (following the conversation)', () => {
   it('snaps to the last WINDOW_TAIL entries once it lags by TRIM_SLACK', () => {

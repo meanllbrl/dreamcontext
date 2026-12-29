@@ -64,7 +64,7 @@ const spanOf = (el: HTMLElement): Span => {
  * Painting takes no layout room: a read never moves a row.
  * `enabled` false: nothing runs, no request, no timer.
  */
-export function useSuperUnread({ enabled, vault, superId = 'main', api, items, fold, ownerBatches, mainBatches, countBatches, breaks, openQuestions, scrollRef, contentRef, dividerLabel, isPinned, isGliding, landed = () => true, hidden = null }: {
+export function useSuperUnread({ enabled, vault, superId = 'main', api, items, fold, ownerBatches, mainBatches, countBatches, breaks, openQuestions, scrollRef, contentRef, dividerLabel, isPinned, isGliding, landed = () => true, hidden = null, notMountedYet }: {
   enabled: boolean;
   /** The project the rail's count goes to; null = this pane publishes none. */
   vault: string | null;
@@ -96,7 +96,12 @@ export function useSuperUnread({ enabled, vault, superId = 'main', api, items, f
    * (`readsAfterFilter`).
    */
   hidden?: ((u: UnreadUnit) => boolean) | null;
+  /** A row left out below the mounted ones (chatEntities `nextRowsEnd`): it lies below the view,
+   *  unread. Never "nothing to see", which would mark it read, and never the line's lead. */
+  notMountedYet?: (itemId: string) => boolean;
 }): SuperUnread {
+  const laterRef = useRef(notMountedYet);
+  laterRef.current = notMountedYet;
   const [marks, setMarks] = useState<ReadMarks | null>(null);
   const [below, setBelow] = useState(0);
   const pending = useRef<ReadMark[]>([]);
@@ -317,7 +322,10 @@ export function useSuperUnread({ enabled, vault, superId = 'main', api, items, f
     const scroller = scrollRef.current;
     if (!root || !scroller) return;
     const hides = hiddenRef.current;
-    const rows = unreadRef.current.filter((u) => !hides || !hides(u)).map((u) => rowOf(root, u));
+    const rows = unreadRef.current.filter((u) => !hides || !hides(u))
+      .map((u) => ({ u, el: rowOf(root, u) }))
+      .filter(({ u, el }) => el || !u.itemId || !laterRef.current?.(u.itemId))
+      .map(({ el }) => el);
     if (!force && rows.length === rowsThen.current.length && rows.every((el, i) => el === rowsThen.current[i])) return;
     rowsThen.current = rows;
 
@@ -387,6 +395,7 @@ export function useSuperUnread({ enabled, vault, superId = 'main', api, items, f
       units.forEach((u, i) => {
         const el = rows[i];
         if (!el) {
+          if (u.itemId && laterRef.current?.(u.itemId)) { under += 1; return; }
           // Behind the window's ceiling it can be revealed; below the first mounted row there is
           // nothing to reveal (a block that drew nothing), and it must not hold a count for ever.
           if (firstMounted < 0 || i < firstMounted) return;
