@@ -58,7 +58,7 @@ export function DreamActionCard({
   const doneText = actions.length === 1 && primary.path === 'super team done' && item.status !== 'error' ? primary.args[1]?.trim() : '';
   if (doneText) {
     return (
-      <div className="chat-step super-answer" data-testid="super-team-done" data-step-id={item.id} data-actor={actor} data-open={open || undefined}>
+      <div className="chat-step super-answer" data-testid="super-team-done" data-actor={actor} data-open={open || undefined}>
         <div className="super-answer-line">
           <span className="super-answer-dot" aria-hidden />
           <span>{t('superStage.member.answeredSuper')}</span>
@@ -117,7 +117,6 @@ export function DreamActionCard({
   return (
     <div
       className="chat-toolcard chat-dreamcard chat-step"
-      data-step-id={item.id}
       data-actor={actor}
       data-tool="Bash"
       data-status={status}

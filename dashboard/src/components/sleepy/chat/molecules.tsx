@@ -383,10 +383,8 @@ export function DiffView({ diff, startLine }: { diff: EditDiff; startLine?: numb
  * step keeps its duration.
  */
 export function ThinkingPill({
-  stepId, streaming, tokens, open, onToggle, body, actor = 'lead', stretch, stretchRunning = false, replyGroup,
+  streaming, tokens, open, onToggle, body, actor = 'lead', stretch, stretchRunning = false, replyGroup,
 }: {
-  /** The thinking's item id, so a scroll hold finds the row again when it is redrawn. */
-  stepId?: string;
   streaming: boolean;
   tokens: number;
   open: boolean;
@@ -404,7 +402,6 @@ export function ThinkingPill({
   return (
     <div
       className="chat-m-thinking chat-step"
-      data-step-id={stepId}
       data-actor={actor}
       data-stretch={stretch}
       data-reply-grp={replyGroup}

@@ -434,7 +434,7 @@ describe('agent-chat detach / reattach', () => {
 });
 
 // ── Client half (chatSession.ts): the replay after a reconnect shows every entry ONCE ──
-const { mergeReplay, readReattachedFrame, RECONNECT_BACKOFF_MS } = await import(
+const { historyEndAtSteps, mergeReplay, readReattachedFrame, RECONNECT_BACKOFF_MS } = await import(
   '../../dashboard/src/components/sleepy/chatSession'
 );
 type Item = Parameters<typeof mergeReplay>[0][number];
@@ -460,6 +460,22 @@ describe('chat replay merge (client)', () => {
     const transcript = [at(user('go'), 'h1'), at(said('old'), 'h2'), at(user('go'), 'h3'), at(said('half and the rest'), 'h4'), at(tool('t1'), 'h5')];
     const { twins } = mergeReplay(transcript, [at(user('go'), 'l1'), at(said('half', false), 'l2'), at(tool('t1'), 'l3'), at(said('new'), 'l4')]);
     expect(twins).toEqual([{ ...transcript[2], id: 'l1' }, { ...transcript[3], id: 'l2' }, { ...transcript[4], id: 'l3' }]);
+  });
+
+  it('a stretch of steps recorded only in part is never cut: its first steps stay live', () => {
+    const live = [user('go'), tool('1'), tool('2'), tool('3')];
+    const past = [said('old'), user('go'), tool('1'), tool('2')];
+    expect(historyEndAtSteps(past, live, [3], null)).toBe(2);
+    // Recorded whole, or cut at a message: the history keeps all it has.
+    expect(historyEndAtSteps([...past, tool('3')], live, [], null)).toBe(5);
+    expect(historyEndAtSteps(past, [...live.slice(0, 3), said('new')], [3], null)).toBe(4);
+    // A thought only one side holds does not cut the stretch.
+    const thought = { kind: 'thinking', id: 'th', text: 'hm', done: true } as unknown as Item;
+    expect(historyEndAtSteps(past, [live[0], live[1], thought, live[2], live[3]], [4], null)).toBe(2);
+    expect(historyEndAtSteps([past[0], past[1], past[2], thought, past[3]], live, [3], null)).toBe(2);
+    // Steps of before this pane opened were never live, and the conversation's first row never moves.
+    expect(historyEndAtSteps([tool('0'), tool('1')], [tool('1'), tool('2')], [1], null)).toBe(1);
+    expect(historyEndAtSteps([tool('1'), tool('2')], [tool('1'), tool('2'), tool('3')], [2], 'x-1')).toBe(2);
   });
 
   it('a block still streaming at the drop matches its finished transcript version', () => {

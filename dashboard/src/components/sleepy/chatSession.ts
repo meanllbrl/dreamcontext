@@ -1296,6 +1296,26 @@ export function mergeReplay(transcript: ChatItem[], live: ChatItem[], firstRead 
   return { history: transcript, kept, twins: [...best].map(([i, k]) => ({ ...transcript[k], id: live[i].id })) };
 }
 
+const isStep = (it: ChatItem | undefined): boolean => it?.kind === 'tool' || it?.kind === 'thinking';
+
+/**
+ * Where the history ends so that a stretch of steps is never cut in two: a transcript read while the
+ * steps ran holds only the first of them, and drawn as history those would leave the line he may be
+ * reading in. They stay live, whole, until a read holds them all. `history` names the rows it took
+ * from `live` by their live ids; `kept` are the live indexes it does not hold; `head` never moves.
+ */
+export function historyEndAtSteps(history: readonly ChatItem[], live: readonly ChatItem[], kept: readonly number[], head: string | null): number {
+  let end = history.length;
+  if (!kept.length || !isStep(live[kept[0]])) return end;
+  const wasLive = new Set(live.map((it) => it.id));
+  // Either side may hold a step the other does not (a thought), so the whole stretch is walked.
+  for (let i = history.length - 1; i >= 0 && isStep(history[i]); i -= 1) {
+    if (history[i].id === head) return history.length;
+    if (wasLive.has(history[i].id)) end = i;
+  }
+  return end;
+}
+
 /** A member Super's `delegate` frame carries `crewTicket` (opaque, the server's): the window binds
  *  it to the child's id before spawning it, and the child's connection takes it as `crewTicket`. */
 const crewTickets = new Map<string, string>();
@@ -4569,8 +4589,8 @@ export function createChatSession(
     // reader on it is held there when the past lands above him (gecmis-gec-gelince). Not one whose
     // row the history already draws: that row keeps its own.
     const drawn = new Set(conv.history.map(historyRowKey));
-    const history = keepRowIds(twins.filter((it) => !drawn.has(historyRowKey(it))), transcript);
-    const renamed = new Map(transcript.flatMap((it, i) => (it.id === history[i].id ? [] : [[it.id, history[i].id] as const])));
+    const named = keepRowIds(twins.filter((it) => !drawn.has(historyRowKey(it))), transcript);
+    const renamed = new Map(transcript.flatMap((it, i) => (it.id === named[i].id ? [] : [[it.id, named[i].id] as const])));
     if (renamed.size) {
       const now = (id: string) => renamed.get(id) ?? id;
       olderItems = olderItems.map((it) => (renamed.has(it.id) ? { ...it, id: now(it.id) } : it));
@@ -4578,19 +4598,26 @@ export function createChatSession(
       if (currentHead) currentHead = now(currentHead);
     }
     const historyBreaks = breaksNow();
+    const end = historyEndAtSteps(named, conv.items, kept, currentHead);
+    const history = named.slice(0, end);
+    /** The recorded first steps of a stretch still going, as the transcript has them. */
+    const steps = named.slice(end);
     const remap = new Map<number, number>();
-    kept.forEach((oldPos, newPos) => remap.set(oldPos, newPos));
+    kept.forEach((oldPos, newPos) => remap.set(oldPos, steps.length + newPos));
     // Live position bookkeeping follows the items that stayed; a block whose item went to the
     // history simply starts a fresh card if more of it streams.
     for (const [index, pos] of [...openBlocksByIndex]) {
       const next = remap.get(pos);
       if (next === undefined) openBlocksByIndex.delete(index); else openBlocksByIndex.set(index, next);
     }
+    // A step that stays live still takes its result; its block is written, so nothing streams into it.
+    const at = new Map(steps.map((it, i) => [it.id, i]));
+    conv.items.forEach((it, i) => { const now = at.get(it.id); if (now !== undefined) remap.set(i, now); });
     for (const [toolId, pos] of [...toolCardPos]) {
       const next = remap.get(pos);
       if (next === undefined) toolCardPos.delete(toolId); else toolCardPos.set(toolId, next);
     }
-    const items = kept.map((i) => conv.items[i]);
+    const items = [...steps, ...kept.map((i) => conv.items[i])];
     applyAndNotify(() => { conv = { ...conv, history, items, historyMore, historyBreaks }; });
   }
 

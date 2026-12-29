@@ -13,6 +13,8 @@
  *   fresh   read after the answer was written: the live rows are folded into the history
  *   steps   as fresh, mid-turn: he reads inside the opened steps line of the running turn
  *   split   the same with `dreamcontext` steps (their own card), but the answer was read after the first ten steps and he reads below them
+ *   edge    as split, but step 10, where the answer ends, is on screen
+ *   ended   as edge, but the turn is over when he opens its steps (ordinary chat: the Super puts them away)
  * After the landing: the read line has not moved in any frame, "Latest" still goes to the end, and
  * the history is there above.
  */
@@ -32,7 +34,7 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CLI = process.env.DC_CLI || join(REPO, 'dist', 'index.js');
 const OUT = resolve(process.argv[2] || join(REPO, 'tmp', 'verify', 'late-history-place'));
 const CASES = (process.env.ONLY || 'super-1440,super-390,chat-1440,chat-390').split(',');
-const MODES = (process.env.MODES || 'stale,fresh,steps,split').split(',');
+const MODES = (process.env.MODES || 'stale,fresh,steps,split,edge,ended').split(',');
 const root = join(realpathSync(tmpdir()), `dc-late-place-${process.pid}`);
 const HOME = join(root, 'home');
 const VAULT = 'acme';
@@ -51,7 +53,7 @@ const ANSWER = `
       row({ type: 'user', message: got }); out({ type: 'user', message: got });
       await sleep(i === 10 && text.includes('SPLIT') ? 4000 : 15);
     }
-    await sleep(20000);
+    if (!text.includes('GO-ENDS')) await sleep(20000);
     return 'all parts are in';
   }
   // The Super is handed his words again in a later turn: answered in full once.
@@ -90,6 +92,9 @@ function seed(id, title) {
 
 const setSuper = (session) => writeFileSync(join(PROJ, '_dream_context', 'state', '.super-agent.json'), JSON.stringify({ v: 1, session, enabled: true, containers: [], groups: [], view: { mode: 'float' }, children: {}, queue: [], notes: {}, away: { since: null, events: 0 }, dismissed: [], pool: [], ownerBatches: [], team: [] }));
 
+/** The answer is read while the steps run: it holds only the first of them. */
+const PART = ['split', 'edge', 'ended'];
+
 /** Holds every history answer of `id` until `release()`. */
 async function hold(ctx, id, mode) {
   let release; const gate = new Promise((r) => { release = r; });
@@ -98,9 +103,12 @@ async function hold(ctx, id, mode) {
   await ctx.route('**/api/agent/chat-history**', async (r) => {
     if (!r.request().url().includes(id)) { await r.continue().catch(() => {}); return; }
     st.asked += 1;
-    if (mode === 'split') await reading;
+    if (PART.includes(mode)) await reading;
     else if (mode !== 'stale') { await gate; await r.continue().catch(() => {}); return; }
-    const answer = await r.fetch().catch(() => null);
+    // The app asks again when an answer takes too long: every ask gets what the first one read.
+    st.answer ??= r.fetch().catch(() => null);
+    const answer = await st.answer;
+    st.steps = ((await answer?.json().catch(() => null))?.items ?? []).filter((it) => it.kind === 'tool').length;
     await gate;
     await (answer ? r.fulfill({ response: answer }) : r.abort()).catch(() => {});
   });
@@ -122,6 +130,7 @@ const TOOLS = () => {
     const sc = window.__sc(); const mid = sc.getBoundingClientRect().top + sc.clientHeight / 2;
     const p = lines(sc).find((e) => says(e) && e.getBoundingClientRect().bottom > mid);
     if (!p) return null;
+    window.__row = p;
     return says(p);
   };
   window.__watch = (words) => {
@@ -163,7 +172,8 @@ async function run(browser, base, name, mode, id, title, again = false) {
   const [who, width] = name.split('-');
   const tag = `${name}-${mode}`;
   const phone = width === '390';
-  const steps = mode === 'steps' || mode === 'split';
+  const part = PART.includes(mode);
+  const steps = mode === 'steps' || part;
   const c = await browser.newContext(phone ? { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, colorScheme: 'dark' } : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'dark' });
   await c.addInitScript(TOOLS);
   await markAnnouncementsSeen(c, base);
@@ -191,16 +201,17 @@ async function run(browser, base, name, mode, id, title, again = false) {
     }
     if (!ok(`${tag}: the chat opens, its history on the way`, await until(p, async () => (await input.count()) > 0 && st.asked > 0, 15000))) { await shot('fail'); return; }
     await p.waitForTimeout(600);
-    await input.click({ timeout: 5000 }); await input.fill(mode === 'split' ? 'GO-STEPS SPLIT please' : steps ? 'GO-STEPS please' : 'GO-LONG please'); await p.waitForTimeout(150);
+    await input.click({ timeout: 5000 }); await input.fill(mode === 'ended' ? 'GO-STEPS SPLIT GO-ENDS please' : part ? 'GO-STEPS SPLIT please' : steps ? 'GO-STEPS please' : 'GO-LONG please'); await p.waitForTimeout(150);
     if (phone) await submit(p); else await p.keyboard.press('Enter');
     if (steps) {
-      if (mode === 'split') {
+      if (part) {
         await until(p, async () => /\b10\b/.test(await p.locator('.super-steps[data-live]:visible .super-steps-count').last().innerText()), 15000);
         await p.waitForTimeout(300);
         st.readNow();
       }
-      await until(p, async () => /40/.test(await p.locator('.super-steps[data-live]:visible .super-steps-count').last().innerText()), 15000);
-      await p.locator('.super-steps[data-live]:visible .super-steps-line').last().click({ timeout: 5000 });
+      if (mode === 'ended') await until(p, async () => (await state(p))?.live, 15000);
+      else await until(p, async () => /40/.test(await p.locator('.super-steps[data-live]:visible .super-steps-count').last().innerText()), 15000);
+      await p.locator('[data-testid="super-steps-line"]:visible').last().click({ timeout: 5000 });
     }
     if (!ok(`${tag}: the answer is written while the history is out`, await until(p, async () => (await p.evaluate((n) => window.__sc()?.innerText.includes(`Live line ${n}.`), LINES)), 15000), JSON.stringify(await state(p)))) { await shot('fail'); return; }
     await p.waitForTimeout(500);
@@ -226,6 +237,8 @@ async function run(browser, base, name, mode, id, title, again = false) {
     const worst = Math.max(...off);
     console.log(`  » ${tag}: "${words}" at ${was} px, then ${seen.at(-1)} px; worst frame off by ${worst} px; ${JSON.stringify(before)} → ${JSON.stringify(after)}`);
     ok(`${tag}: the history landed`, landed, JSON.stringify(after));
+    if (part) ok(`${tag}: the answer held only the first steps`, st.steps >= 10 && st.steps < LINES, st.steps);
+    if (steps) ok(`${tag}: it is still one line, its rows the same elements`, await p.evaluate(() => window.__row.isConnected && window.__sc().querySelectorAll('.super-steps-rows').length === 1 && window.__sc().querySelectorAll('[data-testid="super-steps"]').length === 1));
     if (steps) ok(`${tag}: the steps line stays open`, await p.evaluate(() => !!window.__sc().querySelector('.super-steps-rows')));
     ok(`${tag}: the line he reads did not move`, worst <= 2, `off by ${worst} px`);
     // He can still read up into the past, and Latest still brings him to the end.
@@ -246,7 +259,7 @@ let srv = null; let browser = null;
 try {
   setup();
   // Every run has its own conversation: one run's answer is not another's past.
-  const runs = CASES.flatMap((name) => MODES.map((mode) => ({ name, mode, id: randomUUID(), title: `Past chat ${name} ${mode}` })));
+  const runs = CASES.flatMap((name) => MODES.filter((mode) => mode !== 'ended' || name.startsWith('chat')).map((mode) => ({ name, mode, id: randomUUID(), title: `Past chat ${name} ${mode}` })));
   for (const r of runs) seed(r.id, r.title);
   setSuper(runs.find((r) => r.name.startsWith('super'))?.id ?? randomUUID());
   const port = await freePort();

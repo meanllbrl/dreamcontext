@@ -766,7 +766,6 @@ export function ThinkingBlock({ item, stretch, replyGroup }: { item: ChatThinkin
   if (!item.text) return null;
   return (
     <ThinkingPill
-      stepId={item.id}
       streaming={!item.done}
       tokens={estimateTokens(item.text)}
       open={open}
