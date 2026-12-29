@@ -2110,6 +2110,50 @@ export function nextFirstShown(prev: number, input: WindowInput): number {
   return held;
 }
 
+/** How many entries stay mounted from the window's head on while the view does NOT follow the end. */
+export const WINDOW_HOLD = 120;
+
+/**
+ * Where the mounted rows END, over the same index space as {@link nextFirstShown}.
+ *
+ * A view that follows the end sheds rows from the top. One that does not used to shed nothing and
+ * mount every row that arrived: a Super chat rests at the start of its answer after every send,
+ * so an owner away for a day came back to thousands of mounted rows (about 0.5 MB of the window
+ * each step, 3 GB in 23 hours). Its rows now stop here; the rest stays data until he gets near.
+ *
+ * - FOLLOWING: everything to the end. The answer runs a step ahead of the total, so it changes
+ *   once per {@link WINDOW_STEP} arrivals instead of once per row.
+ * - NOT following: what was already allowed stays (a mounted row is never taken from under a
+ *   reader), and never less than {@link WINDOW_HOLD} entries from the head.
+ *
+ * May lie past `total` (never more than a step); rows are left out only when it is below it. A
+ * `prev` of `Number.MAX_SAFE_INTEGER` asks for everything to the end.
+ */
+export function nextRowsEnd(prev: number, input: { total: number; firstShown: number; following: boolean }): number {
+  const { total, firstShown, following } = input;
+  if (following) return prev >= total && prev <= total + WINDOW_STEP ? prev : total + WINDOW_STEP;
+  return Math.min(Math.max(prev, firstShown + WINDOW_HOLD), total + WINDOW_STEP);
+}
+
+/**
+ * The rows' end after the history changed length (it landed late under live rows, an earlier page
+ * came, a reconnect moved live rows into it): the rows below it moved by what the chat grew, so
+ * the end moves with them and what was mounted stays mounted. A move that added nothing adds none.
+ */
+export function rowsEndAfterHistory(prev: number, input: { feedLen: number; before: number; after: number }): number {
+  return prev > input.feedLen ? prev + Math.max(0, input.after - input.before) : prev;
+}
+
+/**
+ * How many more entries to mount at the lower edge: none while `gap` (px from the view's bottom to
+ * the last mounted row's end) is more than the reveal zone. `tries`: extensions in a row that did
+ * not fill the zone (a long run folded into one card adds no height), each asks for twice as many.
+ */
+export function rowsEndStep(gap: number, clientHeight: number, tries = 0): number {
+  if (clientHeight <= 0 || gap >= revealZonePx(clientHeight)) return 0;
+  return WINDOW_STEP * 2 ** Math.min(Math.max(0, tries), 8);
+}
+
 /** What the scroll handler knows when it decides whether to extend the window. */
 export interface AutoRevealMetrics {
   /** Entries above the window's ceiling. Nothing to reveal → nothing to decide. */
