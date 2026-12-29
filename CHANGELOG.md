@@ -2,6 +2,14 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.42] - 2026-12-29
+
+Local build: one chat per window, a lighter long chat, and phone files downloaded once.
+
+- **One chat per window.** The rows on the left are the tabs; two chats side by side share one right panel.
+- **A chat that waits above its end no longer keeps growing the window's memory.** New rows are drawn when you get near them.
+- **A file you see in Threads on the phone is downloaded once.**
+
 ## [0.50.41] - 2026-12-29
 
 Local build: a large whiteboard opens at its beginning, at a size you can read.
