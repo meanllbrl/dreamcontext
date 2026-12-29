@@ -207,8 +207,8 @@ export type ThreadPart =
   | { kind: 'md'; text: string }
   | { kind: 'drawing'; html: string };
 
-/** Drawn by its own script alone: nothing would show, since none runs here (`HtmlView`'s `locked`). */
-const onlyScripted = (html: string) => /<script/i.test(html) && !/<(?:svg|img)\b/i.test(html) && drawingLines(html).length === 0;
+/** Drawn by its own script or shadow root alone: nothing would show, since neither works here (`HtmlView`'s `locked`). */
+const onlyScripted = (html: string) => /<(?:script|template)/i.test(html) && !/<(?:svg|img)\b/i.test(html) && drawingLines(html).length === 0;
 
 const LINK_DEFS = /^ {0,3}\[[^\]\n]+\]:\s.*$/gm;
 

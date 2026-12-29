@@ -85,6 +85,8 @@ describe('a post\'s drawing has no say in the app', () => {
     expect(body).toContain('<script>evil()</script>');
     expect(body).not.toContain(nonce as string);
     expect(body).not.toMatch(/<meta/i);
+    const held = buildChatSrcdoc({ html: '<BASE href="https://x.test"><div><template shadowRootMode="closed">a</template></div>', tokens: {}, hostScriptsOnly: true }).split('</head><body>')[1];
+    expect(held).not.toMatch(/<base|[^-]shadowrootmode/i);
     expect(buildChatSrcdoc({ html, tokens: {}, hostScriptsOnly: true })).not.toContain(nonce as string);
     // The chat is as it was.
     const chat = buildChatSrcdoc({ html, tokens: {} });
@@ -108,6 +110,7 @@ describe('a post\'s drawing has no say in the app', () => {
   });
   it('a drawing made by its script alone is a line, never an empty card', () => {
     expect(threadsParts(draw('<canvas id="c"></canvas><script>paint()</script>'))).toEqual([{ kind: 'md', text: DRAWING_LINE }]);
+    expect(threadsParts(draw('<div><template shadowrootmode="open"><p>Hidden</p></template></div>'))[0].kind).toBe('md');
     expect(threadsParts(draw('<p>Roses</p><script>paint()</script>'))[0].kind).toBe('drawing');
   });
   it('locked: presses, chords and selections are not replayed; only Esc closes its own large view', () => {

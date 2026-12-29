@@ -114,47 +114,57 @@ export function resolveTokens(tokens: readonly string[]): Record<string, string>
 
 /**
  * `hostScriptsOnly`: no press or key takes the frame to another page, whatever element carries the
- * address (a link in a shadow root, an SVG link an animation fills in, a MathML one). So the browser's
- * own answer to EVERY press is off, not only a link's, and the few that change the page itself are
- * done here by hand: a fold, a label, a tick box. A `#` link goes on to `SRCDOC_BASE`.
+ * address. So EVERY press loses the browser's own answer, with no exception to get wrong, and the few
+ * answers that stay inside the page are given here by hand: a `#` link, a fold, a label, a tick box.
+ * The menu of a link (its "Open Link") does not open either.
  */
-const STAY = `<script>(function () {
-  function stay(e) {
-    var t = e.composedPath()[0];
-    if (!t || t.nodeType !== 1) t = e.target;
-    var near = function (s) { return t && t.closest ? t.closest(s) : null; };
-    var a = near('a');
-    if (e.type === 'click' && e.button === 0 && a && a.namespaceURI === 'http://www.w3.org/1999/xhtml'
-      && (a.getAttribute('href') || '')[0] === '#' && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) return;
-    e.preventDefault();
-    if (e.type !== 'click' || a) return;
-    if (t.localName === 'input') {
-      // The browser has ticked it already and takes that back after this event.
-      if (t.type === 'checkbox' || t.type === 'radio') { var on = t.checked; setTimeout(function () { t.checked = on; }, 0); }
-      return;
-    }
-    var fold = near('summary'), label = near('label');
-    if (label && label.control) label.control.click();
-    else if (fold && fold.parentNode && fold.parentNode.localName === 'details') fold.parentNode.open = !fold.parentNode.open;
+const STAY = `<style>a, area, [href] { -webkit-touch-callout: none !important; }</style><script>(function () {
+  function near(e, s) { return e.target && e.target.closest ? e.target.closest(s) : null; }
+  function down(href) {
+    var id = href.slice(1);
+    try { id = decodeURIComponent(id); } catch (err) { /* keep it raw */ }
+    var el = id ? document.getElementById(id) || document.getElementsByName(id)[0] : null;
+    if (el) el.scrollIntoView(); else if (!id || id === 'top') window.scrollTo(0, 0);
   }
-  window.addEventListener('click', stay, true);
-  window.addEventListener('auxclick', stay, true);
+  window.addEventListener('click', function (e) {
+    e.preventDefault();
+    var t = near(e, 'a, area, button, input, select, textarea, summary, label');
+    if (!t) return;
+    if (t.localName === 'a' || t.localName === 'area') {
+      var href = t.getAttribute('href') || t.getAttribute('xlink:href') || '';
+      if (href[0] === '#') down(href);
+    } else if (t.localName === 'input' && (t.type === 'checkbox' || t.type === 'radio')) {
+      // The browser has ticked it already and takes that back after this event.
+      var on = t.checked;
+      setTimeout(function () { t.checked = on; }, 0);
+    } else if (t.localName === 'label' && t.control) {
+      t.control.focus();
+      t.control.click();
+    } else if (t.localName === 'summary' && t.parentNode && t.parentNode.localName === 'details') {
+      t.parentNode.open = !t.parentNode.open;
+    }
+  }, true);
+  window.addEventListener('auxclick', function (e) { e.preventDefault(); }, true);
+  window.addEventListener('contextmenu', function (e) { if (near(e, 'a, area, [href]')) e.preventDefault(); }, true);
 })();</script>`;
+
+/** What the parser would act on by itself, made unknown to it: a refresh, another base for the page's
+ *  addresses, and a shadow root (where a link hides from the page). */
+const inertMarkup = (html: string): string => html.replace(/<(meta|base)/gi, '<x-$1').replace(/shadowrootmode/gi, 'x-$&');
 
 function newNonce(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 /** What a page with `hostScriptsOnly` is made of: the CSP that runs only the host's scripts, the mark
- *  each of those carries, the author's markup without a refresh, and the guard on presses. */
+ *  each of those carries, the author's markup with nothing the parser acts on, and the guard on presses. */
 export function hostScriptsOnly(html: string): { csp: string; own: (script: string) => string; html: string; stay: string } {
   const nonce = newNonce();
   const own = (script: string) => script.replace('<script>', `<script nonce="${nonce}">`);
   return {
-    csp: SANDBOX_CSP.replace("script-src 'unsafe-inline'", `script-src 'nonce-${nonce}'`),
+    csp: `${SANDBOX_CSP.replace("script-src 'unsafe-inline'", `script-src 'nonce-${nonce}'`).replace(/;\s*$/, '')}; form-action 'none'`,
     own,
-    // A `<meta>` refresh takes the frame to another page: it is made an unknown tag.
-    html: html.replace(/<meta/gi, '<x-meta'),
+    html: inertMarkup(html),
     stay: own(STAY),
   };
 }

@@ -8,7 +8,7 @@ import { VIEW_TYPES } from '../../src/lib/chat-view-spec.js';
 import { plainPostText } from '../../src/lib/automations/threads.js';
 import { plainSnippet } from '../../src/lib/threads/widget-rows.js';
 import { titleOfUntitled } from '../../src/lib/threads/feed.js';
-import { blockWords, BROKEN_CARD_LINE, DRAWING_LINE, drawingLines, postInWords, postPieces, type PostBlock } from '../../src/lib/threads/post-blocks.js';
+import { blockWords, BROKEN_CARD_LINE, DRAWING_LINE, drawingLines, plainWithBlocks, postInWords, postPieces, type PostBlock } from '../../src/lib/threads/post-blocks.js';
 
 const DRAWING = '```dream-html\n<style>.a{color:red}</style><div class="a"><div><b>Garden</b> list</div><div>Water the <i>roses</i>.</div><script>var hidden = 1;</script></div>\n```';
 const view = (o: unknown): PostBlock => ({ kind: 'block', name: 'view', title: '', code: JSON.stringify(o), closed: true });
@@ -165,6 +165,13 @@ describe('a long post made to be slow', () => {
       const from = performance.now();
       postInWords(post);
       expect(performance.now() - from).toBeLessThan(1500);
+    }
+  });
+  it('a very long code block is read, not thrown on: one post never breaks the feed', () => {
+    for (const close of ['\n```\n', '']) {
+      const post = `\`\`\`text\n${'\n'.repeat(400_000)}${close}dream-html`;
+      expect(postPieces(post)).toEqual([{ kind: 'text', text: post }]);
+      expect(plainWithBlocks(post, () => 'words')).toBe('words');
     }
   });
   it('and a quoted block still loses exactly its own marks', () => {

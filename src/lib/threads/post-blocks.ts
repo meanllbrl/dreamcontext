@@ -78,7 +78,8 @@ export function postPieces(md: string): PostPiece[] {
       body.push(lines[j]);
     }
     if (!dream) {
-      text.push(line, ...body, ...(closed ? [lines[j]] : []));
+      // Line by line: a long block spread into one call overflows the stack, and with it the whole feed.
+      for (let k = i; k < Math.min(closed ? j + 1 : j, lines.length); k++) text.push(k === i ? line : lines[k]);
       i = j;
       continue;
     }

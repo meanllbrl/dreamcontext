@@ -187,12 +187,16 @@ const LINKS = {
   slotted: `<div><template shadowrootmode="closed"><a href="${AWAY}"><slot></slot></a></template><input type="checkbox" id="go"></div>`,
   animated: `<svg width="200" height="60"><a href="#here"><set attributeName="href" to="${AWAY}" begin="0s" fill="freeze"/><text id="go" x="10" y="30">Go there</text></a></svg>`,
   bare: `<svg width="200" height="60"><a><set attributeName="href" to="${AWAY}" begin="0s" fill="freeze"/><text id="go" x="10" y="30">Go there</text></a></svg>`,
+  // Links that disagree on which one was pressed: a `#` link around a hidden one.
+  around: `<a href="#x" download><div id="go"><template shadowrootmode="closed"><a href="${AWAY}" style="display:block"><slot></slot></a></template>Go there</div></a>`,
+  based: `<base href="${AWAY}"><a href="#x">${GO}</a>`,
+  form: `<form action="${AWAY}"><button id="go">Go there</button></form>`,
   math: `<math><mtext href="${AWAY}" id="go">Go there</mtext></math>`,
   ticked: `<a href="${AWAY}"><input type="checkbox" id="go"></a>`,
   folded: `<details><summary><a href="${AWAY}">${GO}</a></summary><p>In</p></details>`,
 };
 const WORKS = draw(`<p>Works words</p><details><summary>Fold</summary><p>Inside the fold</p></details>
-<label id="lab">Tick <input type="checkbox" id="box"></label><input type="radio" name="r" id="r1" checked><input type="radio" name="r" id="r2"><p><a href="#far">Down</a></p><div style="height:3000px"></div><p id="far">Far end</p>`);
+<label id="lab">Tick <input type="checkbox" id="box"></label><input type="radio" name="r" id="r1" checked><input type="radio" name="r" id="r2"><label>Turn <button id="turn">Turn</button></label><p><a href="#far">Down</a></p><div style="height:3000px"></div><p id="far">Far end</p>`);
 
 async function links(name, phone) {
   if (phone) return;
@@ -212,13 +216,16 @@ async function links(name, phone) {
     await Promise.all(Object.entries(LINKS).map(async ([kind, html]) => {
       const { p, frame, text } = await large(engine, `Link ${kind}`, draw(`<p>Link words</p>${html}`));
       // By place, as a hand does: a plain press, one with Cmd, the middle button, then Enter on what has the focus.
-      const b = await frame.locator('#go').first().boundingBox();
+      // A shadow root is not made at all: what it held is nowhere, so the press is on the page's middle.
+      const there = await frame.locator('#go').count() > 0;
+      const b = await (there ? frame.locator('#go').first() : p.locator('.chat-htmlview-full iframe')).boundingBox();
       const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
       await p.mouse.click(x, y);
       await sleep(400);
       const pressed = await text();
       await p.keyboard.down('Meta'); await p.mouse.click(x, y); await p.keyboard.up('Meta');
       await p.mouse.click(x, y, { button: 'middle' });
+      await p.mouse.click(x, y, { button: 'right' });
       await frame.locator('a, mtext').first().focus({ timeout: 1000 }).catch(() => {});
       await p.keyboard.press('Enter');
       await sleep(900);
@@ -238,9 +245,12 @@ async function links(name, phone) {
     const unticks = !(await on('#box'));
     await frame.locator('#r2').click(); await sleep(60);
     const picks = await on('#r2') && !(await on('#r1'));
+    await frame.locator('body').evaluate((b) => { b.turns = 0; b.querySelector('#turn').addEventListener('click', () => b.turns++); });
+    await frame.locator('#turn').click(); await sleep(60);
+    const once = await frame.locator('body').evaluate((b) => b.turns) === 1;
     await frame.locator('a').click(); await sleep(400);
     const far = await frame.locator('#far').evaluate((e) => e.getBoundingClientRect().top < innerHeight);
-    check(`${engine}: a fold, a tick box, its label, a choice and a # link still work`, folds && shuts && ticks && unticks && picks && far, JSON.stringify({ folds, shuts, ticks, unticks, picks, far }));
+    check(`${engine}: a fold, a tick box, its label, a choice and a # link still work`, folds && shuts && ticks && unticks && picks && once && far, JSON.stringify({ once, folds, shuts, ticks, unticks, picks, far }));
     await p.context().close();
   }));
 }
