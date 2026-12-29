@@ -23,7 +23,7 @@
  * tested with a `.js` specifier by root vitest, exactly like `chatHtmlKit.ts`. The
  * rasterising half is browser-only and proven in `scripts/verify/chat-html.mjs`.
  */
-import { SANDBOX_CSP, SANDBOX_FONT_CSS } from '../../../lib/sandboxHtml';
+import { hostScriptsOnly, SANDBOX_CSP, SANDBOX_FONT_CSS } from '../../../lib/sandboxHtml';
 import { CHAT_HTML_KIT_CSS, KIT_BEHAVIOUR } from './chatHtmlKit';
 
 /**
@@ -85,6 +85,8 @@ function esc(s: string): string {
 }
 
 export interface StandaloneInput {
+  /** As on the screen (`sandboxHtml.ts`): the author's scripts do not run in the file either. */
+  hostScriptsOnly?: boolean;
   /** The block's LIVE body markup (from the snapshot), not the authored string. */
   html: string;
   /** Resolved design-token values — same set the on-screen frame was built with. */
@@ -103,13 +105,15 @@ export interface StandaloneInput {
  * and a branded block exports branded. The CSP rides along — see the file header.
  */
 export function buildStandaloneHtml(input: StandaloneInput): string {
-  const { html, tokens, meta, scheme = 'light', overrideCss, lang } = input;
+  const { tokens, meta, scheme = 'light', overrideCss, lang } = input;
+  const held = input.hostScriptsOnly ? hostScriptsOnly(input.html) : null;
+  const html = held?.html ?? input.html;
   const rootVars = Object.entries(tokens).map(([t, v]) => `${t}: ${v};`).join(' ');
   const date = meta.date ?? new Date().toISOString().slice(0, 10);
   const langAttr = lang ? ` lang="${lang.replace(/[^a-zA-Z0-9-]/g, '')}"` : '';
   return [
     `<!doctype html><html${langAttr} data-dc-mode="card"><head>`,
-    `<meta http-equiv="Content-Security-Policy" content="${SANDBOX_CSP}">`,
+    `<meta http-equiv="Content-Security-Policy" content="${held?.csp ?? SANDBOX_CSP}">`,
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
     `<title>${esc(meta.title)}</title>`,
@@ -129,7 +133,7 @@ export function buildStandaloneHtml(input: StandaloneInput): string {
     // with, and reach nothing else. The RASTER and PRINT paths deliberately run no script
     // at all, and that is correct there: they draw the SNAPSHOT, which already carries
     // whichever panel the reader had open.
-    `<script>${KIT_BEHAVIOUR}</script>`,
+    held ? held.own(`<script>${KIT_BEHAVIOUR}</script>`) + held.stay : `<script>${KIT_BEHAVIOUR}</script>`,
     '</head><body><div class="dcx-sheet">',
     '<div class="dcx-head">',
     `<h1 class="dcx-title">${esc(meta.title)}</h1>`,

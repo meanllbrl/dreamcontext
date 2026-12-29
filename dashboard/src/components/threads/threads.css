@@ -198,6 +198,10 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 .threads-window .th-title { font-weight: var(--font-weight-bold); font-size: var(--font-size-lg); line-height: 1.3; margin: var(--space-1) 0 var(--space-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The words are the chat's own reading style and the files its own parts (`ThreadContent`). */
 .threads-window .answer-files { margin-top: var(--space-3); }
+/* A drawing in the words (`ThreadDrawing`): the chat's own card, the width of the message. */
+.threads-window .th-drawing { margin: var(--space-3) 0; --chat-text: var(--chat-reading-size); --chat-line-height: 1.65; }
+.threads-window .th-drawing > .chat-htmlview { cursor: zoom-in; }
+.threads-window .th-drawing-line { display: none; }
 .threads-window .th-ctx { display: flex; align-items: center; gap: 4px; margin-top: var(--space-3); font-size: var(--font-size-xs); color: var(--color-text-tertiary); flex-wrap: wrap; }
 .threads-window .th-pri { color: var(--color-warning-ink); font-weight: var(--font-weight-bold); }
 .threads-window .th-rep { display: inline-flex; align-items: center; gap: 8px; margin: 4px 0 0 -8px; padding: 4px 8px; border-radius: var(--radius-sm); font-size: var(--font-size-sm); }
@@ -354,6 +358,11 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 .threads-window[data-phone]:not([data-tab]) .th-stream .answer-prose .markdown-body { max-height: 2lh; overflow: hidden; }
 .threads-window[data-phone]:not([data-tab]) .th-stream .answer-prose .markdown-body > :not(:first-child) { display: none; }
 .threads-window[data-phone]:not([data-tab]) .th-stream .answer-prose .markdown-body > p:first-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+/* Only the first run of the words is in that preview; a drawing that comes first is one line. */
+.threads-window[data-phone]:not([data-tab]) .th-stream .th-long-in > :not(:first-child) { display: none; }
+.threads-window[data-phone]:not([data-tab]) .th-stream .th-drawing { margin: 0; }
+.threads-window[data-phone]:not([data-tab]) .th-stream .th-drawing > .chat-htmlview { display: none; }
+.threads-window[data-phone]:not([data-tab]) .th-stream .th-drawing-line { display: block; margin: 0; font-size: var(--font-size-sm); }
 .threads-window[data-phone] .th-stream .th-tag { display: none; }
 .threads-window[data-phone]:not([data-tab]) .th-stream .th-title { font-size: var(--font-size-base); line-height: 1.3; margin-bottom: 0; }
 /* ...and it stays the small preview it is: the reading size is the thread's. */

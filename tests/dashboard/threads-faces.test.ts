@@ -7,7 +7,8 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chatCardsAsText, threadsBody } from '../../dashboard/src/components/threads/threadsBody.js';
+import { threadsParts } from '../../dashboard/src/components/threads/threadsBody.js';
+import { BROKEN_CARD_LINE } from '../../src/lib/threads/post-blocks.js';
 import {
   ownerAuthor, ownerWentLine, ownerWentState, rowAuthor, threadsLines, type FeedPost, type ThreadDetail,
 } from '../../dashboard/src/components/threads/threadsModel.js';
@@ -32,37 +33,40 @@ function post(over: Partial<FeedPost> = {}): FeedPost {
   };
 }
 
+/** The words a post without a drawing becomes: one run of markdown, or nothing. */
+const words = (md: string): string => threadsParts(md).map((p) => (p.kind === 'md' ? p.text : '[drawing]')).join('\n---\n');
+
 describe('a chat card in a post reads as words', () => {
   const card = '```dream-view\n{"type":"run","id":"apply","command":"nvm alias default 22 && node -v","why":"Make 22 the default"}\n```';
 
   it('a run card becomes its reason and its command as code, never the JSON', () => {
-    const out = chatCardsAsText(`Fix below.\n\n${card}\n\nThen reopen.`);
+    const out = words(`Fix below.\n\n${card}\n\nThen reopen.`);
     expect(out).not.toContain('"type"');
     expect(out).toContain('Make 22 the default');
     expect(out).toContain('```sh\nnvm alias default 22 && node -v\n```');
     expect(out).toContain('Then reopen.');
   });
 
-  it('buttons, a tab title and a secret form drop out; a checklist keeps its items', () => {
-    expect(chatCardsAsText('a\n\n```dream-actions\n[{"label":"Open","action":"task","id":"x"}]\n```\n').trim()).toBe('a');
-    expect(chatCardsAsText('```dream-view\n{"type":"title","text":"Hi"}\n```\nb')).toBe('\nb');
-    expect(chatCardsAsText('```dream-view\n{"type":"checklist","title":"Key","items":[{"id":"1","text":"Open Users"}]}\n```'))
-      .toBe('**Key**\n- [ ] Open Users\n');
+  it('buttons are their labels, a tab title says nothing, a checklist keeps its items', () => {
+    expect(words('a\n\n```dream-actions\n[{"label":"Open","action":"task","id":"x"}]\n```\n')).toBe('a\n\n- Open: task `x`');
+    expect(words('```dream-view\n{"type":"title","text":"Hi"}\n```\nb')).toBe('b');
+    expect(words('```dream-view\n{"type":"checklist","title":"Key","items":[{"id":"1","text":"Open Users"}]}\n```'))
+      .toBe('**Key**\n\n- [ ] Open Users');
   });
 
-  it('broken JSON and any other code stay as written', () => {
-    expect(chatCardsAsText('```dream-view\n{nope\n```')).toBe('```dream-view\n{nope\n```');
-    expect(chatCardsAsText('```json\n{"type":"run"}\n```')).toBe('```json\n{"type":"run"}\n```');
+  it('a card nobody can read says so, never its JSON; any other code stays as written', () => {
+    expect(words('```dream-view\n{nope\n```')).toBe(BROKEN_CARD_LINE);
+    expect(words('```json\n{"type":"run"}\n```')).toBe('```json\n{"type":"run"}\n```');
   });
 
   it('the words a card becomes are still data: a tag in its reason is shown as text', () => {
-    const out = threadsBody('```dream-view\n{"type":"run","command":"ls","why":"<img src=x onerror=alert(1)>"}\n```');
-    expect(out).not.toMatch(/<img/);
-    expect(out).toContain('&lt;img');
+    const out = words('```dream-view\n{"type":"run","command":"ls","why":"<img src=x onerror=alert(1)>"}\n```');
+    expect(out).not.toMatch(/(?<!\\)<img/);
+    expect(out).toContain('\\<img');
   });
 
   it('a command holding a fence gets a longer fence', () => {
-    const out = chatCardsAsText('```dream-view\n{"type":"run","command":"echo ```"}\n```');
+    const out = words('```dream-view\n{"type":"run","command":"echo ```"}\n```');
     expect(out).toContain('````sh\necho ```\n````');
   });
 });

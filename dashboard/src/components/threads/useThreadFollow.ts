@@ -65,6 +65,12 @@ export function threadFirstDraw(state: ThreadFollowState, ids: readonly string[]
   return { seen: new Set(ids), state: { stick: state.stick, anchor: ids[ids.length - 1] ?? null, mine: false }, toEnd: state.stick };
 }
 
+/** Where a view at the end goes when a drawing in it grew by itself: the end, but never past the
+ *  start of an answer that just came (`start`: its top, null: none), as {@link threadFollowStep}. */
+export function grownTop(scrollTop: number, maxTop: number, start: number | null): number {
+  return start === null ? maxTop : Math.min(maxTop, Math.max(scrollTop, start - THREAD_CLEARANCE));
+}
+
 /** How long the new rows wait before the follow may write (0: now). A gesture of his in flight owns a
  *  view that follows; his own send, and a view that stays put anyway, wait for nothing. */
 export function followWait(stick: boolean, own: string | null, sinceInput: number): number {
@@ -84,6 +90,9 @@ export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonl
   const [, wake] = useState(0);
   const waitTimer = useRef<number | undefined>(undefined);
   const box = useRef<{ w: number; h: number } | null>(null);
+  /** The first row of the answer that came last, until he touches the view. */
+  const arrived = useRef<string | null>(null);
+  const growth = useRef<ResizeObserver | null>(null);
   /** The row he reads, for a view that is not at the end. */
   const reading = useRef<RowAnchor | null>(null);
   const noteReading = (el: HTMLElement) => { if (el.clientHeight > 0) reading.current = captureRowAnchor(el, el.children); };
@@ -144,6 +153,7 @@ export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonl
       rows, added: added.length, own, scrollTop: el.scrollTop, maxTop: el.scrollHeight - el.clientHeight, view: el.clientHeight,
     });
     state.current = next.state;
+    arrived.current = own ? null : added[0];
     if (next.top !== null) {
       if (touchScreen()) {
         // A phone glides there, as the Super chat does; his finger ends it.
@@ -168,7 +178,7 @@ export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonl
   useEffect(() => {
     const el = ref.current;
     if (!el) return undefined;
-    const mine = () => { inputAt.current = performance.now(); };
+    const mine = () => { inputAt.current = performance.now(); arrived.current = null; };
     const events = ['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown'] as const;
     for (const ev of events) el.addEventListener(ev, mine, { passive: true });
     // A press or a key anywhere in the panel (his send too) ends the return.
@@ -193,7 +203,24 @@ export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonl
     el.addEventListener('load', keep, true);
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(keep);
     ro?.observe(el);
+    // A drawing takes its height after its row was drawn, with no commit here.
+    growth.current = ro && new ResizeObserver(() => {
+      if (el.clientHeight === 0 || gliding(el)) return;
+      const end = el.scrollHeight - el.clientHeight;
+      const row = arrived.current ? el.querySelector(`[data-item-id="${CSS.escape(arrived.current)}"]`) : null;
+      const start = row ? row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop : null;
+      if (!wasBottom.current) { if (holdRow(el, reading.current)) prevTop.current = el.scrollTop; }
+      else if (grownTop(el.scrollTop, end, start) >= end) toBottom(el);
+      else {
+        prevTop.current = setScrollTop(el, grownTop(el.scrollTop, end, start));
+        wasBottom.current = false;
+        state.current = { ...state.current, stick: false };
+        setAtBottom(false);
+      }
+      noteReading(el);
+    });
     return () => {
+      growth.current?.disconnect();
       for (const ev of events) el.removeEventListener(ev, mine);
       for (const ev of settles) host.removeEventListener(ev, settled);
       el.removeEventListener('load', keep, true);
@@ -202,6 +229,8 @@ export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonl
       stopGlide(el);
     };
   }, [ref, toBottom]);
+
+  useEffect(() => { for (const d of ref.current?.querySelectorAll('[data-thread-drawing]') ?? []) growth.current?.observe(d); });
 
   const onScroll = useCallback(() => {
     const el = ref.current;

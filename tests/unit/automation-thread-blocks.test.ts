@@ -20,6 +20,7 @@ import { askClause, buildAskBlock, buildPreamble, THREAD_BLOCKS } from '../../sr
 import { buildThreadMessagePreamble } from '../../src/lib/automations/verdict.js';
 import { reviewMismatch } from '../../src/lib/automations/store.js';
 import { THREAD_TEXT_MAX_CHARS, type AutomationManifest } from '../../src/lib/automations/types.js';
+import { threadsParts } from '../../dashboard/src/components/threads/threadsBody';
 import { parseViewBlock } from '../../dashboard/src/lib/chatViewSpec';
 import { parseChatActions } from '../../dashboard/src/components/sleepy/chat/chatActions';
 import { buildRunReport, fitRunReport } from '../../dashboard/src/components/sleepy/chat/runReport';
@@ -48,6 +49,15 @@ describe('every brief that posts names the Chat\'s blocks', () => {
     expect(view?.type).toBe('run');
     const secret = /\{"type":"secret".*?\]\}/.exec(THREAD_BLOCKS)?.[0];
     expect(parseViewBlock(secret as string).view?.type).toBe('secret');
+  });
+
+  it('the brief promises exactly what the Threads page does: a drawing is drawn, a card is words', () => {
+    expect(THREAD_BLOCKS).toMatch(/dream-html/);
+    expect(THREAD_BLOCKS).toMatch(/drawn/i);
+    expect(THREAD_BLOCKS).toMatch(/in words/i);
+    expect(THREAD_BLOCKS).not.toMatch(/▶|real terminal/);
+    expect(threadsParts('```dream-html\n<p>Hi</p>\n```').map((p) => p.kind)).toEqual(['drawing']);
+    expect(threadsParts('```dream-view\n{"type":"run","command":"ls"}\n```').map((p) => p.kind)).toEqual(['md']);
   });
 
   it('a post written the way the brief says renders as a run card segment, in written order', () => {

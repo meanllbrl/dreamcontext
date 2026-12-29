@@ -3,7 +3,8 @@ import { MarkdownPreview } from '../core/MarkdownPreview';
 import { AgentAvatar } from '../agents/AgentAvatar';
 import { projectLogoUrl } from '../../api/client';
 import { useI18n } from '../../context/I18nContext';
-import { attachedIn, threadsBody } from './threadsBody';
+import { attachedIn, threadsParts } from './threadsBody';
+import { ThreadDrawing } from './ThreadDrawing';
 import { threadFilePath } from './threadsModel';
 import { LongMessage } from './LongMessage';
 import { AnswerBody } from '../sleepy/chat/AnswerBody';
@@ -66,8 +67,8 @@ export function ThreadFace({ author, size = 36 }: { author: ThreadRowAuthor; siz
 
 /**
  * What a Threads message says and carries, the one piece the feed, the thread panel and the phone's
- * conversation draw: the body made safe HERE and only here (`threadsBody`: a post is data, C1) in the
- * chat's own reading style (`AnswerBody`), folded on the phone when it is long (`LongMessage`), then its files as the chat draws them (`AnswerFiles`). A
+ * conversation draw: the body made safe HERE and only here (`threadsParts`: a post is data, C1) in the
+ * chat's own reading style (`AnswerBody`), its drawings drawn (`ThreadDrawing`), folded on the phone when it is long (`LongMessage`), then its files as the chat draws them (`AnswerFiles`). A
  * picture he put in his message (`[Picture 1: <path>]` as the agent reads it) is one of its files. A
  * file, named in the words or attached, is read from the project the post came from and opens there.
  */
@@ -83,14 +84,21 @@ export function ThreadContent({ project, attachedProject = project, body, mentio
   title?: string;
 }) {
   const { text, paths: put, voices } = useMemo(() => attachedIn(body), [body]);
-  const shown = useMemo(() => threadsBody(text, mentions), [text, mentions]);
+  const parts = useMemo(() => threadsParts(text, mentions), [text, mentions]);
+  const drawing = parts.some((p) => p.kind === 'drawing');
   const paths = useMemo(() => files.map((f) => threadFilePath(f)), [files]);
   const [open, setOpen] = useState<{ project: string | null; path: string; group: readonly string[] } | null>(null);
   // Stable: the body's path chips bind it once.
   const openNamed = useCallback((p: string) => setOpen({ project, path: threadFilePath(p, true), group: [] }), [project]);
   const inner = (
     <>
-      {shown && <LongMessage words={shown}><AnswerBody reading onOpenFile={openNamed}><MarkdownPreview content={shown} /></AnswerBody></LongMessage>}
+      {parts.length > 0 && (
+        <LongMessage words={text} drawing={drawing}>
+          {parts.map((p, i) => (p.kind === 'drawing'
+            ? <ThreadDrawing key={i} html={p.html} />
+            : <div key={i} data-hold-part={drawing ? '' : undefined}><AnswerBody reading onOpenFile={openNamed}><MarkdownPreview content={p.text} /></AnswerBody></div>))}
+        </LongMessage>
+      )}
       <AnswerFiles paths={paths} title={title ?? ''} onOpen={(path, group) => setOpen({ project, path, group })} />
     </>
   );

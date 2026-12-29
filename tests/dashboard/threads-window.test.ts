@@ -281,16 +281,16 @@ describe('a post is data (C1)', () => {
     const block = msg.slice(msg.indexOf('export function ThreadContent'));
     expect(block).toMatch(/\{title && <div className="th-title"[^>]*>\{title\}<\/div>\}/);
     expect(block).toMatch(/useMemo\(\(\) => attachedIn\(body\), \[body\]\);/);
-    expect(block).toMatch(/const shown = useMemo\(\(\) => threadsBody\(text, mentions\), \[text, mentions\]\);/);
-    // Every word of a post reaches the preview only as `threadsBody` made it.
-    expect(block.match(/<MarkdownPreview [^>]*>/g)).toEqual(['<MarkdownPreview content={shown} />']);
+    expect(block).toMatch(/const parts = useMemo\(\(\) => threadsParts\(text, mentions\), \[text, mentions\]\);/);
+    // Every word of a post reaches the preview only as `threadsParts` made it.
+    expect(block.match(/<MarkdownPreview [^>]*>/g)).toEqual(['<MarkdownPreview content={p.text} />']);
     expect(block).not.toMatch(/dangerouslySetInnerHTML/);
     // Callers hand the body as written; no caller escapes on its own (one place, every surface).
     expect(src('components/threads/ThreadsFeed.tsx')).toMatch(/body=\{post\.body\}/);
     const panel = src('components/threads/ThreadPanel.tsx');
     for (const b of ['body={post.body}', 'body={l.text}', 'body={r.text}']) expect(panel).toContain(b);
     for (const f of ['components/threads/ThreadsFeed.tsx', 'components/threads/ThreadPanel.tsx']) {
-      expect(src(f), f).not.toMatch(/threadsBody\(|postAsData\(|withMentionChips\(/);
+      expect(src(f), f).not.toMatch(/threads(?:Body|Parts)\(|postAsData\(|withMentionChips\(/);
     }
     // The regex split is gone from the model.
     expect(src('components/threads/threadsModel.ts')).not.toMatch(/noRawHtml|```\[\\s\\S\]/);

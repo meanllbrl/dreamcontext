@@ -24,6 +24,7 @@ import { PhoneThreadsHome } from './PhoneThreadsHome';
 import { PhoneThreadsChat, postText, type RowSubject } from './PhoneThreadsChat';
 import { ThreadFace, type ThreadRowActions } from './ThreadMessage';
 import { writeClipboard } from '../../lib/clipboard';
+import { postInWords } from '../../../../src/lib/threads/post-blocks.js';
 import { setReadingThread } from '../handsfree/phone/inAppNotices';
 import { chatHash } from '../../lib/phoneDeepLink';
 import { useThreadPanelEdge } from './useThreadPanelEdge';
@@ -318,7 +319,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
       onReply: () => openToReply(s.ref),
       menu: [
         { key: 'reply', label: t('threads.msg.reply'), icon: 'reply', run: () => openToReply(s.ref) },
-        { key: 'copy', label: t('threads.msg.copy'), icon: 'copy', run: () => { void writeClipboard(s.text); } },
+        { key: 'copy', label: t('threads.msg.copy'), icon: 'copy', run: () => { void writeClipboard(postInWords(s.text)); } },
         ...(chat ? [{ key: 'chat', label: t('threads.msg.chat').replace('{name}', name), icon: 'chats' as const, run: () => { window.location.hash = chatHash(chat.vault, chat.slug); } }] : []),
       ],
     };

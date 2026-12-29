@@ -49,6 +49,7 @@ import {
 import { realPath } from '../real-path.js';
 import { readFileCachedSync } from '../live-data/file-cache.js';
 import { ensurePostsIgnore } from './sharing.js';
+import { plainWithBlocks } from '../threads/post-blocks.js';
 import { OWNER_POST_AUTHOR, POST_ID_PATTERN, SUPER_POST_AUTHOR, isPostAuthor, isPostId } from '../threads/ref-shape.js';
 
 /**
@@ -1225,11 +1226,15 @@ export function allThreadUnread(
  * right in the channel and wrong in a banner: macOS draws `**` and `- ` literally and keeps
  * only the first line. So every line is kept, its list/quote/heading marker dropped, the
  * emphasis unwrapped, and the lines joined; a numbered item keeps its number, because
- * "1. bütçe 2. PIX" still reads as the list it was. A fenced block (a `dream-view` card, a
- * `dream-actions` row, code) is an object on the surface, not words: it is dropped whole, or a
- * preview opens on raw JSON. So are the `==highlight==` marks.
+ * "1. bütçe 2. PIX" still reads as the list it was. A chat block (a drawing, a card) is told in its
+ * words (`threads/post-blocks.ts`), so a post that is only a drawing is never an empty line; other
+ * code is dropped whole, and so are the `==highlight==` marks.
  */
 export function plainPostText(markdown: string): string {
+  return plainWithBlocks(markdown, plainMarkdown);
+}
+
+function plainMarkdown(markdown: string): string {
   return markdown
     .replace(/^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*$|(?![\s\S]))/gm, '')
     .split('\n')

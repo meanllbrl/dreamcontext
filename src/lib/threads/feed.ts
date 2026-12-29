@@ -666,7 +666,7 @@ export function titleOfUntitled(text: string): { title: string; body: string; ti
   const at = lines.findIndex((l) => l.trim() !== '');
   if (at < 0) return { title: '', body: text, titleInBody: true };
   const first = lines[at];
-  if (/^\s*(`{3,}|~{3,})/.test(first)) return { title: titleFromText(text), body: text, titleInBody: true };
+  if (/^\s*(?:(?:>|[-*+]\s|\d{1,9}[.)]\s)\s*)*(`{3,}|~{3,})/.test(first)) return { title: titleFromText(text), body: text, titleInBody: true };
   // A picture, video or voice note first: the row draws the thing itself, so its line is never a title.
   if (ATTACHED_LINE.test(first)) return { title: titleFromText(text), body: text, titleInBody: true };
   const plain = plainPostText(first);
