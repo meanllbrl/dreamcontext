@@ -27,7 +27,7 @@ import { ownedLoopbackPorts } from '../owned-ports.js';
 import { openWebSession, UPSTREAM_HOSTS } from '../web-session-proxy.js';
 import { createSuperSignalObserver } from '../super-signals.js';
 import { readLoopbackGrants, setLoopbackGrant } from '../../lib/loopback-grants.js';
-import { serveMedia, etagMatches, fileEtag, REVALIDATE } from '../media.js';
+import { serveMedia, answerUnchanged, fileEtag, REVALIDATE } from '../media.js';
 import { imagePreview, previewSizeFor } from '../image-preview.js';
 import { hasPagePreview, pagePreview, previewSchemeOf } from '../page-preview.js';
 import { pageWithOwnAssets } from '../telegram/cards.js';
@@ -9121,7 +9121,7 @@ export async function handleAgentFile(
     if (probe) { sendProbe(res, st.size, AGENT_MEDIA_MAX_BYTES, st.mtimeMs); return; }
     const scheme = previewSchemeOf(url.searchParams.get('scheme'));
     const tag = fileEtag(st, `p${scheme}`);
-    if (etagMatches(req.headers['if-none-match'], tag)) { res.writeHead(304, { ETag: tag, 'Cache-Control': REVALIDATE }); res.end(); return; }
+    if (answerUnchanged(req, res, tag, REVALIDATE)) return;
     const rel = relative(projectRootOf(contextRoot), abs);
     const shot = await pagePreview(abs, st, { scheme, page: (html) => pageWithOwnAssets({ contextRoot }, html, rel) });
     if (!shot) { res.setHeader('Cache-Control', 'no-store'); sendError(res, 415, 'no_preview', 'No preview for this file.'); return; }
@@ -9178,7 +9178,7 @@ async function serveAgentMedia(
   // The browser already holds this preview: answer before reading a header or converting.
   if (shortest) {
     const tag = fileEtag(st, `t${shortest}`);
-    if (etagMatches(req.headers['if-none-match'], tag)) { res.writeHead(304, { ETag: tag, 'Cache-Control': REVALIDATE }); res.end(); return; }
+    if (answerUnchanged(req, res, tag, REVALIDATE)) return;
   }
   const preview = shortest ? await imagePreview(abs, st, shortest) : null;
   if (preview) { serveMedia(req, res, preview.abs, preview.size, preview.type, REVALIDATE, fileEtag(st, `t${shortest}`)); return; }

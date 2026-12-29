@@ -134,9 +134,10 @@ function decode(buf, enc) {
 /**
  * The measuring proxy. `upstream` = the phone listener's port on 127.0.0.1; `upstreamHost` =
  * the Host the listener expects (its own tunnel's hostname), or null to pass Host through.
- * Returns { port, eval(code, ms), close() }.
+ * `bareEdge` (SIM_BARE_EDGE=1): a way in that drops ETag and If-None-Match, as the owner's fixed
+ * address appears to (29 Dec). Returns { port, eval(code, ms), close() }.
  */
-export function startBridgeProxy({ upstream, upstreamHost = null }) {
+export function startBridgeProxy({ upstream, upstreamHost = null, bareEdge = process.env.SIM_BARE_EDGE === '1' }) {
   let queue = []; let seq = 0; let down = false;
   const hits = [];
   const waiters = new Map();
@@ -174,8 +175,10 @@ export function startBridgeProxy({ upstream, upstreamHost = null }) {
       return;
     }
     const headers = fixHeaders(req.headers);
+    if (bareEdge) delete headers['if-none-match'];
     const wantsHtml = /text\/html/.test(String(req.headers.accept || ''));
     const up = http.request({ host: '127.0.0.1', port: upstream, method: req.method, path: req.url, headers }, (ur) => {
+      if (bareEdge) delete ur.headers.etag;
       const type = String(ur.headers['content-type'] || '');
       // What really reached the Mac (a cache hit on the phone never shows up here).
       let bytes = 0; ur.on('data', (c) => { bytes += c.length; });
