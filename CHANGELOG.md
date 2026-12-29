@@ -2,6 +2,10 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.40] - 2026-12-29
+
+Local build: a timed-jobs scheduler that stopped is noticed and repaired by the app.
+
 ## [0.50.39] - 2026-12-29
 
 Local build: the phone chat list no longer holds the Mac's server.
