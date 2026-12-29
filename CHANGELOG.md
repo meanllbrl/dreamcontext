@@ -2,6 +2,13 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.44] - 2026-12-30
+
+Local build: a chat keeps your place when its history arrives late.
+
+- **A history that arrives late no longer moves the line you are reading.**
+- **A long stretch of steps stays on one line** when the history lands in the middle of it.
+
 ## [0.50.43] - 2026-12-29
 
 Local build: a drawing in Threads is seen as a drawing.

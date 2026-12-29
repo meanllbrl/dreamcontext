@@ -1,7 +1,7 @@
 {
   "name": "dreamcontext-desktop",
   "private": true,
-  "version": "0.50.43",
+  "version": "0.50.44",
   "scripts": {
     "tauri": "tauri"
   },
