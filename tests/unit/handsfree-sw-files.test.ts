@@ -13,7 +13,7 @@ const VOICE = `${O}/api/agent/file?path=notes%2Fa.mp3&raw=1&vault=proj`;
 function phone() {
   const handlers: Record<string, (e: unknown) => void> = {};
   const store = new Map<string, Map<string, Response>>();
-  const mac = { body: 'abcdefghij', tag: 'W/"1"', up: true, status: 0, ours: true, sent: 0, asked: [] as string[], type: 'audio/mpeg' };
+  const mac = { body: 'abcdefghij', tag: 'W/"1"', up: true, status: 0, ours: true, sent: 0, asked: [] as string[], type: 'audio/mpeg', bareEdge: false };
   const clock = { now: 1_000_000 };
   const cacheOf = (name: string) => {
     if (!store.has(name)) store.set(name, new Map());
@@ -29,9 +29,10 @@ function phone() {
   const fetchMac = async (input: string | { url: string; headers: Headers }, init?: { headers?: Record<string, string> }) => {
     if (!mac.up) throw new Error('offline');
     const h = new Headers(typeof input === 'string' ? init?.headers : input.headers);
-    const headers: Record<string, string> = { 'Content-Type': mac.type, ETag: mac.tag, ...(mac.ours ? { 'X-Dreamcontext-Surface': 'mac' } : {}) };
+    const headers: Record<string, string> = { 'Content-Type': mac.type, ...(mac.bareEdge ? {} : { ETag: mac.tag }), 'X-Dreamcontext-File-Tag': mac.tag, ...(mac.ours ? { 'X-Dreamcontext-Surface': 'mac' } : {}) };
     if (mac.status) { mac.asked.push(String(mac.status)); return new Response('no', { status: mac.status, headers }); }
-    if (h.get('If-None-Match') === mac.tag) { mac.asked.push('304'); return new Response(null, { status: 304, headers }); }
+    if (h.get('X-Dreamcontext-File-Have') === mac.tag) { mac.asked.push('204'); return new Response(null, { status: 204, headers }); }
+    if (!mac.bareEdge && h.get('If-None-Match') === mac.tag) { mac.asked.push('304'); return new Response(null, { status: 304, headers }); }
     const part = swRange(h.get('Range'), mac.body.length);
     if (part && part !== 'none') {
       const b = mac.body.slice(part.start, part.end + 1);
@@ -87,8 +88,21 @@ describe('downloaded once', () => {
     expect((await p.get())?.text).toBe('abcdefghij');
     p.restart();
     expect((await p.get())?.text).toBe('abcdefghij');
-    expect(p.mac.asked).toEqual(['200', '304']);
+    expect(p.mac.asked).toEqual(['200', '204']);
     expect(p.mac.sent).toBe(10);
+  });
+
+  it('downloads nothing twice when the way to the Mac drops ETag and If-None-Match', async () => {
+    const p = phone();
+    p.mac.bareEdge = true;
+    await p.get(VOICE, 'bytes=0-9');
+    p.restart();
+    expect((await p.get(VOICE, 'bytes=0-9'))?.text).toBe('abcdefghij');
+    expect(p.mac.asked).toEqual(['206', '204']);
+    expect(p.mac.sent).toBe(10);
+    Object.assign(p.mac, { body: 'new', tag: 'W/"2"' });
+    p.later();
+    expect((await p.get())?.text).toBe('new');
   });
 
   it('a voice note the player asks for in parts is kept from the part that is the whole, then played from the phone', async () => {
@@ -102,7 +116,7 @@ describe('downloaded once', () => {
     // One play asks for several parts: one question to the Mac covers them.
     expect(await p.get(VOICE, 'bytes=4-')).toEqual({ status: 206, text: 'efghij', range: 'bytes 4-9/10' });
     expect((await p.get(VOICE, 'bytes=99-'))?.status).toBe(416);
-    expect(p.mac.asked).toEqual(['206', '206', '304']);
+    expect(p.mac.asked).toEqual(['206', '206', '204']);
   });
 
   it('a clip is kept when it was read to its end, and one left halfway is not', async () => {
@@ -113,7 +127,7 @@ describe('downloaded once', () => {
     expect(await p.get(VOICE, 'bytes=0-9')).toEqual({ status: 206, text: 'abcdefghij', range: 'bytes 0-9/10' });
     expect(p.files().size).toBe(1);
     expect((await p.get(VOICE, 'bytes=0-1'))?.text).toBe('ab');
-    expect(p.mac.asked.at(-1)).toBe('304');
+    expect(p.mac.asked.at(-1)).toBe('204');
   });
 
   it('a file that changed is never shown old', async () => {

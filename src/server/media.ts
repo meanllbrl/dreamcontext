@@ -25,6 +25,24 @@ export function mediaContentType(ext: string): string | null {
   return MEDIA_MIME_TYPES[ext.toLowerCase()] ?? null;
 }
 
+/** The file's tag again, under our own name, and the phone's question about the copy it keeps.
+ *  A phone reaches the Mac through a tunnel's edge, and an edge may drop `ETag` or `If-None-Match`:
+ *  on the owner's fixed address no answer was a 304 (28-29 Dec, 12,000 requests), so his files
+ *  came down again at every look. Nothing on the way touches a header it does not know. */
+export const FILE_TAG_HEADER = 'X-Dreamcontext-File-Tag';
+export const FILE_HAVE_HEADER = 'X-Dreamcontext-File-Have';
+
+/** Answers "you hold these bytes already" when the request names `etag`; false = send the file.
+ *  Asked by our own header it is a 204 carrying the tag (an edge that never saw a conditional
+ *  request has no reason to pass a 304 on), asked by the browser's it is the plain 304. */
+export function answerUnchanged(req: IncomingMessage, res: ServerResponse, etag: string, cacheControl: string): boolean {
+  const ours = etagMatches(req.headers[FILE_HAVE_HEADER.toLowerCase()], etag);
+  if (!ours && !etagMatches(req.headers['if-none-match'], etag)) return false;
+  res.writeHead(ours ? 204 : 304, { ETag: etag, [FILE_TAG_HEADER]: etag, 'Cache-Control': cacheControl });
+  res.end();
+  return true;
+}
+
 /**
  * Stream `abs` with byte-range support. `<video>`/`<audio>` seek by issuing Range
  * requests, and a server that answers 200-with-everything makes a clip unseekable
@@ -53,14 +71,10 @@ export function serveMedia(
     res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   }
-  const common = { 'Content-Type': contentType, 'Accept-Ranges': 'bytes', 'Cache-Control': cacheControl, ...(etag ? { ETag: etag } : {}) };
+  const common = { 'Content-Type': contentType, 'Accept-Ranges': 'bytes', 'Cache-Control': cacheControl, ...(etag ? { ETag: etag, [FILE_TAG_HEADER]: etag } : {}) };
   // A revalidation of bytes the browser already holds: no body (RFC 9110 13.1.2 evaluates
   // If-None-Match before Range, so a seeking clip revalidates the same way).
-  if (etag && etagMatches(req.headers['if-none-match'], etag)) {
-    res.writeHead(304, { ETag: etag, 'Cache-Control': cacheControl });
-    res.end();
-    return;
-  }
+  if (etag && answerUnchanged(req, res, etag, cacheControl)) return;
   // The viewer went away while the caller was still deciding (a tile unmounted during a preview
   // conversion): a stream opened now would never see a close and keep its file open.
   if (res.destroyed || req.destroyed) return;

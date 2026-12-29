@@ -17,7 +17,7 @@ let homeOverride: string | null = null;
 /** Test seam: where the log goes (null = the real home). */
 export function _setPhoneLogHomeForTests(home: string | null): void { homeOverride = home; }
 
-export interface PhoneRequestLine { start: string; method: string; path: string; status: number; bytes: number; ms: number }
+export interface PhoneRequestLine { start: string; method: string; path: string; status: number; bytes: number; ms: number; kept?: true }
 
 export function appendPhoneRequest(line: PhoneRequestLine): void {
   try {
@@ -56,6 +56,7 @@ export function timePhoneRequest(req: IncomingMessage, res: ServerResponse, now:
     if (lastArrival.size >= MAX_HOSTS_KEPT) lastArrival.delete(lastArrival.keys().next().value!);
     lastArrival.set(host, t0);
   }
+  const asksAboutCopy = !!req.headers?.['x-dreamcontext-file-have'];
   const sock = req.socket;
   const before = sock?.bytesWritten ?? 0;
   let done = false;
@@ -70,6 +71,8 @@ export function timePhoneRequest(req: IncomingMessage, res: ServerResponse, now:
       status: res.headersSent ? res.statusCode : 0,
       bytes: Math.max(0, (sock?.bytesWritten ?? before) - before),
       ms: now() - t0,
+      // The phone holds a copy and asks only whether it changed (204 = it did not).
+      ...(asksAboutCopy ? { kept: true as const } : {}),
     });
   };
   res.once('finish', finish);

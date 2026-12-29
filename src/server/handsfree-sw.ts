@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { MAC_SURFACE_HEADER } from '../lib/handsfree/mac/contract.js';
+import { FILE_HAVE_HEADER, FILE_TAG_HEADER } from './media.js';
 
 /**
  * Hands-free Mac mode's service worker, served at `/handsfree-sw.js` on the phone listener by
@@ -23,7 +24,7 @@ import { MAC_SURFACE_HEADER } from '../lib/handsfree/mac/contract.js';
  *    the page's request leaves while the worker is still starting (iOS spent ~200 ms waking it
  *    before the request went out, telefon-premium-cita F1), judged exactly like any other try.
  *  - A picture, voice note, clip or PDF of his (`swCachesFile`) is downloaded once and kept on this
- *    phone; each later look asks the Mac only whether it changed (a 304, no body).
+ *    phone; each later look asks the Mac only whether it changed (no body when it did not).
  *  - A push is always shown (iOS revokes a subscription whose pushes show nothing); a tap opens
  *    the push's own chat link, same-origin paths only.
  */
@@ -231,6 +232,8 @@ export function serviceWorkerSource(version: string): string {
 const CACHE = ${JSON.stringify(`dc-hf-offline-${version}`)};
 const OFFLINE = ${JSON.stringify(OFFLINE_PATH)};
 const SURFACE = ${JSON.stringify(SURFACE_HEADER)};
+const TAG = ${JSON.stringify(FILE_TAG_HEADER)};
+const HAVE = ${JSON.stringify(FILE_HAVE_HEADER)};
 const TIMEOUTS = ${JSON.stringify(ATTEMPT_TIMEOUTS_MS)};
 // How many files of a kept list download at once (a browser opens about six per host).
 const KEEP_AT_ONCE = 6;
@@ -585,9 +588,12 @@ async function photo(request) {
 // so the copy lives here. It is never older than the Mac's: each look asks with the copy's tag.
 const fileChecked = new Map();
 
+// Our own name first: the way here may drop an ETag (media.ts FILE_TAG_HEADER).
+const tagOf = (res) => res.headers.get(TAG) || res.headers.get('ETag') || '';
+
 // The whole file in this answer: a 200, or the 206 a player gets when it asks for all of it.
 function wholeSize(res) {
-  if (!res || res.headers.get(SURFACE) !== 'mac' || !res.headers.get('ETag')) return 0;
+  if (!res || res.headers.get(SURFACE) !== 'mac' || !tagOf(res)) return 0;
   if (res.status === 200) return Number(res.headers.get('Content-Length')) || -1;
   if (res.status !== 206) return 0;
   const m = /^bytes 0-(\\d+)\\/(\\d+)$/.exec(res.headers.get('Content-Range') || '');
@@ -680,12 +686,14 @@ async function file(event) {
     const timer = setTimeout(() => ctl.abort(), TIMEOUTS[0]);
     let res = null;
     try {
-      res = await fetch(url, { headers: { 'If-None-Match': kept.headers.get('ETag') || '' }, credentials: 'same-origin', cache: 'no-store', signal: ctl.signal });
+      res = await fetch(url, { headers: { 'If-None-Match': tagOf(kept), [HAVE]: tagOf(kept) }, credentials: 'same-origin', cache: 'no-store', signal: ctl.signal });
     } catch {} finally { clearTimeout(timer); }
     const mac = !!res && res.headers.get(SURFACE) === 'mac';
+    // A 204 is sent only for the tag it was asked about (media.ts answerUnchanged).
+    const same = mac && (res.status === 304 || res.status === 204);
     // The same file, or a Mac that cannot be asked right now: this phone's copy.
-    if (!mac || res.status === 304 || res.status >= 500) {
-      if (mac && res.status === 304) {
+    if (!mac || same || res.status >= 500) {
+      if (same) {
         if (fileChecked.size > 1000) fileChecked.clear();
         fileChecked.set(url, Date.now());
       }
