@@ -4,7 +4,7 @@ import { listQuestions } from '../automations/hitl.js';
 import { readAutomationCache } from '../automations/store.js';
 import { plainPostText, readThread } from '../automations/threads.js';
 import type { AutomationQuestion, ThreadEntry } from '../automations/types.js';
-import { shortMarkdown, shortWords, toldText } from '../threads/post-blocks.js';
+import { postInBareWords, shortMarkdown, shortWords, toldText } from '../threads/post-blocks.js';
 import { wrapUntrusted } from '../assistant/autonomy.js';
 import { MAX_CONTAINERS, MAX_FLOAT, MAX_READ_BYTES, MAX_TEAM_JOBS, floatCount, trimTeamJobs, type SuperQueueItem, type SuperState, type SuperTeamJob, type TeamJobConclusion, type TeamJobEvent, type TeamJobStatus, type TeamTodayRow } from './types.js';
 import { runChatSession } from '../automations/run-chat.js';
@@ -901,7 +901,7 @@ function boardLimitLine(text: string): string {
 
 function lastAgentLine(entries: ThreadEntry[]): string {
   const last = [...entries].reverse().find((e) => e.kind === 'agent' && e.text.trim());
-  return last ? firstLine(plainPostText(last.text), 300) : '';
+  return last ? firstLine(postInBareWords(last.text), 300) : '';
 }
 
 function firstLine(text: string, max: number): string {
