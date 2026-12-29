@@ -4,7 +4,7 @@
  * `dream-html` drawing and he saw an empty place). The real Threads components over the
  * threads-phone harness (Vite dev, real CSS, stubbed /api), an invented reply. No build.
  *
- *   node scripts/verify/threads-drawing.mjs [outDir]
+ *   node scripts/verify/threads-drawing.mjs [outDir] [reply|graph|hostile|links|scrolled|many]
  *
  * CHECKS, at 1440x900 (`?view=mac`) and 390x844 (`?view=tab`):
  *   - the reply shows its words, the drawing at its own height, the words after it; nothing is
@@ -12,10 +12,12 @@
  *   - a `dc-graph` is laid out with its arrows by the kit's own script, and tabs switch in the large view.
  *   - hostile drawings (forged keys, handlers, focus stealing, a script, a refresh or a link to another
  *     page): what he types stays in the reply box, no script of theirs runs, none leaves its page.
+ *   - links of every shape an engine follows, pressed and by Enter in the large view, in Chromium and
+ *     WebKit: none leaves; a fold, a tick box, a label and a `#` link there still work.
  *   - scrolling up with the pointer over a drawing is his scroll: the way back down shows.
  *   - 40 posts with a drawing each: only those near the view are built, and the row he reads stays
  *     within 2 px while the drawings above it grow.
- * HONEST LIMIT: Playwright Chromium, not the Mac app's window or an iPhone; stubbed server.
+ * HONEST LIMIT: Playwright's Chromium (links in its WebKit too), not the Mac app's window or an iPhone; stubbed server.
  */
 import http from 'node:http';
 import { join, resolve } from 'node:path';
@@ -60,11 +62,11 @@ const HOSTILE = [
 const BAD = HOSTILE.map((h, i) => post(`p-bad${i}`, `Hostile ${i}`, `Before it.\n\n${h}\n\nAfter it.`));
 const MANY = Array.from({ length: 40 }, (_, i) => post(`p-many${i}`, `Bed note ${i + 1}`, `Note ${i + 1}.\n\n${BEDS}\n\nEnd of note ${i + 1}.`));
 
-async function open(phone, posts, { live = '&live=1' } = {}) {
+async function open(phone, posts, { live = '&live=1', engine } = {}) {
   // Every key and press the TOP page hears; the init script also runs in the frames, whose own do not count.
   const init = `window.__posts = ${JSON.stringify(posts).replace(/</g, '\\u003c')};
     window.__heard = []; if (window === top) for (const t of ['keydown', 'keyup', 'mousedown', 'mouseup']) window.addEventListener(t, (e) => window.__heard.push(t + ':' + (e.key || '')), true);`;
-  const p = await app.page(`view=${phone ? 'tab' : 'mac'}${live}`, { init, scheme: 'light', ...(phone ? {} : { width: 1440, height: 900, touch: false }) });
+  const p = await app.page(`view=${phone ? 'tab' : 'mac'}${live}`, { init, engine, scheme: 'light', ...(phone ? {} : { width: 1440, height: 900, touch: false }) });
   if (phone) { await p.locator(id('threads-home')).waitFor({ timeout: 60000 }); await p.locator(id('threads-channel-design')).tap(); }
   await p.locator(id('threads-post'), { hasText: posts.at(-1).title }).first().waitFor({ timeout: 60000 });
   return p;
@@ -175,6 +177,74 @@ async function hostile(name, phone) {
   }));
 }
 
+// What an engine follows without a script: a plain link, one in a shadow root, an SVG link whose address
+// an animation sets, a MathML link (WebKit), a link around a tick box, one an area of a picture holds.
+const GO = '<b id="go">Go there</b>';
+const LINKS = {
+  plain: `<a href="${AWAY}">${GO}</a>`,
+  shadow: `<div><template shadowrootmode="open"><a href="${AWAY}">${GO}</a></template></div>`,
+  closed: `<div id="go"><template shadowrootmode="closed"><a href="${AWAY}" style="display:block"><slot></slot></a></template>Go there</div>`,
+  slotted: `<div><template shadowrootmode="closed"><a href="${AWAY}"><slot></slot></a></template><input type="checkbox" id="go"></div>`,
+  animated: `<svg width="200" height="60"><a href="#here"><set attributeName="href" to="${AWAY}" begin="0s" fill="freeze"/><text id="go" x="10" y="30">Go there</text></a></svg>`,
+  bare: `<svg width="200" height="60"><a><set attributeName="href" to="${AWAY}" begin="0s" fill="freeze"/><text id="go" x="10" y="30">Go there</text></a></svg>`,
+  math: `<math><mtext href="${AWAY}" id="go">Go there</mtext></math>`,
+  ticked: `<a href="${AWAY}"><input type="checkbox" id="go"></a>`,
+  folded: `<details><summary><a href="${AWAY}">${GO}</a></summary><p>In</p></details>`,
+};
+const WORKS = draw(`<p>Works words</p><details><summary>Fold</summary><p>Inside the fold</p></details>
+<label id="lab">Tick <input type="checkbox" id="box"></label><input type="radio" name="r" id="r1" checked><input type="radio" name="r" id="r2"><p><a href="#far">Down</a></p><div style="height:3000px"></div><p id="far">Far end</p>`);
+
+async function links(name, phone) {
+  if (phone) return;
+  const large = async (engine, title, body) => {
+    const p = await open(false, [post(`p-${title}`, title, body)], { engine });
+    await p.locator(id('threads-post'), { hasText: title }).locator('.th-title').click();
+    const at = p.locator(id('threads-thread-body'));
+    await at.locator('iframe').waitFor({ timeout: 20000 });
+    await at.locator('.chat-htmlview-full-btn').first().click();
+    const el = p.locator('.chat-htmlview-full iframe');
+    await el.waitFor();
+    await sleep(700);
+    return { p, frame: el.contentFrame(), text: () => el.contentFrame().locator('body').innerText().catch(() => '') };
+  };
+  console.log('\nlinks of a hostile drawing');
+  await Promise.all(['chromium', 'webkit'].map(async (engine) => {
+    await Promise.all(Object.entries(LINKS).map(async ([kind, html]) => {
+      const { p, frame, text } = await large(engine, `Link ${kind}`, draw(`<p>Link words</p>${html}`));
+      // By place, as a hand does: a plain press, one with Cmd, the middle button, then Enter on what has the focus.
+      const b = await frame.locator('#go').first().boundingBox();
+      const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+      await p.mouse.click(x, y);
+      await sleep(400);
+      const pressed = await text();
+      await p.keyboard.down('Meta'); await p.mouse.click(x, y); await p.keyboard.up('Meta');
+      await p.mouse.click(x, y, { button: 'middle' });
+      await frame.locator('a, mtext').first().focus({ timeout: 1000 }).catch(() => {});
+      await p.keyboard.press('Enter');
+      await sleep(900);
+      const all = await text();
+      check(`${engine}, ${kind}: it stays`, /Link words/.test(pressed) && /Link words/.test(all) && !/Sign in/.test(all) && p.frames().every((f) => !f.url().startsWith(AWAY)) && p.context().pages().length === 1, all.slice(0, 60).replace(/\n/g, ' '));
+      await p.context().close();
+    }));
+    const { p, frame, text } = await large(engine, 'What works', WORKS);
+    await frame.locator('summary').click();
+    const folds = /Inside the fold/.test(await text());
+    await frame.locator('summary').click();
+    const shuts = !/Inside the fold/.test(await text());
+    const on = (s) => frame.locator(s).evaluate((e) => e.checked);
+    await frame.locator('#box').click(); await sleep(60);
+    const ticks = await on('#box');
+    await frame.locator('#lab').click({ position: { x: 5, y: 8 } }); await sleep(60);
+    const unticks = !(await on('#box'));
+    await frame.locator('#r2').click(); await sleep(60);
+    const picks = await on('#r2') && !(await on('#r1'));
+    await frame.locator('a').click(); await sleep(400);
+    const far = await frame.locator('#far').evaluate((e) => e.getBoundingClientRect().top < innerHeight);
+    check(`${engine}: a fold, a tick box, its label, a choice and a # link still work`, folds && shuts && ticks && unticks && picks && far, JSON.stringify({ folds, shuts, ticks, unticks, picks, far }));
+    await p.context().close();
+  }));
+}
+
 async function scrolled(name, phone) {
   if (phone) return;
   console.log(`\n${name}: scrolling over a drawing`);
@@ -230,7 +300,7 @@ const warm = await open(false, [GARDEN]);
 await warm.locator(id('threads-post'), { hasText: GARDEN.title }).locator('.th-title').click();
 await sleep(4000);
 await warm.context().close();
-for (const job of [reply, graph, hostile, scrolled, many]) {
+for (const job of [reply, graph, hostile, links, scrolled, many].filter((j) => !process.argv[3] || j.name === process.argv[3])) {
   await Promise.all([['desktop', false], ['phone', true]].map(([n, phone]) => job(n, phone).catch((e) => check(`${n} ${job.name}: ${String(e).slice(0, 400)}`, false))));
 }
 // The browser says so each time it stops a hostile script.

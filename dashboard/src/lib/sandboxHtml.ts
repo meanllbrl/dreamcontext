@@ -113,16 +113,50 @@ export function resolveTokens(tokens: readonly string[]): Record<string, string>
 }
 
 /**
- * `hostScriptsOnly`: the author's `<meta>` (a refresh takes the frame to another page) is made an
- * unknown tag, and a press on a link that leaves the page does nothing.
+ * `hostScriptsOnly`: no press or key takes the frame to another page, whatever element carries the
+ * address (a link in a shadow root, an SVG link an animation fills in, a MathML one). So the browser's
+ * own answer to EVERY press is off, not only a link's, and the few that change the page itself are
+ * done here by hand: a fold, a label, a tick box. A `#` link goes on to `SRCDOC_BASE`.
  */
-const STAY = `<script>window.addEventListener('click', function (e) {
-  var a = e.target && e.target.closest && e.target.closest('a, area');
-  if (a && (a.getAttribute('href') || a.getAttribute('xlink:href') || '#')[0] !== '#') e.preventDefault();
-}, true);</script>`;
+const STAY = `<script>(function () {
+  function stay(e) {
+    var t = e.composedPath()[0];
+    if (!t || t.nodeType !== 1) t = e.target;
+    var near = function (s) { return t && t.closest ? t.closest(s) : null; };
+    var a = near('a');
+    if (e.type === 'click' && e.button === 0 && a && a.namespaceURI === 'http://www.w3.org/1999/xhtml'
+      && (a.getAttribute('href') || '')[0] === '#' && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) return;
+    e.preventDefault();
+    if (e.type !== 'click' || a) return;
+    if (t.localName === 'input') {
+      // The browser has ticked it already and takes that back after this event.
+      if (t.type === 'checkbox' || t.type === 'radio') { var on = t.checked; setTimeout(function () { t.checked = on; }, 0); }
+      return;
+    }
+    var fold = near('summary'), label = near('label');
+    if (label && label.control) label.control.click();
+    else if (fold && fold.parentNode && fold.parentNode.localName === 'details') fold.parentNode.open = !fold.parentNode.open;
+  }
+  window.addEventListener('click', stay, true);
+  window.addEventListener('auxclick', stay, true);
+})();</script>`;
 
 function newNonce(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** What a page with `hostScriptsOnly` is made of: the CSP that runs only the host's scripts, the mark
+ *  each of those carries, the author's markup without a refresh, and the guard on presses. */
+export function hostScriptsOnly(html: string): { csp: string; own: (script: string) => string; html: string; stay: string } {
+  const nonce = newNonce();
+  const own = (script: string) => script.replace('<script>', `<script nonce="${nonce}">`);
+  return {
+    csp: SANDBOX_CSP.replace("script-src 'unsafe-inline'", `script-src 'nonce-${nonce}'`),
+    own,
+    // A `<meta>` refresh takes the frame to another page: it is made an unknown tag.
+    html: html.replace(/<meta/gi, '<x-meta'),
+    stay: own(STAY),
+  };
 }
 
 export interface SandboxSrcdocInput {
@@ -274,14 +308,13 @@ export function withoutKitCopy(html: string, css: string): string {
 export function buildSandboxSrcdoc(input: SandboxSrcdocInput): string {
   const { css, tokens, scheme = 'light', overrideCss, headScript } = input;
   const kitless = withoutKitCopy(input.html, css);
-  const nonce = input.hostScriptsOnly ? newNonce() : null;
-  const html = nonce ? kitless.replace(/<meta/gi, '<x-meta') : kitless;
-  const csp = nonce ? SANDBOX_CSP.replace("script-src 'unsafe-inline'", `script-src 'nonce-${nonce}'`) : SANDBOX_CSP;
-  const own = (script: string) => (nonce ? script.replace('<script>', `<script nonce="${nonce}">`) : script);
+  const held = input.hostScriptsOnly ? hostScriptsOnly(kitless) : null;
+  const html = held?.html ?? kitless;
+  const own = held?.own ?? ((script: string) => script);
 
   const parts = [
     '<!doctype html><html><head>',
-    `<meta http-equiv="Content-Security-Policy" content="${csp}">`,
+    `<meta http-equiv="Content-Security-Policy" content="${held?.csp ?? SANDBOX_CSP}">`,
     '<meta charset="utf-8">',
     own(SRCDOC_BASE),
     // The face BEFORE the tokens that name it: `--font-family` resolves to a stack starting
@@ -295,7 +328,7 @@ export function buildSandboxSrcdoc(input: SandboxSrcdocInput): string {
   // A touch phone: two fingers in the frame never zoom the page around it (lib/noPagePinch.ts).
   parts.push(own(`<script>${FRAME_NO_PAGE_PINCH}</script>`));
   if (headScript) parts.push(own(`<script>${headScript}</script>`));
-  if (nonce) parts.push(own(STAY));
+  if (held) parts.push(held.stay);
   parts.push('</head><body>', html);
   parts.push('</body></html>');
   return parts.join('\n');

@@ -43,9 +43,10 @@ export function ThreadDrawing({ html }: { html: string }) {
   const height = heights.get(html) ?? HTML_PENDING_HEIGHT;
   return (
     // The large view's presses bubble here through React too: only one on the picture opens it, and
-    // none is a press on the message.
+    // none is a press on the message. A row that shows only the line (its card is hidden, so never
+    // near) leaves the press to the message.
     <div className="th-drawing" data-thread-drawing="" data-hold-part="" data-testid="threads-drawing"
-      onClick={(e) => { e.stopPropagation(); if (near && !full && e.currentTarget.contains(e.target as Node)) setFull(true); }}>
+      onClick={(e) => { if (!near) return; e.stopPropagation(); if (!full && e.currentTarget.contains(e.target as Node)) setFull(true); }}>
       {near
         ? <HtmlView html={html} locked full={full} onFull={setFull} pendingHeight={height} onHeight={(h) => noteHeight(html, h)} />
         : <div className="chat-htmlview" ref={box}><div style={{ height }} /></div>}

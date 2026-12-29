@@ -14,6 +14,7 @@ import { captureRowAnchor } from '../../dashboard/src/hooks/useChatScroller.js';
 import { plainBody } from '../../dashboard/src/components/threads/phoneThreadsModel.js';
 import { SANDBOX_CSP } from '../../dashboard/src/lib/sandboxHtml.js';
 import { DRAWING_LINE } from '../../src/lib/threads/post-blocks.js';
+import { buildStandaloneHtml } from '../../dashboard/src/components/sleepy/chat/htmlExport.js';
 import { buildChatSrcdoc } from '../../dashboard/src/components/sleepy/chat/chatHtmlKit.js';
 import { MAX_HTML_BYTES, MAX_HTMLS_PER_MESSAGE } from '../../dashboard/src/components/sleepy/chat/chatActions.js';
 
@@ -89,7 +90,21 @@ describe('a post\'s drawing has no say in the app', () => {
     const chat = buildChatSrcdoc({ html, tokens: {} });
     expect(chat).toContain(SANDBOX_CSP);
     expect(chat).toContain(html);
-    expect(view).toMatch(/hostScriptsOnly: locked,/);
+    expect(view.match(/hostScriptsOnly: locked,/g)).toHaveLength(2); // the frame, and its file
+    expect(view).toMatch(/<ExportActions\s+frameRef=\{fullFrame\}\s+locked=\{locked\}/);
+  });
+  it('nor in the file he downloads', () => {
+    const html = '<meta http-equiv="refresh" content="0;url=https://x.test"><p>Hi</p><script>evil()</script>';
+    const made = { html, tokens: {}, meta: { title: 'Beds' } };
+    const file = buildStandaloneHtml({ ...made, hostScriptsOnly: true });
+    const nonce = /script-src 'nonce-([0-9a-f]{32})'/.exec(file)?.[1];
+    expect(nonce).toBeTruthy();
+    expect(file.match(/<script>/g)).toHaveLength(1); // the drawing's own, which has no mark
+    expect(file).not.toMatch(/http-equiv="refresh"[^>]*>(?<!<x-meta[^>]*>)/);
+    expect(buildStandaloneHtml(made)).toContain(SANDBOX_CSP);
+  });
+  it('a press on a row that shows only the line is a press on the message', () => {
+    expect(src('components/threads/ThreadDrawing.tsx')).toMatch(/if \(!near\) return; e\.stopPropagation\(\)/);
   });
   it('a drawing made by its script alone is a line, never an empty card', () => {
     expect(threadsParts(draw('<canvas id="c"></canvas><script>paint()</script>'))).toEqual([{ kind: 'md', text: DRAWING_LINE }]);

@@ -5,7 +5,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chromium } from 'playwright';
+import { chromium, webkit } from 'playwright';
 
 export const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const DASH = join(REPO, 'dashboard');
@@ -32,6 +32,7 @@ export async function openThreadsPhone(out) {
   await server.listen();
   const base = server.resolvedUrls.local[0];
   const browser = await chromium.launch();
+  let safari = null;
   const errors = [];
   let failed = 0;
   const shots = [];
@@ -41,8 +42,9 @@ export async function openThreadsPhone(out) {
       console.log(`  ${cond ? '✓' : '✗'} ${name}${detail !== '' ? ` (${detail})` : ''}`);
       if (!cond) failed++;
     },
-    async page(query, { width = 390, height = 844, touch = true, scheme = 'dark', init } = {}) {
-      const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, hasTouch: touch, colorScheme: scheme });
+    async page(query, { width = 390, height = 844, touch = true, scheme = 'dark', init, engine } = {}) {
+      // WebKit: the engine of the Mac app's window and of the iPhone.
+      const ctx = await (engine === 'webkit' ? await (safari ??= webkit.launch()) : browser).newContext({ viewport: { width, height }, deviceScaleFactor: 2, hasTouch: touch, colorScheme: scheme });
       const page = await ctx.newPage();
       if (init) await page.addInitScript(init);
       page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -57,6 +59,7 @@ export async function openThreadsPhone(out) {
     },
     async done() {
       await browser.close().catch(() => {});
+      await (await safari)?.close().catch(() => {});
       await server.close();
       console.log(`\nshots:\n${shots.join('\n')}`);
       console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');

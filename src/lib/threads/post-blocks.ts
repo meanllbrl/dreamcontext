@@ -33,9 +33,15 @@ const DREAM = /^dream-(html|view|actions|voice)(?:[ \t]+(.*))?$/i;
 
 /** `line` without the first `n` quote marks. */
 function unquote(line: string, n: number): string {
-  let s = line;
-  for (let i = 0; i < n; i++) s = s.replace(/^[ \t]*>[ \t]?/, '');
-  return s;
+  let at = 0;
+  for (let i = 0; i < n; i++) {
+    let k = at;
+    while (line[k] === ' ' || line[k] === '\t') k++;
+    // The first one missing ends it: a line costs its own length, however many marks the fence had.
+    if (line[k] !== '>') break;
+    at = line[k + 1] === ' ' || line[k + 1] === '\t' ? k + 2 : k + 1;
+  }
+  return line.slice(at);
 }
 
 /**

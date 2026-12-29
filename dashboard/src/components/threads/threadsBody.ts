@@ -225,7 +225,7 @@ export function threadsParts(md: string, rows: readonly MentionRow[] = []): Thre
   const out: ThreadPart[] = [];
   let drawn = 0;
   const say = (text: string) => {
-    const words = text.replace(/^\n+|\s+$/g, '');
+    const words = text.replace(/^\n+/, '').trimEnd();
     const last = out.at(-1);
     if (!words) return;
     if (last?.kind === 'md') last.text += `\n\n${words}`; else out.push({ kind: 'md', text: words });

@@ -153,3 +153,22 @@ describe('review r1', () => {
     }
   });
 });
+
+describe('a long post made to be slow', () => {
+  // Each was seconds to a minute before; the bound is loose, for a busy machine.
+  it('a scan costs its length, whatever the marks', () => {
+    const n = 120_000;
+    for (const post of [
+      `${'>'.repeat(n)}\`\`\`dream-html\n${'\n'.repeat(n)}`,
+      `${'> '.repeat(n / 2)}\`\`\`dream-html\n${'>\n'.repeat(n / 2)}`,
+    ]) {
+      const from = performance.now();
+      postInWords(post);
+      expect(performance.now() - from).toBeLessThan(1500);
+    }
+  });
+  it('and a quoted block still loses exactly its own marks', () => {
+    const [b] = postPieces('> > ```dream-html\n> > <p>a</p>\n>\t> > b\n>c\n> > ```');
+    expect(b).toMatchObject({ code: '<p>a</p>\n> b\nc', closed: true });
+  });
+});

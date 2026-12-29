@@ -359,7 +359,8 @@ function requestSnapshot(frame: HTMLIFrameElement | null): Promise<HtmlSnapshot>
  * ("sadece indirebilelim yeter") — so the bar is now exactly what it says: four ways out,
  * no second home for the block to live in.
  */
-function ExportActions({ frameRef, html, reading, overrideCss, lang, theme, source }: {
+function ExportActions({ frameRef, html, reading, overrideCss, lang, theme, source, locked }: {
+  locked?: boolean;
   frameRef: React.MutableRefObject<HTMLIFrameElement | null>;
   html: string;
   reading: Element | null;
@@ -383,8 +384,9 @@ function ExportActions({ frameRef, html, reading, overrideCss, lang, theme, sour
       scheme: theme,
       overrideCss,
       lang,
+      hostScriptsOnly: locked,
     });
-  }, [frameRef, reading, title, source, theme, overrideCss, lang]);
+  }, [frameRef, reading, title, source, theme, overrideCss, lang, locked]);
 
   const run = useCallback(async (label: string, fn: () => Promise<ExportNote | null>) => {
     setBusy(label);
@@ -471,6 +473,7 @@ function HtmlFullscreen({ html, overrideCss, onClose, reading, source, locked }:
       actions={(
         <ExportActions
           frameRef={fullFrame}
+          locked={locked}
           html={html}
           reading={reading}
           overrideCss={overrideCss}
