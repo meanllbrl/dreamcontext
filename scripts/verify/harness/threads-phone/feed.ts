@@ -195,7 +195,7 @@ export function feedFor(search: URLSearchParams) {
 export function detailFor(ref: string) {
   const post = (LIVE ? feedFor(new URLSearchParams()).posts : posts).find((p) => p.ref === ref);
   if (!post) return null;
-  const his = (LIVE ? post.said as { kind: string; at: string; text: string; handoffs?: unknown[] }[] : []).map((s, i) => ({ id: `zz${i}`, runId: 'r', kind: s.kind === 'owner' ? 'user' : 'agent', at: s.at, text: s.text, via: 'dashboard', ...(s.handoffs ? { handoffs: s.handoffs } : {}) }));
+  const his = (LIVE ? post.said as { kind: string; at: string; text: string; cut?: true; handoffs?: unknown[] }[] : []).map((s, i) => ({ id: `zz${i}`, runId: 'r', kind: s.kind === 'owner' ? 'user' : 'agent', at: s.at, text: s.text, via: 'dashboard', ...(s.cut ? { cut: true } : {}), ...(s.handoffs ? { handoffs: s.handoffs } : {}) }));
   return { post, entries: [{ id: LIVE ? 'a' : post.lastId, runId: 'r', kind: post.author.kind === 'owner' ? 'user' : 'agent', at: post.at, text: post.body, via: 'post' }, ...his], replies: LIVE ? post.replies : [], handed: LIVE ? post.handed : [] };
 }
 

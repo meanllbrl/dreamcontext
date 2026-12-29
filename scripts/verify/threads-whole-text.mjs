@@ -4,7 +4,7 @@
  * not kept (owner, 26 Dec: he saw "Drawing, in words:" and half a word). The real Threads components
  * over the threads-phone harness, in WebKit (the engine of the Mac window and the iPhone). No build.
  *
- *   node scripts/verify/threads-whole-text.mjs [outDir] [looks.json]
+ *   node scripts/verify/threads-whole-text.mjs [outDir] [looks.json] [before|after|old]
  *
  * looks.json: `{ after: FeedPost[], old: FeedPost[] }`, rows of the real feed; without it an invented reply.
  * CHECKS, at 1440x900 and 390x844: whole: the drawing and the last words stand, no cut line; cut: the
@@ -76,7 +76,7 @@ const warm = await app.page('view=mac&live=1', { engine: 'webkit', width: 1440, 
 await warm.locator(id('threads-post')).first().waitFor({ timeout: 90000 }).catch(() => {});
 await sleep(3000);
 await warm.context().close();
-for (const [kind, posts] of [['before', unmarked], ['after', looks.after], ['old', looks.old]]) {
+for (const [kind, posts] of [['before', unmarked], ['after', looks.after], ['old', looks.old]].filter(([k]) => !process.argv[4] || k === process.argv[4])) {
   await Promise.all([false, true].map((phone) => look(kind, posts, phone).catch((e) => check(`${kind} ${phone ? 390 : 1440}: ${String(e).slice(0, 400)}`, false))));
 }
 const real = app.errors.filter((e) => !/Executing inline|ERR_BLOCKED_BY_CSP|Refused to execute|Blocked autofocusing|Content Security Policy|sandboxed/i.test(e));
