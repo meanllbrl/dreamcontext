@@ -2,6 +2,12 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.43] - 2026-12-29
+
+Local build: a drawing in Threads is seen as a drawing.
+
+- **A drawing in a Threads post or reply is drawn,** on the Mac and on the phone. Anything else in the reply is told in words, never an empty line.
+
 ## [0.50.42] - 2026-12-29
 
 Local build: one chat per window, a lighter long chat, and phone files downloaded once.
