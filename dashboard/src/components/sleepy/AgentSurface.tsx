@@ -1055,6 +1055,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   ), [windowed]);
   /** An ended Super session's transcript, shown in the chat area (a member opens its own stage). */
   const [superPeek, setSuperPeek] = useState<{ kind: 'transcript'; claudeId: string; title: string } | null>(null);
+  const superPeekRef = useRef(false);
+  superPeekRef.current = !!superPeek;
   /** The member stage's task strip (plan-r10 1c): the task a face click or "Görevleri" put on top. */
   const [memberTask, setMemberTask] = useState<string | null>(null);
   const memberTaskRef = useRef(memberTask);
@@ -2323,6 +2325,21 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   const typeInNew = useCallback((s: { focus: () => void }) => {
     if (windowed) requestAnimationFrame(() => requestAnimationFrame(() => s.focus()));
   }, [windowed]);
+  /** The chat now on screen takes the cursor, so he types and ⌘W reaches it without a click. The
+   *  same wait: a chat coming forward is not on screen yet, and a focus then is lost. One not
+   *  running yet has no session: its pane's message box. By the SHOWN panes: behind one may sit a
+   *  Super's child, off screen, where a focus is lost. */
+  const typeInShown = useCallback((unless?: () => boolean) => {
+    typeInNew({ focus: () => {
+      if (unless?.()) return;
+      const shown = shownPanesRef.current;
+      const pane = shown.find((p) => p.id === activePaneIdRef.current) ?? shown[0];
+      if (!pane) return;
+      const s = sessions.current.get(pane.active);
+      if (s) s.focus();
+      else hostRef.current?.querySelector<HTMLElement>(`.agent-pane-slot[data-pane="${CSS.escape(pane.id)}"] .chat-cmp-input`)?.focus();
+    } });
+  }, [typeInNew]);
 
   // Add a session as a TAB of the action-focused pane (⌘T / ＋ for an agent, ⌃` / menu for
   // a shell), or as the first pane.
@@ -7062,7 +7079,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     if (!now) return;
     markClosed([sessions.current.get(id)?.claudeId, now.claudeId]);
     endOne(id);
-  }, [endOne, stillAtWork]);
+    // The cursor went with the closed chat; one he has elsewhere stays where it is, and a chat
+    // covered by an open transcript never takes what he types.
+    typeInShown(() => superPeekRef.current || (!!document.activeElement && document.activeElement !== document.body));
+  }, [endOne, stillAtWork, typeInShown]);
   /** A tab this project holds, brought forward wherever it is: a parked window comes forward, a
    *  minimized tab is restored, a dormant one resumes. */
   const openChatTab = useCallback((id: string) => {
@@ -7371,6 +7391,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       else if (m) focusSession(m.id);
       setSuperView('panes');
       setExpanded(true);
+      typeInShown();
     } else if (intent.kind === 'open-beside') {
       const m = byChat(intent.chat);
       const next = m && !minimizedIdsRef.current.includes(m.id)
@@ -7379,6 +7400,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       else if (m) openChatTab(m.id);
       setSuperView('panes');
       setExpanded(true);
+      typeInShown();
     } else if (intent.kind === 'new-terminal') {
       setSuperView('panes');
       if (caps.embeddedTerminal) addSession('shell');

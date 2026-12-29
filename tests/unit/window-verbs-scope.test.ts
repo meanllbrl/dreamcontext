@@ -66,6 +66,12 @@ describe('window verbs scoped to the caller\'s window', () => {
     expect(r).toEqual({ ok: false, error: expect.stringContaining('40 chats') });
   });
 
+  it('the chat shown after a row click or a close takes the cursor by the drawn panes, never under an open transcript', () => {
+    const typeIn = SURFACE.slice(SURFACE.indexOf('const typeInShown = '), SURFACE.indexOf('}, [typeInNew]);'));
+    expect(typeIn).toContain('shownPanesRef.current');
+    expect(typeIn).not.toContain('panesRef.current.find((p) => p.id === activePaneIdRef.current) ?? panesRef');
+    expect(SURFACE).toContain('typeInShown(() => superPeekRef.current || ');
+  });
   it('AgentSurface builds the deps from the caller\'s window, and the Super Agent keeps the whole surface', () => {
     const at = SURFACE.indexOf('windowDepsRef.current = (self: string): WindowVerbDeps => {');
     expect(at).toBeGreaterThan(-1);

@@ -277,8 +277,12 @@ async function run(chromium, base, report) {
   ok('and he stays in his own chat', !!his && (await page.evaluate(() => document.querySelector('.agent-pane.active .agent-pane-slot[data-pane]')?.dataset.pane)) === his, his);
   ok('undone by the agent, its own chat leaves and he stays in his', await until(async () => (await echoes()).some((x) => x?.offHis) && (await vis('.agent-pane').count()) === 1 && (await vis(ROW).count()) === 2, 20000)
     && (await page.evaluate(() => document.querySelector('.agent-pane .agent-pane-slot[data-pane]')?.dataset.pane)) === his, JSON.stringify({ ...(await screen()), off: (await echoes()).find((x) => x?.offHis) }));
+  const focusNow = () => page.evaluate(() => { const a = document.activeElement; return { on: a ? `${a.tagName}.${a.className}` : null, pane: a?.closest?.('.agent-pane-slot[data-pane]')?.dataset.pane ?? null, dialog: [...document.querySelectorAll('[role=dialog],[role=alertdialog]')].filter((d) => d.offsetWidth).map((d) => d.innerText.slice(0, 200)) }; });
+  const beforeW = await focusNow();
+  ok('the chat he opened from its row has the cursor', beforeW.pane === his, JSON.stringify(beforeW));
   await page.keyboard.press('Meta+w');
-  ok('Cmd+W ends the chat he looks at, and the other one is shown', await until(async () => (await vis(ROW).count()) === 1 && (await vis('.agent-pane').count()) === 1 && (await vis('.chat-cmp-input').count()) === 1), JSON.stringify(await screen()));
+  ok('Cmd+W ends the chat he looks at, and the other one is shown', await until(async () => (await vis(ROW).count()) === 1 && (await vis('.agent-pane').count()) === 1 && (await vis('.chat-cmp-input').count()) === 1), JSON.stringify({ ...(await screen()), beforeW, afterW: await focusNow() }));
+  ok('and the chat shown next takes the cursor', await until(async () => !!(await focusNow()).pane, 4000), JSON.stringify(await focusNow()));
 
   console.log('\n── the chat\'s own agent drives its window');
   await say('GO-WINDOW');
