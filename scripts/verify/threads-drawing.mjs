@@ -9,6 +9,7 @@
  * CHECKS, at 1440x900 (`?view=mac`) and 390x844 (`?view=tab`):
  *   - the reply shows its words, the drawing at its own height, the words after it; nothing is
  *     wider than the screen; it opens large and closes; a broken drawing and a card are words.
+ *   - a `dc-graph` is laid out with its arrows by the kit's own script, and tabs switch in the large view.
  *   - hostile drawings (forged keys, handlers, focus stealing, a script, a refresh or a link to another
  *     page): what he types stays in the reply box, no script of theirs runs, none leaves its page.
  *   - scrolling up with the pointer over a drawing is his scroll: the way back down shows.
@@ -29,8 +30,14 @@ const draw = (html) => `\`\`\`dream-html\n${html}\n\`\`\``;
 const BEDS = draw(`<div class="dc-grid"><div class="dc-card"><h3>Rose bed</h3><p>Water at noon, twice a week.</p><ul><li>Prune in March</li><li>Feed in May</li></ul></div>
 <div class="dc-card"><h3>Herb bed</h3><p>Shade after two o'clock.</p><ul><li>Mint in its own pot</li><li>Basil by the wall</li></ul></div></div>`);
 const at = new Date(Date.now() - 6e4).toISOString();
-const post = (ref, title, body, said = []) => ({ ref: `orchard:${ref}`, title, body, at, last: at, said: said.map((text, i) => ({ kind: 'agent', at: new Date(Date.parse(at) + (i + 1) * 1000).toISOString(), text })) });
+const post = (ref, title, body, said = []) => ({ ref: `orchard:${ref}`, source: 'run', title, body, at, last: at, said: said.map((text, i) => ({ kind: 'agent', at: new Date(Date.parse(at) + (i + 1) * 1000).toISOString(), text })) });
 
+const DAY = draw(`<div class="dc-tabs"><div class="dc-tablist"><button class="dc-tab">Today</button><button class="dc-tab">Later</button></div>
+<div class="dc-panels"><div class="dc-panel"><p>Water today</p></div><div class="dc-panel"><p>Prune later</p></div></div></div>
+<div class="dc-graph"><div class="dc-node" id="s">Check soil</div><div class="dc-node dc-node--decision" id="d">Dry?</div><div class="dc-node dc-node--good" id="w">Water</div>
+<div class="dc-node" id="t">Tomorrow</div><div class="dc-edge" data-from="s" data-to="d"></div><div class="dc-edge" data-from="d" data-to="w" data-label="yes"></div>
+<div class="dc-edge" data-from="d" data-to="t" data-label="no"></div><div class="dc-edge dc-edge--dashed" data-from="t" data-to="s"></div></div>`);
+const PLAN = post('p-plan', 'How a day runs', `In order.\n\n${DAY}`);
 const GARDEN = post('p-garden', 'Which bed first?', 'I looked at both beds.', [
   `Here is how I would split the work.\n\n${BEDS}\n\nShall I start with the roses?`,
   `The other plan broke:\n\n\`\`\`dream-html\n<div class="dc-card"><b>Half a plan</b><p>Dig the pond`,
@@ -100,6 +107,36 @@ async function reply(name, phone) {
   await large.contentFrame().locator('h3').first().click();
   await p.keyboard.press('Escape');
   check('Esc closes it, the thread stays', await large.waitFor({ state: 'detached', timeout: 3000 }).then(() => true, () => false) && await body.isVisible());
+  await p.context().close();
+}
+
+async function graph(name, phone) {
+  console.log(`\n${name}: a dc-graph and tabs`);
+  const p = await open(phone, [PLAN]);
+  await p.locator(id('threads-post'), { hasText: PLAN.title }).locator('.th-title').click();
+  const body = p.locator(id('threads-thread-body'));
+  await body.locator('iframe').waitFor({ timeout: 20000 });
+  const more = body.locator(id('threads-long-toggle')).first();
+  await sleep(1500);
+  if (await more.isVisible().catch(() => false)) await more.click();
+  await sleep(600);
+  const read = (f) => f.contentFrame().locator('body').evaluate((b) => {
+    const g = b.querySelector('.dc-graph').getBoundingClientRect();
+    return { laid: !!b.querySelector('.dc-graph--laid'), edges: b.querySelectorAll('path.dc-edge-path').length,
+      out: [...b.querySelectorAll('.dc-node')].filter((n) => { const r = n.getBoundingClientRect(); return r.left < g.left - 1 || r.right > g.right + 1 || r.width < 8; }).length,
+      over: document.documentElement.scrollWidth - innerWidth, text: b.innerText };
+  });
+  const card = await read(body.locator('iframe'));
+  check('the kit lays the graph out and draws its arrows', card.laid && card.edges === 4 && card.out === 0 && card.over <= 0, JSON.stringify({ ...card, text: undefined }));
+  await app.shot(p, `${name}-graph`);
+  await body.locator('.chat-htmlview-full-btn').click();
+  const large = p.locator('.chat-htmlview-full iframe');
+  await large.waitFor();
+  await sleep(800);
+  await large.contentFrame().locator('.dc-tab').nth(1).click();
+  await sleep(300);
+  const seen = await read(large);
+  check('large, its tabs switch and its graph stands', /Prune later/.test(seen.text) && !/Water today/.test(seen.text) && seen.laid && seen.edges === 4);
   await p.context().close();
 }
 
@@ -193,10 +230,11 @@ const warm = await open(false, [GARDEN]);
 await warm.locator(id('threads-post'), { hasText: GARDEN.title }).locator('.th-title').click();
 await sleep(4000);
 await warm.context().close();
-for (const job of [reply, hostile, scrolled, many]) {
+for (const job of [reply, graph, hostile, scrolled, many]) {
   await Promise.all([['desktop', false], ['phone', true]].map(([n, phone]) => job(n, phone).catch((e) => check(`${n} ${job.name}: ${String(e).slice(0, 400)}`, false))));
 }
-const real = app.errors.filter((e) => !/data:text\/html|127\.0\.0\.1:\d+\/ |Unsafe attempt|sandboxed|Blocked opening|navigate the top/i.test(e));
+// The browser says so each time it stops a hostile script.
+const real = app.errors.filter((e) => !/Executing inline (?:script|event handler)|ERR_BLOCKED_BY_CSP|Blocked autofocusing|Framing '|data:text\/html|127\.0\.0\.1:\d+\/ |Unsafe attempt|sandboxed|Blocked opening|navigate the top/i.test(e));
 check('no console error of ours', real.length === 0, real.slice(0, 4).join(' | ').slice(0, 600));
 other.close();
 await app.done();

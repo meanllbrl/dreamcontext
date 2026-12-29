@@ -199,7 +199,8 @@ export const THREAD_BLOCKS =
   ' WHAT A POST SHOWS: he reads your posts in Threads, on the Mac and on the phone (390 px wide). A ' +
   'diagram is a ```dream-html block and is DRAWN there as in the Chat: a still picture in the post ' +
   '(every word he needs must show without a press; the kit tabs work once he opens it large). No ' +
-  'script of yours runs there, so draw with markup, CSS or SVG; keep it readable at phone width. A post is for reading: nothing in it runs, sends or can be pressed, so ' +
+  'script of yours runs there, so draw with markup, CSS or SVG; keep it readable at phone width. ' +
+  'A post is for reading: nothing in it runs, sends or can be pressed, so ' +
   'every other chat block is told in WORDS. A command only the human can run (a login, an OTP, an ' +
   '`--apply` they must approve by doing it) is a fenced ```dream-view block ' +
   '{"type":"run","id":"apply","command":"<one line>","why":"<what makes it theirs>"}: he sees the why ' +

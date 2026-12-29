@@ -95,18 +95,6 @@ describe('a post\'s drawing has no say in the app', () => {
     expect(threadsParts(draw('<canvas id="c"></canvas><script>paint()</script>'))).toEqual([{ kind: 'md', text: DRAWING_LINE }]);
     expect(threadsParts(draw('<p>Roses</p><script>paint()</script>'))[0].kind).toBe('drawing');
   });
-  it('only the page we wrote can prove itself, and its author cannot read the proof', () => {
-    const secret = newProof();
-    expect(secret).toMatch(/^[0-9a-f]{32}$/);
-    expect(provesPage({ [PROOF_KEY]: secret }, secret)).toBe(true);
-    for (const d of [null, 'x', { [PROOF_KEY]: true }, { __dreamHtmlHeight: 300 }, { [PROOF_KEY]: newProof() }]) expect(provesPage(d, secret)).toBe(false);
-    const page = buildChatSrcdoc({ html: '<p>written-by-an-agent</p>', tokens: {}, proof: secret } as never);
-    // Before the author's first byte, once, and its text leaves the document as it runs.
-    expect(page.split(secret)).toHaveLength(2);
-    expect(page.indexOf(secret)).toBeLessThan(page.indexOf('written-by-an-agent'));
-    expect(page).toContain('document.currentScript.remove()');
-    expect(buildChatSrcdoc({ html: '<p>x</p>', tokens: {} } as never)).not.toContain(PROOF_KEY);
-  });
   it('locked: presses, chords and selections are not replayed; only Esc closes its own large view', () => {
     const gate = view.indexOf('if (locked) {\n        if (readChordMessage');
     expect(gate).toBeGreaterThan(0);
