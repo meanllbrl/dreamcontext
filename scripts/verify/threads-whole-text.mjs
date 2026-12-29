@@ -25,10 +25,13 @@ function invented() {
   const card = (n) => `<div class="dc-card"><h3>Bed ${n}</h3><p>Water at noon, twice a week, then İzle the leaves for a day.</p></div>`;
   const whole = `Two beds first.\n\n\`\`\`dream-html\n<div class="dc-grid">${Array.from({ length: 60 }, (_, i) => card(i + 1)).join('\n')}</div>\n\`\`\`\n\nThe last words stand.`;
   const at = new Date(Date.now() - 6e4).toISOString();
-  const row = (said) => [{ ref: 'orchard:p-whole', source: 'run', title: 'Garden plan', body: 'The plan is ready.', at, last: at, said: [{ kind: 'agent', at, ...said }] }];
-  return { after: row({ text: whole }), old: row({ text: whole.slice(0, 2000), cut: true }) };
+  const one = (said) => [{ ref: 'orchard:p-whole', source: 'run', title: 'Garden plan', body: 'The plan is ready.', at, last: at, said: [{ kind: 'agent', at, ...said }] }];
+  return { after: one({ text: whole }), old: one({ text: whole.slice(0, 2000), cut: true }) };
 }
-const looks = process.argv[3] ? JSON.parse(readFileSync(resolve(process.argv[3]), 'utf8')) : invented();
+const given = process.argv[3] ? JSON.parse(readFileSync(resolve(process.argv[3]), 'utf8')) : invented();
+// Only what was said: the channel and the rest are the harness's own sample post's.
+const row = ({ ref, source, project, author, title, body, cut, at, last, said }) => ({ ref, source, ...(project ? { project } : {}), ...(author ? { author } : {}), title, body, at, last, said, ...(cut ? { cut } : {}) });
+const looks = { after: given.after.map(row), old: given.old.map(row) };
 const unmarked = looks.old.map((p) => ({ ...p, said: p.said.map(({ cut: _cut, ...s }) => s) }));
 
 async function look(kind, posts, phone) {

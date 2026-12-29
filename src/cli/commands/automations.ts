@@ -79,6 +79,7 @@ import {
   readThread,
   threadUnread,
 } from '../../lib/automations/threads.js';
+import { toldText } from '../../lib/threads/post-blocks.js';
 import { RUN_POST_STAMP_ENV, runPostStamp } from '../../lib/telegram/member-forward.js';
 import { ownChannelOf, resolvePostChannel } from '../../lib/threads/channels.js';
 import { vaultAtPath } from '../../lib/vaults.js';
@@ -2213,7 +2214,7 @@ export function registerAutomationsCommand(program: Command): void {
           }
           const when = e.at.slice(11, 16);
           const who = e.kind === 'agent' ? chalk.bold(manifest.title) : e.kind === 'user' ? chalk.bold(e.via === 'app' ? `the app ${e.app ?? ''}` : 'you') : chalk.dim('·');
-          const body = e.kind === 'system' ? chalk.dim(e.text) : e.text;
+          const body = e.kind === 'system' ? chalk.dim(e.text) : toldText(e);
           console.log(`  ${chalk.dim(when)} ${who} ${body}`);
           if (e.files?.length) console.log(chalk.dim(`         ${e.files.join(', ')}`));
         }

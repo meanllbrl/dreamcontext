@@ -975,6 +975,8 @@ export interface FeedMessage {
    *  one message — and is never counted as a reply. */
   ask: { text: string; at: string; app?: string } | null;
   text: string;
+  /** An older version cut that post when it saved it: the rest is gone. */
+  cut?: true;
   /** `post` — the agent chose to say this. `result` — it said nothing and this
    *  is its document's opening line. `error` — it failed, and this is why. The
    *  reader is entitled to tell them apart, so the card does. */

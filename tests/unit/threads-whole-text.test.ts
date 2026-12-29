@@ -27,7 +27,7 @@ import { buildRecentHistoryBlock } from '../../src/lib/automations/history.js';
 import { buildThreadsFeed, readThreadDetail } from '../../src/lib/threads/feed.js';
 import { quotePostFor, sayToChannel, threadPostVerb, threadReplyVerb, THREAD_QUOTE_MAX } from '../../src/lib/threads/handoff.js';
 import { plainSnippet } from '../../src/lib/threads/widget-rows.js';
-import { postInWords, shortMarkdown, shortWords, withoutCutTail } from '../../src/lib/threads/post-blocks.js';
+import { CUT_LINE, postInWords, shortMarkdown, shortWords, toldText, withoutCutTail } from '../../src/lib/threads/post-blocks.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
 import { resetSuperIndex, SUPER_STATE_REL } from '../../src/lib/super/store.js';
 import { startAutomationReplyJob } from '../../src/server/automation-job.js';
@@ -83,6 +83,8 @@ function writeRaw(entry: Record<string, unknown>): void {
   appendFileSync(join(dir, '2026-12-26-0123456789ab.md'), `${THREAD_ENTRY_MARKER}\n\`\`\`json\n${JSON.stringify(entry)}\n\`\`\`\n\n`);
 }
 const oldEntry = (text: string, n = 1) => ({ id: `0my4vu3gg_00a${n}AA`, runId: RUN, kind: 'agent', at: '2026-12-26T20:39:06.496Z', text, via: 'cli' });
+
+const cutReply = REPLY.slice(0, THREAD_TEXT_OLD_MAX);
 
 describe('every path that writes into a thread keeps the whole text', () => {
   it('the made-up reply has the shape of the one that was cut', () => {
@@ -269,7 +271,21 @@ describe('a short form is made from the whole text', () => {
   it('the quote says when a record was cut long ago', () => {
     writeRaw({ ...oldEntry(REPLY.slice(0, THREAD_TEXT_OLD_MAX)), title: 'Plan' });
     const { ref } = buildThreadsFeed().posts[0];
-    expect(quotePostFor(ref, 'orchard', 'orchard')).toContain('(the rest of this message was not kept)');
+    expect(quotePostFor(ref, 'orchard', 'orchard')).toContain(`(${CUT_LINE})`);
+  });
+
+  it('a place that takes only text gets the line too, outside a code block that was cut', () => {
+    expect(toldText({ text: 'Tam metin' })).toBe('Tam metin');
+    expect(toldText({ text: 'Bir iki üç dör', cut: true })).toBe(`Bir iki üç…\n\n(${CUT_LINE})`);
+    expect(toldText({ text: 'Bir\n\n~~~~sh\nnpm run bir npm ru', cut: true })).toMatch(/npm run bir npm ?\n~~~~\n\n\(The rest/);
+    expect(toldText({ text: cutReply, cut: true })).not.toMatch(/<div|dream-html/);
+  });
+
+  it('the run\'s own thread in the terminal says it', async () => {
+    writeRaw(oldEntry(cutReply));
+    const { out } = await cli('automations', 'thread', 'digest');
+    expect(out).toContain(`(${CUT_LINE})`);
+    expect(out).not.toMatch(/İz$/m);
   });
 
   it('the widget line and the history line are short', () => {

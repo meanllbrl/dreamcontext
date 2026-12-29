@@ -36,7 +36,11 @@ export type JudgeFn = (prompt: string, deadlineAt: number) => Promise<JudgeCall>
 const defaultJudge: JudgeFn = (prompt, deadlineAt) => runJudge(prompt, deadlineAt, { model: JUDGE_MODEL });
 
 function tail(text: string, max: number): string {
-  return text.length > max ? text.slice(text.length - max) : text;
+  if (text.length <= max) return text;
+  // From the first whole word in reach.
+  const kept = text.slice(text.length - max);
+  const at = /\s/.test(text[text.length - max - 1]) ? 0 : kept.search(/\s/);
+  return at > 0 && at < max / 2 ? kept.slice(at).trimStart() : kept;
 }
 
 function readDocument(path: string, max: number): string {

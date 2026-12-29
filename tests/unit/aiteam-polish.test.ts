@@ -118,6 +118,15 @@ describe('focusTargetKey: where a notification lands', () => {
   });
 });
 
+describe('a post an older version cut says so', () => {
+  it('the first post of a run, and a later one', () => {
+    const m = msg('sentinel', 'r1', { status: 'done', textFrom: 'post', text: 'Half a wo', cut: true });
+    const root = { id: 'a', runId: 'r1', kind: 'agent', at: m.at, text: 'Half a wo', cut: true };
+    const items = buildConversation([m], { [m.key]: { entries: [root, { ...root, id: 'b', text: 'Other ha' }, { ...root, id: 'c', text: 'Whole.', cut: undefined }], answer: null } as never });
+    expect(items.flatMap((i) => (i.kind === 'agent' ? [[i.text, i.cut]] : []))).toEqual([['Half a wo', true], ['Other ha', true], ['Whole.', undefined]]);
+  });
+});
+
 describe('a failed run says its error once', () => {
   it('no folded report repeating the error under the post', () => {
     const m = msg('sentinel', 'r1', { status: 'failed', textFrom: 'error', text: 'Not logged in' });

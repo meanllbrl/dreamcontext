@@ -77,6 +77,8 @@ export interface FeedMessage {
   ownerAsked: boolean;
   /** The body. Empty only when a run neither posted nor published. */
   text: string;
+  /** An older version cut that post when it saved it (`ThreadEntry.cut`). */
+  cut?: true;
   /** Where `text` came from. `post` — the agent chose to say it. `result` —
    *  it said nothing, so this is its document's opening line. `error` — it
    *  failed, and this is why. `skipped` — it never ran, and this is why.
@@ -574,6 +576,7 @@ export function buildFeedMessage(
     ask: ask ? { text: ask.text, at: ask.at, ...(ask.via === 'app' && ask.app ? { app: ask.app } : {}) } : null,
     ownerAsked: ownerAskedRun(ordered[0]),
     text: body?.text ?? fallback ?? '',
+    ...(body?.cut ? { cut: true as const } : {}),
     textFrom: body ? 'post' : failure ? 'error' : skipped ? 'skipped' : fallback ? 'result' : 'none',
     files: files.slice(0, FILES_PER_MESSAGE),
     // The BODY's summary, not the run's: a later post's figures belong to that

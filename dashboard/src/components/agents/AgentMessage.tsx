@@ -738,7 +738,7 @@ export function AgentMessage({
         {message.text ? (
           message.textFrom === 'error' || message.textFrom === 'skipped'
             ? <p className="agent-msg-text agent-msg-text--error">{message.text}</p>
-            : <AgentProse text={message.text} blocks report={report} />
+            : <AgentProse text={message.text} cut={message.cut} blocks report={report} />
         ) : message.status === 'running' ? (
           // A run in flight has nothing to say YET. Saying so is the honest
           // state; an empty row reads as a message that failed to load.

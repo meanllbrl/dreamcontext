@@ -353,6 +353,17 @@ export function shortMarkdown(md: string, max: number): string {
 /** What an old record that was cut is shown with, after its text. */
 export const CUT_LINE = 'The rest of this message was not kept.';
 
+/** An entry's text for a place that takes only text (a prompt, a terminal, a history row): as it was
+ *  saved, or, of a record that was cut, its words to the last whole one, its open block closed, and
+ *  {@link CUT_LINE}. A view that draws the entry shows the line itself, from `cut`. */
+export function toldText(e: { text: string; cut?: boolean }): string {
+  if (!e.cut) return e.text;
+  const words = postInWords(withoutCutTail(e.text)).replace(/\r\n?/g, '\n');
+  const fence = openFence(words);
+  const mark = fence < 0 ? '' : `\n${/`{3,}|~{3,}/.exec(words.slice(fence))![0]}`;
+  return `${words}${mark}\n\n(${CUT_LINE})`;
+}
+
 /** The text of a record that was cut when it was saved, without the half word (or half tag) it ends in. */
 export function withoutCutTail(md: string): string {
   const inside = endsInsideBlock(md);

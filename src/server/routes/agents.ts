@@ -47,6 +47,7 @@ import { isSafeAutomationSlug, readManifestFrontmatter } from '../../lib/agents/
 import { reservedVaultAtPath } from '../../lib/vaults.js';
 import { cadenceLabel, getRunTarget, listAutomations, parsePattern, resolveMemberPhoto, runChildAlive } from '../../lib/automations/store.js';
 import { readThread } from '../../lib/automations/threads.js';
+import { toldText } from '../../lib/threads/post-blocks.js';
 import { listInboxRows, type InboxRow } from '../../lib/owner-inbox.js';
 import { findTaskHead, readTaskJobs } from '../../lib/agents/task-jobs.js';
 import { warmTaskHeads } from '../warm-task-heads.js';
@@ -1123,7 +1124,7 @@ export function buildStageView(contextRoot: string, slug: string, now: Date = ne
     .map((e) => ({ slug: s, e })));
   posts.sort((a, b) => (a.e.id < b.e.id ? 1 : a.e.id > b.e.id ? -1 : 0));
   const reports = posts.slice(0, STAGE_REPORTS).map(({ slug: s, e }) => ({
-    slug: s, id: e.id, runId: e.runId, at: e.at, text: e.text, files: e.files ?? [],
+    slug: s, id: e.id, runId: e.runId, at: e.at, text: toldText(e), files: e.files ?? [],
   }));
   const seen = new Set<string>();
   const files: StageView['files'] = [];

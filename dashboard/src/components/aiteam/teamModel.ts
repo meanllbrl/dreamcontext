@@ -449,6 +449,7 @@ export function buildConversation(
         key: `${m.key}:post`,
         message: m,
         text: m.textFrom === 'result' && report ? '' : rootText,
+        ...(m.cut ? { cut: true as const } : {}),
         at: m.at,
         summary: m.summary,
         files: m.files.map((f) => f.path),

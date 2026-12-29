@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { OWNER_TEXT_MAX_CHARS, THREAD_TEXT_MAX_CHARS, threadTextTooLong } from '../automations/types.js';
-import { CUT_LINE, postInWords, shortMarkdown, withoutCutTail } from './post-blocks.js';
+import { postInWords, shortMarkdown, toldText } from './post-blocks.js';
 import { appendPostEntry, isContainedBrainRel, OWNER_POST_AUTHOR, prunePosts, findSaid, readPostRecord } from '../automations/threads.js';
 import { getAutomation } from '../automations/store.js';
 import { pendingQuestionOfRun } from '../automations/hitl.js';
@@ -552,7 +552,7 @@ const OTHER_PROJECT_LINE = 'An answer from another project';
 const EARLIER_LINE = '(earlier ones left out)';
 /** A message as the quote carries it: his words as he wrote them, an agent's with its blocks in words. */
 const quoted = (text: string, his: boolean, cut?: boolean): string =>
-  (his ? text : cut ? `${postInWords(withoutCutTail(text))} (${CUT_LINE[0].toLowerCase()}${CUT_LINE.slice(1, -1)})` : postInWords(text));
+  (his ? text : cut ? toldText({ text, cut }) : postInWords(text));
 
 /**
  * The post and its thread as the server quotes them for ONE hand-off target (C5): title, author,
