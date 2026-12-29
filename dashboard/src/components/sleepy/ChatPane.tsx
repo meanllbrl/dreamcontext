@@ -1817,6 +1817,9 @@ export function ChatPane({
   const [findSignal, setFindSignal] = useState(0);
   // …and where the mounted rows end (`nextRowsEnd`). Every shift of the index space below moves both.
   const [rowsEndState, setRowsEndState] = useState(0);
+  /** This render's end: a shift found while rendering lands here, and is stored once below. Stored
+   *  where it was found, the store below would overwrite it with one computed from the old end. */
+  let rowsEndNow = rowsEndState;
   const allFeedItems: readonly FeedItem[] = feed?.items ?? NO_FEED;
   // An interleaved feed (a member's Super page): only runs older than the conversation take the
   // head of the window; the rest are drawn between its rows by time (`inlineFeed`, chatFeed.ts).
@@ -1841,7 +1844,7 @@ export function ChatPane({
     const shifted = feedShift(feedIds, nextIds, firstShownState);
     setFeedIds(nextIds);
     if (shifted !== firstShownState) setFirstShownState(shifted);
-    if (nextIds.length !== feedIds.length) setRowsEndState((n) => Math.max(0, n + nextIds.length - feedIds.length));
+    rowsEndNow = Math.max(0, rowsEndNow + nextIds.length - feedIds.length);
   }
   // The filter's way in and out (C4): entering lands on the thread's newest entry; leaving by ×,
   // Esc or the same row puts the full chat back where he was; leaving by the gate lets the jump
@@ -1856,7 +1859,7 @@ export function ChatPane({
     setShownThreadMode(threadMode);
     threadAnimRef.current = true;
     setFirstShownState(Number.MAX_SAFE_INTEGER);
-    setRowsEndState(Number.MAX_SAFE_INTEGER);
+    rowsEndNow = Number.MAX_SAFE_INTEGER;
     threadRestoreRef.current = null;
     threadLandRef.current = false;
     if (threadMode !== null && threadSid) {
@@ -1873,7 +1876,7 @@ export function ChatPane({
           // mounted (the layout effect below then confirms it with setStick(false)).
           stickRef.current = false;
           setFirstShownState(feedLen + Math.max(0, at - 2));
-          setRowsEndState(0);
+          rowsEndNow = 0;
         }
       } else if (c?.reason !== 'gate') threadLandRef.current = true;
     }
@@ -1894,8 +1897,7 @@ export function ChatPane({
   const [shownHistLen, setShownHistLen] = useState(viewHistory.length);
   if (viewHistory.length !== shownHistLen) {
     setShownHistLen(viewHistory.length);
-    const before = convLenRef.current;
-    setRowsEndState((n) => rowsEndAfterHistory(n, { feedLen, before, after: convLen }));
+    rowsEndNow = rowsEndAfterHistory(rowsEndNow, { feedLen, before: convLenRef.current, after: convLen });
   }
   useLayoutEffect(() => { convLenRef.current = convLen; }, [convLen]);
   // The thread filter reads its own earlier words (loadEarlier); the full chat pages the chain.
@@ -1929,7 +1931,7 @@ export function ChatPane({
     viewHistory.length, viewItems.length, firstShown, feedLen,
   );
   // Find in chat reads the mounted rows, so an open find bar has them all below the head.
-  const rowsEnd = nextRowsEnd(rowsEndState, { total: windowTotal, firstShown, following: toEnd || findSignal > 0 });
+  const rowsEnd = nextRowsEnd(rowsEndNow, { total: windowTotal, firstShown, following: toEnd || findSignal > 0 });
   if (rowsEnd !== rowsEndState) setRowsEndState(rowsEnd);
   const rowsCut = rowsEnd < windowTotal;
   rowsCutRef.current = rowsCut;
