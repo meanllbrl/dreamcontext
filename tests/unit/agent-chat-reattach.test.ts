@@ -434,7 +434,7 @@ describe('agent-chat detach / reattach', () => {
 });
 
 // ── Client half (chatSession.ts): the replay after a reconnect shows every entry ONCE ──
-const { historyEndAtSteps, mergeReplay, readReattachedFrame, RECONNECT_BACKOFF_MS } = await import(
+const { mergeReplay, readReattachedFrame, splitAtSteps, RECONNECT_BACKOFF_MS } = await import(
   '../../dashboard/src/components/sleepy/chatSession'
 );
 type Item = Parameters<typeof mergeReplay>[0][number];
@@ -463,19 +463,31 @@ describe('chat replay merge (client)', () => {
   });
 
   it('a stretch of steps recorded only in part is never cut: its first steps stay live', () => {
-    const live = [user('go'), tool('1'), tool('2'), tool('3')];
-    const past = [said('old'), user('go'), tool('1'), tool('2')];
-    expect(historyEndAtSteps(past, live, [3], null)).toBe(2);
-    // Recorded whole, or cut at a message: the history keeps all it has.
-    expect(historyEndAtSteps([...past, tool('3')], live, [], null)).toBe(5);
-    expect(historyEndAtSteps(past, [...live.slice(0, 3), said('new')], [3], null)).toBe(4);
-    // A thought only one side holds does not cut the stretch.
     const thought = { kind: 'thinking', id: 'th', text: 'hm', done: true } as unknown as Item;
-    expect(historyEndAtSteps(past, [live[0], live[1], thought, live[2], live[3]], [4], null)).toBe(2);
-    expect(historyEndAtSteps([past[0], past[1], past[2], thought, past[3]], live, [3], null)).toBe(2);
-    // Steps of before this pane opened were never live, and the conversation's first row never moves.
-    expect(historyEndAtSteps([tool('0'), tool('1')], [tool('1'), tool('2')], [1], null)).toBe(1);
-    expect(historyEndAtSteps([tool('1'), tool('2')], [tool('1'), tool('2'), tool('3')], [2], 'x-1')).toBe(2);
+    const strip = { ...user(''), id: 'strip', stageMedia: [{ ref: 'a' }] } as unknown as Item;
+    const steer = { ...user('and this'), id: 'steer', steered: true } as unknown as Item;
+    const [go, t1, t2, t3] = [user('go'), tool('1'), tool('2'), tool('3')];
+    const past = [said('old'), go, t1, t2];
+    const ids = (history: Item[], live: Item[], kept: number[], head: string | null = 'h') => {
+      const r = splitAtSteps(history, live, kept, head);
+      return [r.history.map((it) => it.id), r.items.map((it) => it.id)];
+    };
+    const of = (...items: Item[]) => items.map((it) => it.id);
+    expect(ids(past, [go, t1, t2, t3], [3])).toEqual([of(past[0], go), of(t1, t2, t3)]);
+    // Recorded whole, or cut at a message: the history keeps all it has.
+    expect(ids([...past, t3], [go, t1, t2, t3], [])).toEqual([of(...past, t3), []]);
+    expect(ids(past, [go, t1, t2, said('new')], [3])).toEqual([of(...past), of(said('new'))]);
+    // A thought only one side holds does not cut the stretch.
+    expect(ids(past, [go, t1, thought, t2, t3], [4])).toEqual([of(past[0], go), of(t1, t2, t3)]);
+    expect(ids([past[0], go, t1, t2, thought], [go, t1, t2, t3], [3])).toEqual([of(past[0], go), of(t1, t2, thought, t3)]);
+    // Nor does a row that runs ahead of the transcript; it stays where it was on screen.
+    expect(ids(past, [strip, go, t1, t2, t3], [0, 4])).toEqual([of(past[0], go), of(strip, t1, t2, t3)]);
+    expect(ids(past, [go, t1, t2, steer, t3], [3, 4])).toEqual([of(past[0], go), of(t1, t2, steer, t3)]);
+    // Steps of before this pane opened were never live; the conversation's first row never moves,
+    // and just after a handoff (no first row yet) the earlier conversation keeps all its rows.
+    expect(ids([tool('0'), t1], [t1, t2], [1])).toEqual([of(tool('0')), of(t1, t2)]);
+    expect(ids([t1, t2], [t1, t2, t3], [2], t1.id)).toEqual([of(t1, t2), of(t3)]);
+    expect(ids(past, [t1, t2, t3], [2], null)).toEqual([of(...past), of(t3)]);
   });
 
   it('a block still streaming at the drop matches its finished transcript version', () => {

@@ -1299,21 +1299,35 @@ export function mergeReplay(transcript: ChatItem[], live: ChatItem[], firstRead 
 const isStep = (it: ChatItem | undefined): boolean => it?.kind === 'tool' || it?.kind === 'thinking';
 
 /**
- * Where the history ends so that a stretch of steps is never cut in two: a transcript read while the
- * steps ran holds only the first of them, and drawn as history those would leave the line he may be
- * reading in. They stay live, whole, until a read holds them all. `history` names the rows it took
- * from `live` by their live ids; `kept` are the live indexes it does not hold; `head` never moves.
+ * What is history and what stays live, so that a stretch of steps is never cut in two: a transcript
+ * read while the steps ran holds only the first of them, and drawn as history those would leave the
+ * line he may be reading in. They stay live, whole and in the order on screen, until a read holds
+ * them all. `history` names the rows it took from `live` by their live ids; `kept` are the live
+ * indexes it does not hold. `head`, the conversation's first recorded row, never moves; without one
+ * (just handed off) every row is an earlier conversation's, and stays there.
  */
-export function historyEndAtSteps(history: readonly ChatItem[], live: readonly ChatItem[], kept: readonly number[], head: string | null): number {
-  let end = history.length;
-  if (!kept.length || !isStep(live[kept[0]])) return end;
+export function splitAtSteps(history: ChatItem[], live: readonly ChatItem[], kept: readonly number[], head: string | null): { history: ChatItem[]; items: ChatItem[] } {
+  const whole = { history, items: kept.map((i) => live[i]) };
+  // A picture strip or a steer he wrote runs ahead of the transcript: it does not say where that ends.
+  const first = kept.find((i) => !runsAhead(live[i]));
+  if (!head || first === undefined || !isStep(live[first])) return whole;
   const wasLive = new Set(live.map((it) => it.id));
+  let end = history.length;
   // Either side may hold a step the other does not (a thought), so the whole stretch is walked.
   for (let i = history.length - 1; i >= 0 && isStep(history[i]); i -= 1) {
-    if (history[i].id === head) return history.length;
+    if (history[i].id === head) return whole;
     if (wasLive.has(history[i].id)) end = i;
   }
-  return end;
+  const steps = history.slice(end);
+  const stays = new Set(kept);
+  const items: ChatItem[] = [];
+  live.forEach((it, i) => {
+    if (i === first) items.push(...steps.splice(0));
+    if (stays.has(i)) { items.push(it); return; }
+    const at = steps.findIndex((row) => row.id === it.id);
+    if (at >= 0) items.push(...steps.splice(0, at + 1));
+  });
+  return { history: history.slice(0, end), items };
 }
 
 /** A member Super's `delegate` frame carries `crewTicket` (opaque, the server's): the window binds
@@ -4598,26 +4612,21 @@ export function createChatSession(
       if (currentHead) currentHead = now(currentHead);
     }
     const historyBreaks = breaksNow();
-    const end = historyEndAtSteps(named, conv.items, kept, currentHead);
-    const history = named.slice(0, end);
-    /** The recorded first steps of a stretch still going, as the transcript has them. */
-    const steps = named.slice(end);
-    const remap = new Map<number, number>();
-    kept.forEach((oldPos, newPos) => remap.set(oldPos, steps.length + newPos));
-    // Live position bookkeeping follows the items that stayed; a block whose item went to the
-    // history simply starts a fresh card if more of it streams.
+    const { history, items } = splitAtSteps(named, conv.items, kept, currentHead);
+    const at = new Map(items.map((it, i) => [it.id, i]));
+    const nowAt = (pos: number) => at.get(conv.items[pos]?.id);
+    // Live position bookkeeping follows the items that stayed; a block whose item is recorded
+    // simply starts a fresh card if more of it streams. A recorded step that stays live still
+    // takes its result.
+    const stays = new Set(kept);
     for (const [index, pos] of [...openBlocksByIndex]) {
-      const next = remap.get(pos);
+      const next = stays.has(pos) ? nowAt(pos) : undefined;
       if (next === undefined) openBlocksByIndex.delete(index); else openBlocksByIndex.set(index, next);
     }
-    // A step that stays live still takes its result; its block is written, so nothing streams into it.
-    const at = new Map(steps.map((it, i) => [it.id, i]));
-    conv.items.forEach((it, i) => { const now = at.get(it.id); if (now !== undefined) remap.set(i, now); });
     for (const [toolId, pos] of [...toolCardPos]) {
-      const next = remap.get(pos);
+      const next = nowAt(pos);
       if (next === undefined) toolCardPos.delete(toolId); else toolCardPos.set(toolId, next);
     }
-    const items = [...steps, ...kept.map((i) => conv.items[i])];
     applyAndNotify(() => { conv = { ...conv, history, items, historyMore, historyBreaks }; });
   }
 

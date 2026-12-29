@@ -15,6 +15,7 @@
  *   split   the same with `dreamcontext` steps (their own card), but the answer was read after the first ten steps and he reads below them
  *   edge    as split, but step 10, where the answer ends, is on screen
  *   ended   as edge, but the turn is over when he opens its steps (ordinary chat: the Super puts them away)
+ *   strip   as edge, on the phone's Super while a picture floats on the Mac's stage: its strip is the first live row
  * After the landing: the read line has not moved in any frame, "Latest" still goes to the end, and
  * the history is there above.
  */
@@ -34,7 +35,7 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CLI = process.env.DC_CLI || join(REPO, 'dist', 'index.js');
 const OUT = resolve(process.argv[2] || join(REPO, 'tmp', 'verify', 'late-history-place'));
 const CASES = (process.env.ONLY || 'super-1440,super-390,chat-1440,chat-390').split(',');
-const MODES = (process.env.MODES || 'stale,fresh,steps,split,edge,ended').split(',');
+const MODES = (process.env.MODES || 'stale,fresh,steps,split,edge,ended,strip').split(',');
 const root = join(realpathSync(tmpdir()), `dc-late-place-${process.pid}`);
 const HOME = join(root, 'home');
 const VAULT = 'acme';
@@ -90,10 +91,12 @@ function seed(id, title) {
   writeFileSync(join(dir, `${id}.jsonl`), `${rows.join('\n')}\n`);
 }
 
-const setSuper = (session) => writeFileSync(join(PROJ, '_dream_context', 'state', '.super-agent.json'), JSON.stringify({ v: 1, session, enabled: true, containers: [], groups: [], view: { mode: 'float' }, children: {}, queue: [], notes: {}, away: { since: null, events: 0 }, dismissed: [], pool: [], ownerBatches: [], team: [] }));
+const setSuper = (session, containers = []) => writeFileSync(join(PROJ, '_dream_context', 'state', '.super-agent.json'), JSON.stringify({ v: 1, session, enabled: true, containers, groups: [], view: { mode: 'float' }, children: {}, queue: [], notes: {}, away: { since: null, events: 0 }, dismissed: [], pool: [], ownerBatches: [], team: [] }));
 
 /** The answer is read while the steps run: it holds only the first of them. */
-const PART = ['split', 'edge', 'ended'];
+const PART = ['split', 'edge', 'ended', 'strip'];
+/** The Super puts a finished turn's steps away; only its phone is told of the Mac's stage. */
+const fits = (name, mode) => (mode === 'ended' ? name.startsWith('chat') : mode === 'strip' ? name === 'super-390' : true);
 
 /** Holds every history answer of `id` until `release()`. */
 async function hold(ctx, id, mode) {
@@ -153,9 +156,9 @@ async function openPast(p, title) {
 const post = async (base, path, body = {}) => (await fetch(`${base}${path}`, { method: 'POST', headers: { 'X-Dreamcontext-Vault': VAULT, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
 const sockets = [];
 /** The signed-in phone (Mac mode's loopback stand-in): the Super's row, or a chat open on the Mac. */
-async function openOnPhone(p, base, who, id) {
-  if (who !== 'super') {
-    const ws = new WebSocket(`${base.replace('http', 'ws')}/api/agent/chat?vault=${VAULT}&bypass=0&resume=${id}`);
+async function openOnPhone(p, base, who, id, mode) {
+  if (who !== 'super' || mode === 'strip') {
+    const ws = new WebSocket(`${base.replace('http', 'ws')}/api/agent/chat?vault=${VAULT}&bypass=0&resume=${id}${who === 'super' ? '&mode=super' : ''}`);
     ws.on('error', () => {}); sockets.push(ws);
     await new Promise((done) => { ws.on('open', done); ws.on('close', done); });
   }
@@ -180,9 +183,10 @@ async function run(browser, base, name, mode, id, title, again = false) {
   const st = await hold(c, id, mode);
   const p = await c.newPage();
   const crashes = []; p.on('pageerror', (e) => crashes.push(String(e).slice(0, 200)));
+  let strip = false; p.on('websocket', (ws) => ws.on('framereceived', (m) => { strip ||= String(m.payload).includes('"stage_media"'); }));
   const shot = (s) => p.screenshot({ path: join(OUT, `${tag}-${s}.png`) });
   try {
-    if (phone) await openOnPhone(p, base, who, id);
+    if (phone) await openOnPhone(p, base, who, id, mode);
     else {
       await p.goto(`${base}/?vault=${VAULT}`, { waitUntil: 'domcontentloaded' });
       await p.waitForTimeout(1500);
@@ -237,6 +241,7 @@ async function run(browser, base, name, mode, id, title, again = false) {
     const worst = Math.max(...off);
     console.log(`  » ${tag}: "${words}" at ${was} px, then ${seen.at(-1)} px; worst frame off by ${worst} px; ${JSON.stringify(before)} → ${JSON.stringify(after)}`);
     ok(`${tag}: the history landed`, landed, JSON.stringify(after));
+    if (mode === 'strip') ok(`${tag}: the Mac told of its picture`, strip);
     if (part) ok(`${tag}: the answer held only the first steps`, st.steps >= 10 && st.steps < LINES, st.steps);
     if (steps) ok(`${tag}: it is still one line, its rows the same elements`, await p.evaluate(() => window.__row.isConnected && window.__sc().querySelectorAll('.super-steps-rows').length === 1 && window.__sc().querySelectorAll('[data-testid="super-steps"]').length === 1));
     if (steps) ok(`${tag}: the steps line stays open`, await p.evaluate(() => !!window.__sc().querySelector('.super-steps-rows')));
@@ -259,7 +264,7 @@ let srv = null; let browser = null;
 try {
   setup();
   // Every run has its own conversation: one run's answer is not another's past.
-  const runs = CASES.flatMap((name) => MODES.filter((mode) => mode !== 'ended' || name.startsWith('chat')).map((mode) => ({ name, mode, id: randomUUID(), title: `Past chat ${name} ${mode}` })));
+  const runs = CASES.flatMap((name) => MODES.filter((mode) => fits(name, mode)).map((mode) => ({ name, mode, id: randomUUID(), title: `Past chat ${name} ${mode}` })));
   for (const r of runs) seed(r.id, r.title);
   setSuper(runs.find((r) => r.name.startsWith('super'))?.id ?? randomUUID());
   const port = await freePort();
@@ -278,7 +283,7 @@ try {
   // The Super is one conversation at a time, so its runs follow each other; ordinary chats run beside them.
   const lanes = (width) => {
     const mine = runs.filter((r) => r.name.endsWith(width));
-    const supers = async () => { for (const r of mine.filter((x) => x.name.startsWith('super'))) { setSuper(r.id); await run(browser, base, r.name, r.mode, r.id, r.title); } };
+    const supers = async () => { for (const r of mine.filter((x) => x.name.startsWith('super'))) { setSuper(r.id, r.mode === 'strip' ? [{ id: 'k-1', kind: 'image', ref: 'pics/a.png', shape: 'square', place: 'float' }] : []); await run(browser, base, r.name, r.mode, r.id, r.title); } };
     const chats = async () => { for (const r of mine.filter((x) => !x.name.startsWith('super'))) await run(browser, base, r.name, r.mode, r.id, r.title); };
     return Promise.all([supers(), chats()]);
   };
