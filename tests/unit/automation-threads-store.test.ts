@@ -113,10 +113,19 @@ describe('append and read', () => {
     expect(readThreadRun(contextRoot, 'digest', RUN).map((e) => e.text)).toEqual(['one', 'two']);
   });
 
-  it('caps text and strips NULs — this string lands in a synced file', () => {
-    const e = post(`${'x'.repeat(THREAD_TEXT_MAX_CHARS + 500)}\0\0`);
-    expect(e.text).toHaveLength(THREAD_TEXT_MAX_CHARS);
+  it('refuses a text over the ceiling, never cuts it, and strips NULs — this string lands in a synced file', () => {
+    expect(() => post('x'.repeat(THREAD_TEXT_MAX_CHARS + 1))).toThrow(/Nothing was saved/);
+    const e = post(`${'x'.repeat(5000)}\0\0`);
+    expect(e.text).toHaveLength(5000);
     expect(e.text).not.toContain('\0');
+  });
+
+  it('keeps the owner\'s own words whole: a 20 minute voice note is no summary', () => {
+    const words = 'şöyle "bir" cümle\n'.repeat(1200);
+    const e = appendThreadEntry(contextRoot, 'digest', { runId: RUN, kind: 'user', text: words, via: 'dashboard' });
+    expect(words.length).toBeGreaterThan(20_000);
+    expect(e.text).toBe(words);
+    expect(readThread(contextRoot, 'digest').at(-1)?.text).toBe(words);
   });
 
   it('refuses a file path outside the brain, and writes NOTHING', () => {
@@ -542,9 +551,9 @@ describe('posts — a second base folder in the same format (C1)', () => {
     expect(readThread(contextRoot, 'digest')).toEqual([]);
   });
 
-  it('refuses a body over 2000 characters with the long-report line, a long title, an unsafe author, no title', async () => {
+  it('refuses a body over the ceiling, a long title, an unsafe author, no title', async () => {
     const { appendPostEntry } = await import('../../src/lib/automations/threads.js');
-    expect(() => appendPostEntry(contextRoot, '_super', { title: 'T', text: 'x'.repeat(2001), home })).toThrow('Long report: attach it with --file');
+    expect(() => appendPostEntry(contextRoot, '_super', { title: 'T', text: 'x'.repeat(THREAD_TEXT_MAX_CHARS + 1), home })).toThrow(/attach the long part with --file/);
     expect(() => appendPostEntry(contextRoot, '_super', { title: 'x'.repeat(141), text: 'b', home })).toThrow(/at most 140/);
     expect(() => appendPostEntry(contextRoot, '../evil', { title: 'T', text: 'b', home })).toThrow(/Invalid post author/);
     expect(() => appendPostEntry(contextRoot, 'Bad_Slug', { title: 'T', text: 'b', home })).toThrow(/Invalid post author/);

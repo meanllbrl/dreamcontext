@@ -155,3 +155,34 @@ export function anchorOwnerCards(drawn: readonly ChatItem[], cards: readonly Sup
 export function unplacedWaitingCards(timed: PlacedByTime, placed: ReadonlySet<string>): SuperQueueItem[] {
   return timed.items.filter((q) => !!q.card && tailHolds(q) && !placed.has(q.id) && !timed.questions.has(q.id) && !timed.members.has(q.id));
 }
+
+/** The first conversation entry left out below the mounted rows (chatEntities `nextRowsEnd`). */
+export interface RowsCutAt {
+  /** When it happened; Infinity when nothing left out has a time. */
+  ts: number;
+  /** The turn on screen goes on below the cut (that entry is not a user item). */
+  turnGoesOn: boolean;
+}
+
+export function rowsCutAt(leftOut: readonly ChatItem[]): RowsCutAt {
+  const dated = leftOut.find((it) => itemTime(it) > 0);
+  return { ts: dated ? itemTime(dated) : Number.POSITIVE_INFINITY, turnGoesOn: leftOut.length > 0 && leftOut[0].kind !== 'user' };
+}
+
+/**
+ * The cards whose place is below the cut. By time alone `anchorOwnerCards` would pile them under
+ * the last mounted row, before messages they came after. `turnEnd` as there: a question goes after
+ * its turn, so one asked in a turn that goes on below the cut belongs below it too.
+ */
+export function cardsPastCut(drawn: readonly ChatItem[], cards: readonly SuperQueueItem[], turnEnd: ReadonlySet<string>, cut: RowsCutAt): SuperQueueItem[] {
+  let turnFrom = Number.POSITIVE_INFINITY;
+  if (cut.turnGoesOn) {
+    for (let i = drawn.length - 1; i >= 0; i -= 1) {
+      const t = itemTime(drawn[i]);
+      if (t > 0) turnFrom = t;
+      if (drawn[i].kind === 'user') break;
+    }
+  }
+  return cards.filter((q) => q.createdAt >= cut.ts || (turnEnd.has(q.id) && q.createdAt >= turnFrom))
+    .sort((a, b) => a.createdAt - b.createdAt);
+}

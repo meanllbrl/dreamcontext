@@ -228,6 +228,17 @@ export const BARE_WAIT_MS = 5000;
  *  its top sits from the view's top. The list's rows are the children of its first child (the
  *  stream's inner column). Null for an empty list. */
 export interface RowAnchor { row: Element; offset: number }
+/** Inside a message that starts above the view and holds a drawing: the part of it at the view's
+ *  top, so the drawing above his line may grow and the line stays. */
+function partOf(row: Element, top: number): RowAnchor | null {
+  if (row.getBoundingClientRect().top >= top) return null;
+  for (const part of Array.from(row.querySelectorAll?.('[data-hold-part]') ?? [])) {
+    const r = part.getBoundingClientRect();
+    if (r.bottom > top) return { row: part, offset: r.top - top };
+  }
+  return null;
+}
+
 export function captureRowAnchor(el: HTMLElement, rows: ArrayLike<Element> | undefined = el.firstElementChild?.children): RowAnchor | null {
   if (!rows || rows.length === 0) return null;
   const top = el.getBoundingClientRect().top;
@@ -239,7 +250,7 @@ export function captureRowAnchor(el: HTMLElement, rows: ArrayLike<Element> | und
     if (first && r.top >= top + el.clientHeight) return first;
     const at = { row, offset: r.top - top };
     // A message in view before a divider above it: the day and "New" lines come and go.
-    if ((row as HTMLElement).dataset?.itemId) return at;
+    if ((row as HTMLElement).dataset?.itemId) return partOf(row, top) ?? at;
     first ??= at;
   }
   return first;

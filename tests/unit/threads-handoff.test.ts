@@ -12,16 +12,16 @@ vi.hoisted(() => {
   process.env.HOME = mkdtempSync(`${tmpdir()}/threads-handoff-home-`);
 });
 
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { resetSuperIndex, SUPER_STATE_REL } from '../../src/lib/super/store.js';
+import { resetSuperIndex, sanitizeSuperState, SUPER_STATE_REL } from '../../src/lib/super/store.js';
 import { _resetSuperInbox } from '../../src/lib/super/inbox.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
 import { createAgent } from '../../src/lib/agents/store.js';
 import { buildThreadsFeed } from '../../src/lib/threads/feed.js';
 import {
-  GLOBAL_HOME_REFUSAL, LONG_REPORT, _resetHandoffEvents, authorOfSuper, cleanIntent, globalVaultFor, inGlobalHome, listThreadTargets, planTarget, sayToThread, threadPostVerb, threadReplyVerb,
+  GLOBAL_HOME_REFUSAL, _resetHandoffEvents, authorOfSuper, cleanIntent, globalVaultFor, inGlobalHome, listThreadTargets, planTarget, sayToThread, threadPostVerb, threadReplyVerb,
 } from '../../src/lib/threads/handoff.js';
 
 const HOME = homedir();
@@ -68,13 +68,14 @@ describe('authors and the Global team home', () => {
     expect(reply).toMatchObject({ ok: false, status: 403, message: GLOBAL_HOME_REFUSAL });
   });
 
-  it('a post needs a title, and a body over 2000 characters is refused with the long-report line', async () => {
+  it('a post needs a title and a known kind', async () => {
     const root = vault('orchard', true);
     register('orchard');
     const c = { who: { vault: 'orchard', contextRoot: root }, superId: 'main' as const, state: emptySuperState() };
     expect(await threadPostVerb(c, {})).toMatchObject({ ok: false, status: 400 });
-    expect(await threadPostVerb(c, { title: 'Report', body: 'x'.repeat(2001) })).toMatchObject({ ok: false, status: 400, message: LONG_REPORT });
     expect(await threadPostVerb(c, { title: 'Report', kind: 'gossip' })).toMatchObject({ ok: false, status: 400 });
+    // An older agent's retired kind is published as an ordinary post, never refused.
+    expect(await threadPostVerb(c, { title: 'Raise the price?', kind: 'needs-yes' })).toMatchObject({ ok: true });
   });
 
   it('a post is written into the caller\'s own vault and answers its ref', async () => {
@@ -188,6 +189,46 @@ describe('say refusals before any write', () => {
     if (!post.ok) throw new Error(post.message);
     const out = await sayToThread({ ref: String(post.result.ref), text: 'hi', via: 'phone', phone: { exposed: [] } });
     expect(out).toMatchObject({ ok: false, status: 403, error: 'phone_unavailable' });
+  });
+
+  it('a long voice note goes whole: kept under the post, and handed to the agent with every word', async () => {
+    const root = vault('orchard', true);
+    register('orchard');
+    const c = { who: { vault: 'orchard', contextRoot: root }, superId: 'main' as const, state: emptySuperState() };
+    const post = await threadPostVerb(c, { title: 'A plan' });
+    if (!post.ok) throw new Error(post.message);
+    const words = Array.from({ length: 700 }, (_, i) => `Cümle ${i}: uzun bir ses kaydı.`).join(' ');
+    expect(words.length).toBeGreaterThan(20_000);
+    const out = await sayToThread({ ref: String(post.result.ref), text: words, via: 'phone', phone: { exposed: ['orchard'] } });
+    if (!out.ok) throw new Error(out.message);
+    expect(buildThreadsFeed().posts[0]!.said.map((s) => s.text)).toEqual([words]);
+    // Read back from disk, as after a restart: the job still carries his words.
+    const raw = JSON.parse(readFileSync(join(root, SUPER_STATE_REL), 'utf-8')) as { queue: unknown[] };
+    expect(raw.queue.length).toBeGreaterThan(0);
+    const job = sanitizeSuperState(raw).queue.find((q) => q.kind === 'thread-job');
+    expect(job?.owner?.own).toBe(words);
+  });
+
+  it('a later message hands the thread over: the long note he left earlier still arrives with every word', async () => {
+    const root = vault('orchard', true);
+    register('orchard');
+    const c = { who: { vault: 'orchard', contextRoot: root }, superId: 'main' as const, state: emptySuperState() };
+    const post = await threadPostVerb(c, { title: 'A plan' });
+    if (!post.ok) throw new Error(post.message);
+    const words = Array.from({ length: 700 }, (_, i) => `Cümle ${i}: uzun bir ses kaydı.`).join(' ');
+    const say = async (text: string) => {
+      const out = await sayToThread({ ref: String(post.result.ref), text, via: 'phone', phone: { exposed: ['orchard'] } });
+      if (!out.ok) throw new Error(out.message);
+    };
+    await say(words);
+    await say('bunu yap');
+    const raw = JSON.parse(readFileSync(join(root, SUPER_STATE_REL), 'utf-8')) as { queue: unknown[] };
+    const later = sanitizeSuperState(raw).queue.filter((q) => q.kind === 'thread-job').find((q) => q.owner?.own === 'bunu yap');
+    expect(later?.text).toContain(words);
+    // Finished, it keeps neither the quote nor the long words: the record stays small.
+    const closed = sanitizeSuperState({ ...raw, queue: (raw.queue as object[]).map((q) => ({ ...q, state: 'done' })) }).queue.filter((q) => q.kind === 'thread-job');
+    expect(closed).toHaveLength(2);
+    expect(JSON.stringify(closed).length).toBeLessThan(4_000);
   });
 
   it('bad mentions are refused', async () => {

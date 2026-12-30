@@ -765,9 +765,9 @@ export function SignInBanner({ canSignInInApp, command, accountId, onSignIn, onR
 }
 
 /**
- * Hands-free: this chat is a Super Agent child of a handed-over project (the server closed this
+ * This chat is a job the project's main agent or a member gave out (the server closed this
  * socket 4403, or joined it as a watch-only mirror). A remote screen only watches it; writing to
- * it and answering it go through the Super Agent. No "Buraya al": that would reopen into 4403.
+ * it and answering it go through the agent that gave it. No "Buraya al": that would reopen into 4403.
  */
 export function HandedOverBanner() {
   const { t } = useI18n();

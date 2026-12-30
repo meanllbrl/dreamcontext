@@ -1,3 +1,5 @@
+import { unitWithPart } from '../../../lib/labValueFormat';
+
 /**
  * What a small tile can say about a task without opening it (owner 2026-10-20: "kart küçük olsa
  * bile kartlar gösterilmeli"): how far its acceptance criteria are, how many are open, and the
@@ -97,6 +99,7 @@ interface InsightDetailLike {
     series?: readonly { points: readonly { t: string; v: number }[] }[];
     funnel?: { set?: { funnels?: readonly { id: string; steps: readonly { users: number; measured?: boolean }[] }[] } };
   } | null;
+  headline?: { part: string | null; points: readonly { t: string; v: number }[] };
 }
 
 /** Steps squeezed to at most `MAX_LANE` bars; each bar is the LOWEST of its run, so a drop never vanishes. */
@@ -117,12 +120,12 @@ function laneOf(users: readonly number[]): number[] {
 export function insightTile(detail: InsightDetailLike | null | undefined, stale: boolean | null | undefined = false): InsightTileView | null {
   if (!detail) return null;
   const cache = detail.cache;
-  const unit = cache?.unit ?? detail.insight.unit ?? null;
+  const unit = unitWithPart(cache?.unit ?? detail.insight.unit, detail.insight.render === 'funnel' ? null : detail.headline?.part) || null;
   const fresh: InsightFresh = cache?.error ? 'failed'
     : !Number.isFinite(cache?.fetchedAt ? Date.parse(cache.fetchedAt) : NaN) ? 'never'
       : stale ? 'stale' : 'fresh';
   const base: Omit<InsightTileView, 'shape' | 'value'> = { fresh, unit, delta: null, points: [], top: null, last: null, lane: [] };
-  const series = cache?.series?.[0]?.points ?? [];
+  const series = (detail.insight.render === 'funnel' ? null : detail.headline?.points) ?? cache?.series?.[0]?.points ?? [];
 
   if (detail.insight.render === 'funnel') {
     // The first funnel of the set (what the engine's own headline reads); `set.primary` names a metric.

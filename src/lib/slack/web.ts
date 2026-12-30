@@ -261,7 +261,7 @@ export class SlackWeb {
   }
 
   /** A user's name, workspace and whether they are a bot. */
-  async userInfo(botToken: string, user: string): Promise<SlackResult<{ user: { name?: string; real_name?: string; team_id?: string; is_bot?: boolean; profile?: { display_name?: string; real_name?: string } } }>> {
+  async userInfo(botToken: string, user: string): Promise<SlackResult<{ user: { name?: string; real_name?: string; team_id?: string; is_bot?: boolean; is_restricted?: boolean; is_ultra_restricted?: boolean; is_stranger?: boolean; deleted?: boolean; profile?: { display_name?: string; real_name?: string } } }>> {
     return this.call('users.info', botToken, { user });
   }
 
@@ -296,6 +296,14 @@ export class SlackWeb {
       if (!cursor) return { ok: true, messages: out };
     }
     return { ok: false, error: 'too_long' };
+  }
+
+  /** A channel's newest page (thread parents only, each with its `latest_reply`); `whole` = the
+   *  channel holds nothing older. */
+  async recent(botToken: string, channel: string): Promise<SlackResult<{ messages: SlackMessageLike[]; whole: boolean }>> {
+    const r = await this.call<{ messages?: SlackMessageLike[]; response_metadata?: { next_cursor?: string } }>('conversations.history', botToken, { channel, limit: 200 });
+    if (!r.ok) return r;
+    return { ok: true, messages: r.messages ?? [], whole: !r.response_metadata?.next_cursor };
   }
 
   /** A channel's messages in (`oldest`, `latest`] (thread parents only), oldest first. */

@@ -79,6 +79,7 @@ export interface ChatSurfaceActions {
 function ChatPaneHostInner({
   session, actions, modelConfig, model, effort, mode, automation, permissionMode, canSignInInApp,
   signInCommand, bare, agentBound, idlePlaceholder, emptyHero, superMember, readOnly, aboveComposer, endSlot, feed, sendVia, quietResume, idleBypass,
+  panel = 'own', panelDock = null, onHasPanel,
 }: {
   session: ChatSession;
   actions: ChatSurfaceActions;
@@ -120,6 +121,11 @@ function ChatPaneHostInner({
   /** An agent's past sessions above the conversation (the AI Team stage). Its identity changes
    *  only when the feed does (the stage entry's snapshot), so the memo boundary holds. */
   feed?: ChatFeed;
+  /** Side by side the window has ONE right panel (`panelOwner`): 'shared' = this chat's, drawn in
+   *  `panelDock`; 'none' = another chat's is up. */
+  panel?: 'own' | 'shared' | 'none';
+  panelDock?: HTMLElement | null;
+  onHasPanel?: (sid: string, has: boolean) => void;
 }) {
   const { t } = useI18n();
   const onModelChange = useCallback((id: string) => actions.changeModel(session.id, id), [actions, session]);
@@ -223,7 +229,7 @@ function ChatPaneHostInner({
   const pane = runMember ? <MemberRunFeedPane member={runMember} {...paneProps} /> : <ChatPane {...paneProps} />;
   // A normal chat's right panel (what its agent presented, its live browser). Always the same
   // wrapper, so turning it on or off never remounts the pane.
-  return <ChatSidePanel session={session} enabled={mode !== 'super' && !bare && !readOnly}>{pane}</ChatSidePanel>;
+  return <ChatSidePanel session={session} enabled={mode !== 'super' && !bare && !readOnly} place={panel} dock={panelDock} onHasPanel={onHasPanel}>{pane}</ChatSidePanel>;
 }
 
 /** The pane with its member's routine runs as its feed. A session's member never changes, so

@@ -70,6 +70,12 @@ describe('install.sh syntax', () => {
   });
 });
 
+describe('install.sh desktop app step', () => {
+  it('asks the CLI to keep a newer app that is already installed', () => {
+    expect(readFileSync(INSTALL_SH, 'utf-8')).toMatch(/^ *DREAMCONTEXT_APP_KEEP_NEWER=1 dreamcontext app install \|\|/m);
+  });
+});
+
 describe('install.sh security rules', () => {
   let content: string;
 

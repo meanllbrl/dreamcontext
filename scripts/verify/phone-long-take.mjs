@@ -158,16 +158,16 @@ try {
     await sleep(800);
     const len = await page.locator('.pg-voice-len').textContent({ timeout: 2000 }).catch(() => '');
     const text = await page.locator('[data-testid="pg-voice-text"]').textContent({ timeout: 2000 }).catch(() => '');
-    const src = await page.locator('.pg-voice-bubble audio').getAttribute('src', { timeout: 2000 }).catch(() => '');
+    // The audio plays through the app's one shared element: tap the middle of the wave, then play.
+    const wave = page.locator('[data-testid="pg-voice-wave"]');
+    const asked = page.waitForRequest((r) => /\/voice\/take\/.*\/audio/.test(r.url()), { timeout: 10_000 }).then((r) => r.url(), () => '');
+    await wave.click({ timeout: 2000 }).catch(() => {});
+    await page.locator('.pg-voice-play').click({ timeout: 2000 }).catch(() => {});
+    const src = await asked;
     check(`${theme}: the bubble plays the Mac's file at its full length, the words under it`, len === '20:00' && /Bölüm 1/.test(text ?? '') && /\/api\/agent\/voice\/take\/vt_[0-9a-f]{32}\/audio/.test(src ?? ''), `${len} · ${src}`);
-    const played = await page.evaluate(async () => {
-      const a = document.querySelector('.pg-voice-bubble audio');
-      if (!a) return -1;
-      a.currentTime = 600;
-      await new Promise((r) => { a.addEventListener('seeked', r, { once: true }); setTimeout(r, 5000); });
-      return Math.round(a.duration);
-    });
-    check(`${theme}: the audio loads from the Mac and seeks to minute 10`, played === 1200, `duration ${played}s`);
+    const playing = await page.locator('[data-testid="pg-voice-bubble"][data-state="playing"]').waitFor({ timeout: 8000 }).then(() => true, () => false);
+    const at = Number(await wave.getAttribute('aria-valuenow').catch(() => -1));
+    check(`${theme}: the audio loads from the Mac and plays from minute 10`, playing && Math.abs(at - 600) < 30, `at ${at}s`);
     await shot(page, `bubble ${theme}`);
   }
 } catch (err) {

@@ -3,7 +3,7 @@
  * the dashboard can share them. The file sets behind each kind live in `change-stamps.ts`; which
  * kinds each GET endpoint reads lives in `endpoint-kinds.ts`.
  */
-export const VAULT_KINDS = ['tasks', 'knowledge', 'whiteboards', 'studio', 'automations', 'apps', 'super', 'vault', 'live'] as const;
+export const VAULT_KINDS = ['tasks', 'knowledge', 'whiteboards', 'studio', 'automations', 'apps', 'super', 'vault', 'live', 'inbox'] as const;
 export type VaultKind = (typeof VAULT_KINDS)[number];
 export const GLOBAL_KINDS = ['vaults', 'agents', 'automations', 'threads', 'supers', 'connections', 'live', 'widgets', 'runs'] as const;
 export type GlobalKind = (typeof GLOBAL_KINDS)[number];

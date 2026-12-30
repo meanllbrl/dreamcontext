@@ -1,3 +1,4 @@
+import { markServerProcess } from '../lib/git-sync/sync-run.js';
 import { handleChangesGet } from './routes/changes.js';
 import { startTranscriptIndex } from './transcript-index.js';
 import { handleAgentModelCatalog, handleAgentTools } from './routes/agent-tools.js';
@@ -24,12 +25,14 @@ import { handleProjectLogo } from './routes/project-logo.js';
 import { carriesCloudflareHeaders, isPhoneSocket, macExposedVaults, markPhoneSocket } from './phone-origin.js';
 import { checkNetworkAuth, generateNetworkToken } from './network-auth.js';
 import { remoteAccessEnabled } from './remote-access.js';
-import { isDesktop } from './desktop.js';
+import { isAppServer, isDesktop } from './desktop.js';
 import { wireSuperWake } from './headless-super.js';
 import { isLoopback } from './routes/agent-spawn-shared.js';
 import { assistantContextRoot, assistantExists, isAssistantVault } from '../lib/assistant/home.js';
 import { globalTeamContextRoot, isGlobalTeamVault } from '../lib/global-team/home.js';
 import { globalHomeIsReady, globalTeamRequestRefusal, handleGlobalTeamOpen } from './routes/global-team.js';
+import { listThreadTargets } from '../lib/threads/handoff.js';
+import { resumeWaitingReplies } from './automation-job.js';
 import { armThreadsSinks, handleThreadsChannels, handleThreadsDetail, handleThreadsFeed, handleThreadsRead, handleThreadsSay, handleThreadsTargets, handleThreadsUnread } from './routes/threads.js';
 import { declineAllProposals } from '../lib/assistant/proposals.js';
 import {
@@ -50,7 +53,7 @@ import { startSuperSchedule } from './super-schedule.js';
 import { startResumeWaker } from './resume-waker.js';
 import { parkedSince } from './chat-park.js';
 import { armSuperOutbox } from '../lib/super/outbox.js';
-import { handleWindowCommand } from './routes/window-control.js';
+import { handleWindowCommand, handleWindowHello } from './routes/window-control.js';
 import { handleChatPanelBrowser, handleChatPanelState, handlePanelVerb } from './routes/panel.js';
 import { handleBrowserImportImport, handleBrowserImportRemove, handleBrowserImportSites, handleBrowserImportSources, handleBrowserImportState } from './routes/browser-import.js';
 import { setWindowControlBase } from '../lib/window-control.js';
@@ -271,7 +274,7 @@ import {
   handleWhiteboardGuestUndo,
 } from './routes/whiteboards.js';
 import { handleChatHtmlKitGet } from './routes/chat-html-kit.js';
-import { handleDesignCover, handleDesignPage, handleDesignRev, handleDesignSpecimen, handleDesignState, handleDesignThemes, handleDesignSystemInit, handleDesignFlowCreate } from './routes/design.js';
+import { handleDesignChanges, handleDesignCover, handleDesignPage, handleDesignRev, handleDesignSeen, handleDesignSpecimen, handleDesignState, handleDesignThemes, handleDesignSystemInit, handleDesignFlowCreate } from './routes/design.js';
 import { handleStudioAsset, handleStudioBrief, handleStudioCurrent, handleStudioFile, handleStudioFolders, handleStudioLayer, handleStudioLibrary, handleStudioRender, handleStudioThumb, handleStudioVersionFile, handleStudioVersionPath } from './routes/studio.js';
 import {
   handleAgentCapabilities,
@@ -286,6 +289,7 @@ import {
   handleAgentGoalLive,
   handleAgentCouncilLive,
   attachAgentTerminal,
+  ptyPresent,
 } from './routes/agent-terminal.js';
 import { handleOnboardingAgents, handleOnboardingFix, handleOnboardingGithubProbe, handleOnboardingFixCancel, handleOnboardingReadiness } from './routes/onboarding.js';
 import { handleAgentStats, handleAgentStatsPrice } from './routes/agent-stats.js';
@@ -411,9 +415,11 @@ import { closeMcpClients } from '../lib/apps/mcp-bridge.js';
 import { readLauncherTheme } from './routes/launcher.js';
 import { startParentDeathWatch, startVersionDriftWatch, startUpgradeReadyWatch, registerShutdownHandler, killTrackedChildren, publishDesktopServer } from './lifecycle.js';
 import { startOrphanSweep } from './orphan-sweep.js';
+import { handleEarlierCopy, handleEarlierCopyClose } from './routes/earlier-copy.js';
 import { sweepEnded } from '../lib/super/worktree-sweep.js';
 import { superWorktreeRoot } from '../lib/super/store.js';
 import { startTaskJobLoop } from './task-job-loop.js';
+import { startSchedulerWatch } from './scheduler-watch.js';
 import { startClaudeUpdateJob } from './claude-update-job.js';
 import { readyVersionOnDisk, startSelfUpdateJob } from './self-update-job.js';
 import { startCodexEnsureJob } from './codex-ensure-job.js';
@@ -764,6 +770,7 @@ export function buildRouter(): Router {
   router.post('/api/assistant/ui/:verb', handleAssistantUi);
   // A project chat's agent drives its own window (dreamcontext window …); token-gated per chat.
   router.post('/api/window/:verb', handleWindowCommand);
+  router.get('/api/window/hello', handleWindowHello);
   // A normal chat's right panel (dreamcontext present): token-gated per chat; the window's doors.
   router.post('/api/panel/v/:verb', handlePanelVerb);
   router.get('/api/chat-panel/state', handleChatPanelState);
@@ -940,6 +947,9 @@ export function buildRouter(): Router {
   // Every chat child running in this process (names, never paths): the phone drawer's
   // "Mac'te açık" section. Gated by isAgentRequest like its neighbours.
   router.get('/api/agent/live-chats', handleAgentLiveChats);
+  // Why a chat waits after a server died hard, and the owner's one button for it.
+  router.get('/api/agent/earlier-copy', handleEarlierCopy);
+  router.post('/api/agent/earlier-copy/close', handleEarlierCopyClose);
   router.get('/api/agent/chat-of', handleAgentChatOf);
   // The request project's own logo, for the phone's Super rows (`<img>`, `?vault=`).
   router.get('/api/project-logo', handleProjectLogo);
@@ -1356,6 +1366,8 @@ export function buildRouter(): Router {
   router.get('/api/design/cover/:slug/:card', handleDesignCover);
   router.get('/api/design/specimen/:master', handleDesignSpecimen);
   router.get('/api/design/themes', handleDesignThemes);
+  router.get('/api/design/changes/:flow', handleDesignChanges);
+  router.post('/api/design/seen', handleDesignSeen);
   router.post('/api/design/system', handleDesignSystemInit);
   router.post('/api/design/flows', handleDesignFlowCreate);
   // Studio (plan studio-video C7, C9): the Library, one asset, its files, render, layers, briefs (no generation of its own: Claude makes it in chat).
@@ -1828,6 +1840,9 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
   const router = buildRouter();
   const dashboardDir = getDashboardDir();
 
+  // Every window hangs on this process's event loop: no sync call here ever waits for the brain.
+  markServerProcess();
+
   // A crashed board materialize can leave `lab/.boards-staging-<pid>-*`
   // behind; remove those whose pid is dead (never waits on the board lock).
   if (contextRoot) {
@@ -1957,11 +1972,15 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
           });
           // App hosts (app-sabit-pwa): the desktop server on macOS. The widget service starts once the
           // first App host set is decided, so a widget App already on its permanent host opens no quick tunnel (W-ADDR).
-          if (isDesktop() && process.platform === 'darwin') {
+          // A second server of this Mac (an agent's `dashboard`) leaves all of it to the app, and the
+          // app's timed jobs, wakes and bots too (every `isAppServer()` below).
+          if (!isAppServer()) {
+            if (isDesktop()) console.log('  [app] the phone, timed jobs, Telegram and Slack are left to the app: this server was not started by it');
+          } else if (process.platform === 'darwin') {
             void bootAppHosts(dashboardDir)
               .catch((err) => console.warn(`[app-hosts] boot failed: ${(err as Error).message}`))
               .finally(startWidgets);
-          } else if (isDesktop()) startWidgets();
+          } else startWidgets();
           // A team pull of app data this Mac left half done is finished first (K5, under the brain lock).
           recoverAppPullsAtStart();
         }
@@ -1979,8 +1998,7 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
         // 1.5 s after its SIGTERM: anything left for after an await below (the Mac-mode stop
         // can take seconds) was skipped, and the children lived on under launchd, writing
         // beside the next server's resumed copy. A SIGKILL from the parent still skips this;
-        // `reapOrphanCopies` (orphan-chats.ts) ends such a leftover before its conversation
-        // is resumed.
+        // the resume of its conversation then waits for such a leftover (orphan-chats.ts).
         killTrackedChildren();
         // The recall worker goes too (its `disconnect` and the shell's group signal back this up).
         shutdownRecallWorker();
@@ -2058,13 +2076,16 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
       pruneTakes();
       // The retired per-routine Telegram channel's token files: deleted once, here.
       try { removeLegacyTelegramFiles(); } catch { /* best-effort */ }
-      // The Telegram hub: one poll per bound bot. Desktop only; never on a CLI server.
-      if (isDesktop()) void startTelegramHub().catch((err) => console.warn(`[telegram] hub failed to start: ${(err as Error).message}`));
+      // The Telegram hub (and Slack behind it): one poll per bound bot. The app's own server only.
+      if (isAppServer()) void startTelegramHub().catch((err) => console.warn(`[telegram] hub failed to start: ${(err as Error).message}`));
       // Task jobs: settle what died and start what is due, now and every minute (C1-3).
       startTaskJobLoop();
+      // A scheduler that died or was taken over is put back and told, never left silent. Only by the
+      // server the app started: two watches would repair twice and tell twice.
+      if (isAppServer()) startSchedulerWatch();
       // Mac mode lives in the desktop server: the CLI finds it through this hint, and a state
       // left `on` by a crashed server is repaired now (orphan tunnel, sleep, LPM, devices).
-      if (isDesktop() && process.platform === 'darwin') {
+      if (isAppServer() && process.platform === 'darwin') {
         const a = server.address();
         if (a && typeof a === 'object') writeMacServerHint(a.port);
         void macSession().recoverOnBoot().catch((err) => console.warn(`[handsfree-mac] boot recovery failed: ${(err as Error).message}`));
@@ -2082,6 +2103,8 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
       // A bridge Node's `--version` per candidate, asked now off the request thread (it was the
       // first tools poll's 300+ ms stall when the server's own Node is under the floor).
       void warmBridgeNodeProbes().catch(() => undefined);
+      // Who he can write to in Threads, read once now: the first post he opens finds the list ready.
+      setTimeout(() => { void listThreadTargets().catch(() => undefined); }, 5_000).unref();
       // Every registered project follows the CLI on disk, however that CLI got there.
       stopProjectCatchUp = startProjectCatchUpJob();
       // A project whose sleep does not come still reaches the team: a full brain sync once it is a
@@ -2099,9 +2122,9 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
     // kept out of the notch, and children the window restores get their re-adoption grace.
     // A parked child is not coming back on its own: it gets no re-adoption grace.
     // A stopped Super holding team mail is started by the server with no window (owner
-    // 2026-11-22): the desktop server only, the same server the Telegram wake runs in.
+    // 2026-11-22): the app's own server only, the same server the Telegram wake runs in.
     // Wired before the inbox boots, so team mail held from before a restart is woken by its first pump.
-    wireSuperWake({ wake: isDesktop() });
+    wireSuperWake({ wake: isAppServer() });
     // Recall's models, sharp and the warm recall data run in the recall worker, which exits when
     // idle (plan hafiza-sureci C6); the server's own recall memos go on one release clock (C5).
     setModelHost(recallWorkerHost, recallWorkerModelError);
@@ -2111,11 +2134,18 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
     startTranscriptIndex();
     // The panel browser's lazy door (super-sag-panel C3): up before any Super spawn writes its argv.
     void startPanelEndpoint().catch(() => { /* the Super then spawns without the panel attach */ });
-    void startSuperInbox(listVaults().map((v) => join(v.path, '_dream_context')), { parked: (sid) => parkedSince(sid) !== null })
+    // What he said under a run that was still waiting when the last server stopped goes on (the app's server;
+    // any other one only when the Agents channel feed is read).
+    if (isAppServer()) for (const v of listVaults()) { try { resumeWaitingReplies(join(v.path, '_dream_context')); } catch { /* the Agents page tries again */ } }
+    void startSuperInbox(listVaults().map((v) => join(v.path, '_dream_context')), { parked: (sid) => parkedSince(sid) !== null, repair: isAppServer() })
       .catch((err) => console.warn(`[super] boot failed: ${(err as Error).message}`))
-      // Queued super sends a relaunch must not lose (lib/super/outbox.ts).
       .then(() => {
-        armSuperOutbox(); armSuperSuccession();
+        armSuperSuccession();
+        // The rest is once per Mac: another server knows none of the app's live chats, so it would
+        // run their timed jobs again, drop their waiting messages and take their worktrees for unused.
+        if (!isAppServer()) return;
+        // Queued super sends a relaunch must not lose (lib/super/outbox.ts).
+        armSuperOutbox();
         // Leftovers clean themselves (auto-clean.ts): hourly, at once on low space, no button.
         startSuperAutoClean();
         // D14: one ended-child janitor round per vault at start (then hourly from the tidy clock),
@@ -2124,12 +2154,17 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
         void (async () => {
           for (const v of listVaults()) await sweepEnded({ root: superWorktreeRoot(), contextRoot: join(v.path, '_dream_context'), trigger: 'start' });
         })().catch((err) => console.warn(`[super] start-up worktree janitor failed: ${(err as Error).message}`));
-        // The Super automations' fires (super-rutin): the desktop server only, one deliverer per Mac.
-        if (isDesktop()) startSuperSchedule({ log: (l) => console.warn(l) });
+        // The Super automations' fires (super-rutin): one deliverer per Mac.
+        startSuperSchedule({ log: (l) => console.warn(l) });
         // Limit-stopped Super work goes on at its reset, after a restart too (resume-waker.ts).
-        if (isDesktop()) startResumeWaker({ log: (l) => console.warn(l) });
+        startResumeWaker({ log: (l) => console.warn(l) });
       })
-      .finally(() => server.listen(port, host, onListening));
+      .finally(() => {
+        // The terminal's native part loads now, before any request: the first page's capabilities
+        // check loaded it inside its answer and held every other request behind it.
+        if (isDesktop()) ptyPresent();
+        server.listen(port, host, onListening);
+      });
   });
 }
 

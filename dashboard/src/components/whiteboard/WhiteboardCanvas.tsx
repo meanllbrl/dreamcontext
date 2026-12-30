@@ -21,7 +21,7 @@ import { handleLinkOpen, installHyperlinkGuard } from './linkRouting';
 import { usePagePopup } from './PagePopup';
 import { reconcileRemoteScene, sceneSignature } from './sceneSync';
 import { isPictureOf, openViewCentre, type BoardPictures } from './boardPictures';
-import { readViewport } from './boardPlace';
+import { openingView, readViewport, type BoardOpenAt } from './boardPlace';
 import { installPictureLod } from './pictureLod';
 import { useBoardPictureLoader } from './useBoardPictureLoader';
 import { usePicturesLeaveWhole } from './usePicturesLeaveWhole';
@@ -116,6 +116,8 @@ export interface LibraryPill {
 export interface WhiteboardCanvasProps {
   /** The board this canvas shows: agent cards send it, and a drop's references name it. */
   boardSlug: string;
+  /** How the page opens this board (boardPlace.ts): the pictures it will show come down first. */
+  openAt?: BoardOpenAt;
   initialScene: WhiteboardScene;
   onApi?: (api: WhiteboardCanvasApi | null) => void;
   /** The board's pictures: the canvas fetches the ones it lacks (boardPictures.ts). */
@@ -199,7 +201,7 @@ const UI_OPTIONS = {
  * Lazy-loaded through `LazyWhiteboardCanvas`, which points Excalidraw at the self-hosted fonts
  * before this module (and the Excalidraw bundle) is imported.
  */
-export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictures, onSceneChange, onInternalLink, topRight, onSelection, workBox, memberMarks, commentsAsk, commentsDock, onCommentsPanel, commentsSuspended, onMemberMark, region, onRegion, quickBox, onEmpty, onOpenBoard, overlay, trackView, onLibraries, themeFrom = null }: WhiteboardCanvasProps) {
+export default function WhiteboardCanvas({ boardSlug, openAt = 'fit', initialScene, onApi, pictures, onSceneChange, onInternalLink, topRight, onSelection, workBox, memberMarks, commentsAsk, commentsDock, onCommentsPanel, commentsSuspended, onMemberMark, region, onRegion, quickBox, onEmpty, onOpenBoard, overlay, trackView, onLibraries, themeFrom = null }: WhiteboardCanvasProps) {
   const tx = useWbText();
   const theme = useDataTheme();
   const phone = useIsMobile();
@@ -455,7 +457,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
   useEffect(() => {
     if (!readyApi) return undefined;
     const off = leaveWhole.guard();
-    const saved = vault ? readViewport(vault, boardSlug) : null;
+    const saved = openingView(initial.data.elements, vault ? readViewport(vault, boardSlug) : null, window.innerWidth, window.innerHeight, openAt);
     loadPictures(initial.data.elements, openViewCentre(initial.data.elements, saved, window.innerWidth, window.innerHeight));
     return off;
   }, [readyApi]); // eslint-disable-line react-hooks/exhaustive-deps

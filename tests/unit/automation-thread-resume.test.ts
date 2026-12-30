@@ -145,7 +145,7 @@ describe('surface selects the preamble, and the two make opposite delivery promi
     expect(out.status).toBe('ok');
     const prompt = promptOf(calls[0]);
     expect(prompt).toContain('delivered');
-    expect(prompt).toContain('phone');
+    expect(prompt).toContain('back to the human on their phone');
     // The direct preamble must NOT tell a run to post — nothing is reading that thread.
     expect(prompt).not.toContain('automations post');
   });
@@ -163,7 +163,7 @@ describe('surface selects the preamble, and the two make opposite delivery promi
     expect(prompt).toContain('replied in its thread');
     // THE LOAD-BEARING HALF: it must not repeat the direct promise, because here it
     // is false — a run that answers without posting has answered nobody.
-    expect(prompt).not.toContain('phone');
+    expect(prompt).not.toContain('back to the human on their phone');
     expect(prompt).toContain('NOT published anywhere');
   });
 

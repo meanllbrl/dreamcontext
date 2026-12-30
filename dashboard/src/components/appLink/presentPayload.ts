@@ -1,5 +1,6 @@
 import type { PresentWindowPayload, PresentWindowSlide } from '../../lib/desktop';
 import { isValidAppLinkPath } from '../../lib/appLink';
+import { boardCardFields } from '../../lib/designShown';
 
 /**
  * A presentation window's payload from its URL (`?present=`), read defensively: a path must be a
@@ -15,6 +16,7 @@ export function readPresentPayload(raw: string): PresentWindowPayload | null {
         id: s.id, title: s.title, label: typeof s.label === 'string' ? s.label : s.title,
         ...(typeof s.path === 'string' && isValidAppLinkPath(s.path) ? { path: s.path } : {}),
         ...(typeof s.href === 'string' && /^https?:\/\//i.test(s.href) ? { href: s.href } : {}),
+        ...boardCardFields(s),
       }));
     if (!slides.length) return null;
     return { name: p.name, slides, pair: !!p.pair, at: typeof p.at === 'number' ? Math.max(0, Math.min(slides.length - 1, Math.floor(p.at))) : 0 };

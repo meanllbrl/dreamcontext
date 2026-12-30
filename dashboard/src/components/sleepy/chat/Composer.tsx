@@ -89,7 +89,7 @@ import { MIRROR_TAIL, syncMirror } from './composerMirror';
 import { useOpenBoardRef } from './useOpenBoardRef';
 import { RefPopover, RefRuns, RefSrList, refMirrorSegments, refsInOrder } from './ComposerRefLayer';
 import { usePicturePeek } from './PicturePeek';
-import { persistDraft, readDraft, restoreDraftBody, subscribeDraft, withHeld, type SavedDraft } from './composerDrafts';
+import { persistDraft, readDraft, draftForBox, subscribeDraft, withHeld, type SavedDraft } from './composerDrafts';
 import { Popover } from '../SkillPickerPopover';
 import { ComposerModelPicker } from './model-picker/ComposerModelPicker';
 import { Chevron, ModeMenu, ModeTrigger, ModelMenu, UsageMenu, type AccountOption, type ToolPick } from './ComposerMenus';
@@ -1842,7 +1842,7 @@ export function Composer({
   // ── The kept draft (composerDrafts.ts) ──────────────────────────────────────────────
   // What is in the box outlives the box: a restart, a closed tab reopened, the Super Agent.
   // On mount — or when the roster's seed lands after it — an EMPTY box takes the kept draft
-  // back; a box that already has something (a respawn carried it, the user typed) wins, and is
+  // back; a box that already has words (a respawn carried it, the user typed) wins, and is
   // what gets mirrored from then on. Decided once per conversation.
   const keptAppliedRef = useRef(false);
   useEffect(() => {
@@ -1851,13 +1851,13 @@ export function Composer({
       if (keptAppliedRef.current || !d) return;
       keptAppliedRef.current = true;
       const sc = readScratch(convId);
-      if (liveRef.current.draft.trim() || sc.attachments.length || sc.quote) return;
+      const back = draftForBox(d, { draft: liveRef.current.draft, staged: sc.attachments.length > 0 || !!sc.quote });
+      if (!back) return;
       // A message he sent that still waits for its voice notes' words is in this run's memory,
       // and the kept draft carries it folded in (`withHeld`): only a NEW run takes it back.
       if (readPendingVoice(session).some((p) => !!p.held)) return;
-      const back = restoreDraftBody(d);
       if (back.attachments.length) addAttachments(convId, back.attachments);
-      if (d.quote) setQuote(convId, d.quote);
+      if (back.quote) setQuote(convId, back.quote);
       if (back.text) {
         setDraft(back.text);
         session.syncDraft(back.text);

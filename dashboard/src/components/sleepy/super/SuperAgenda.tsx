@@ -50,7 +50,7 @@ export interface ThreadPress {
 function syncReason(row: OwnerInboxRow): string {
   try {
     const r = (JSON.parse(row.detail ?? '') as { reason?: unknown }).reason;
-    return typeof r === 'string' && ['conflict', 'code-conflict', 'scrub', 'held', 'failed'].includes(r) ? r : 'held';
+    return typeof r === 'string' && ['conflict', 'code-conflict', 'scrub', 'kept-out', 'held', 'failed'].includes(r) ? r : 'held';
   } catch {
     return 'held';
   }
@@ -68,6 +68,14 @@ export function syncStuck(row: Pick<OwnerInboxRow, 'detail'>, now: number): { da
   } catch {
     return null;
   }
+}
+
+/** The files a `kept-out` row names (they hold a secret, so they were not shared); '' for any other. */
+function keptOutFiles(row: OwnerInboxRow): string {
+  try {
+    const d = JSON.parse(row.detail ?? '') as { reason?: unknown; note?: unknown };
+    return d.reason === 'kept-out' && typeof d.note === 'string' ? d.note : '';
+  } catch { return ''; }
 }
 
 /** A Waiting line whose item is a card a child left (K7): it opens that card in the Super chat's
@@ -590,7 +598,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
         : tr(t, `super.agenda.sync.${syncReason(e.inbox)}`, e.inbox.title);
       return (
         <AgendaRowView
-          key={e.key} menuOpen={laterMenu?.key === e.key} mark={markQ} entry={e} actions={a} size={size} label={line} line={backLine ?? (stuck?.place || undefined)}
+          key={e.key} menuOpen={laterMenu?.key === e.key} mark={markQ} entry={e} actions={a} size={size} label={line} line={backLine ?? ((stuck?.place ?? keptOutFiles(e.inbox)) || undefined)}
           chips={<span className="super-agenda-chip" data-kind="sync">{tr(t, 'super.agenda.chip.sync', 'Brain sync')}</span>}
           time={rowTime(e.at)} onHover={lh} touch={touchOf(e, a)}
         />

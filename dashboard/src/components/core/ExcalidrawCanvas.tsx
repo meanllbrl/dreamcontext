@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Excalidraw } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 import { registerPinchTarget, type BoardViewport, type PinchPatch } from '../../lib/excalidrawPinch';
@@ -7,6 +7,8 @@ import { installImageThemeShim } from '../../lib/excalidrawImageTheme';
 import './ExcalidrawCanvas.css';
 import { withoutHtmlFrames } from '../../lib/excalidraw';
 import { useInAppChat } from '../sleepy/chat/appChatContext';
+import type { BoardFocus } from '../../lib/designShown';
+import { BoardFocusRing, focusBox, focusTargets } from '../whiteboard/BoardFocusRing';
 
 // A picture keeps its own pixels in dark mode, WebKit included — see excalidrawImageTheme.ts.
 installImageThemeShim();
@@ -22,10 +24,13 @@ interface Props {
     renderEmbeddable: (element: never, appState: never) => ReactNode;
     validateEmbeddable: (link: string) => boolean;
   };
+  /** The place every fit frames, with a ring round it; absent, the whole board. */
+  focus?: BoardFocus;
 }
 
 type ExcalidrawAPI = {
   scrollToContent: (target?: unknown, opts?: unknown) => void;
+  onScrollChange?: (cb: (scrollX: number, scrollY: number, zoom: { value: number }) => void) => () => void;
   refresh?: () => void;
   getAppState?: () => BoardViewport & { width: number; height: number };
   updateScene?: (scene: { appState: PinchPatch | FitRecord }) => void;
@@ -51,10 +56,21 @@ type ExcalidrawAPI = {
 const NO_LIVE_EMBED = () => false;
 
 
-export default function ExcalidrawCanvas({ elements, files, appState, theme, embeds }: Props) {
+export default function ExcalidrawCanvas({ elements, files, appState, theme, embeds, focus }: Props) {
   const htmlOff = useInAppChat();
   const apiRef = useRef<ExcalidrawAPI | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const box = useMemo(() => focusBox(elements as Parameters<typeof focusBox>[0], focus), [elements, focus]);
+  const [view, setView] = useState<{ scrollX: number; scrollY: number; zoom: number } | null>(null);
+  const placeRef = useRef<() => void>(() => {});
+  placeRef.current = () => {
+    const target = focusTargets(elements as { id: string; isDeleted?: boolean }[], focus);
+    if (target.length) apiRef.current?.scrollToContent(target, { fitToViewport: true, viewportZoomFactor: 0.7, maxZoom: 1, animate: false });
+    else apiRef.current?.scrollToContent(undefined, { fitToContent: true, animate: false });
+  };
+  // Another place on the same board (a new open of this card).
+  const focusKey = focus?.ids.join('\n') ?? '';
+  useEffect(() => { try { placeRef.current(); } catch { /* not placed yet: the first fit does it */ } }, [focusKey]);
 
   // initialData is read once on mount; the parent re-mounts (via `key`) when the
   // board changes, so this never needs to react to prop changes after mount.
@@ -110,7 +126,7 @@ export default function ExcalidrawCanvas({ elements, files, appState, theme, emb
           raf = window.requestAnimationFrame(step);
           return;
         }
-        api.scrollToContent(undefined, { fitToContent: true, animate: false });
+        placeRef.current();
       } catch { /* api not ready yet */ }
     };
     const fit = () => {
@@ -176,7 +192,8 @@ export default function ExcalidrawCanvas({ elements, files, appState, theme, emb
       <Excalidraw
         excalidrawAPI={(api) => {
           apiRef.current = api as unknown as ExcalidrawAPI;
-          try { (api as unknown as ExcalidrawAPI).scrollToContent(undefined, { fitToContent: true, animate: false }); }
+          (api as unknown as ExcalidrawAPI).onScrollChange?.((scrollX, scrollY, zoom) => setView({ scrollX, scrollY, zoom: zoom.value }));
+          try { placeRef.current(); }
           catch { /* noop */ }
         }}
         initialData={initialData as never}
@@ -196,6 +213,7 @@ export default function ExcalidrawCanvas({ elements, files, appState, theme, emb
           },
         }}
       />
+      {box && view && <BoardFocusRing box={box} view={view} changed={!!focus?.changed} />}
     </div>
   );
 }

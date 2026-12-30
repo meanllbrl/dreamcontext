@@ -6,10 +6,12 @@ import {
   ASSET_CACHE,
   ASSET_CACHE_MAX,
   ATTEMPT_TIMEOUTS_MS,
+  PHOTO_CACHE,
   OFFLINE_PATH,
   SURFACE_HEADER,
   serviceWorkerSource,
   swCachesAsset,
+  swCachesPhoto,
   swDecide,
   swIntercepts,
   swLandingUrl,
@@ -324,6 +326,49 @@ describe('the generated service worker: build files', () => {
   });
 });
 
+// ─── Member photos, cache-first by file version ─────────────────────────────────
+
+describe('the generated service worker: member photos', () => {
+  const P = '/api/agents/rota/photo?vault=proj&v=a-1&thumb=256';
+  const full = `https://phone.example.com${P}`;
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  const photoRes = (cache: string, ours = true, status = 200): FakeRes => {
+    const r = res(status, ours, 'photo');
+    const base = r.headers.get;
+    r.headers.get = (n) => (n.toLowerCase() === 'cache-control' ? cache : base(n));
+    return r;
+  };
+
+  it('takes only same-origin GETs of an address that names a version', () => {
+    const o = 'https://phone.example.com';
+    expect(swCachesPhoto('GET', full, o)).toBe(true);
+    expect(swCachesPhoto('GET', `${o}/api/automations/daily/photo?v=1`, o)).toBe(true);
+    expect(swCachesPhoto('GET', `${o}/api/agents/rota/photo?vault=proj`, o)).toBe(false);
+    expect(swCachesPhoto('GET', `${o}/api/agents/rota?v=1`, o)).toBe(false);
+    expect(swCachesPhoto('POST', full, o)).toBe(false);
+    expect(swCachesPhoto('GET', full, 'https://elsewhere.example')).toBe(false);
+  });
+
+  it('asks once, then draws the kept one with no request', async () => {
+    const w = loadWorker([photoRes('private, max-age=31536000, immutable')]);
+    expect((await navigate(w, P, 'no-cors'))?.tag).toBe('photo');
+    await flush();
+    const before = w.calls.length;
+    expect((await navigate(w, P, 'no-cors'))?.tag).toBe('photo#copy');
+    expect(w.calls.length).toBe(before);
+  });
+
+  it('never keeps an unversioned answer, a 404 or a tunnel edge\'s answer', async () => {
+    const keep = 'private, max-age=31536000, immutable';
+    for (const r of [photoRes('private, no-cache'), photoRes(keep, true, 404), photoRes(keep, false)]) {
+      const w = loadWorker([r]);
+      await navigate(w, P, 'no-cors');
+      await flush();
+      expect(w.store.get(PHOTO_CACHE)?.size ?? 0).toBe(0);
+    }
+  });
+});
+
 // ─── Push and the tap (AC9) ─────────────────────────────────────────────────
 
 function loadPushWorker(windows: Array<{ url: string; focused: boolean; navigatedTo: string | null; land?: (msg: unknown, port: MessagePort) => void }>) {
@@ -409,6 +454,16 @@ describe('push and notificationclick (AC9)', () => {
     const w = loadPushWorker([win]);
     await fire(w.handlers.notificationclick, { notification: { data: { url: LINK }, close: () => {} } });
     expect(win.navigatedTo).toBe(LINK);
+  });
+
+  it('a Threads notice opens its post, and two posts are two notices', async () => {
+    const w = loadPushWorker([]);
+    const post = (id: string) => `/?vault=proj#threads/post/${encodeURIComponent(`proj:scout:${id}`)}`;
+    for (const id of ['a', 'b', 'b']) {
+      await fire(w.handlers.push, { data: { json: () => ({ kind: 'thread', vault: 'proj', title: 'Scout', body: 'Needs you in Threads', url: post(id) }) } });
+    }
+    expect(w.shown.map((s) => (s.opts.data as { url: string }).url)).toEqual([post('a'), post('b'), post('b')]);
+    expect(new Set(w.shown.map((s) => s.opts.tag)).size).toBe(2);
   });
 
   it('a tap only ever lands on this origin', () => {

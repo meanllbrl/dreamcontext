@@ -9,6 +9,8 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { zipOf } from '../helpers/zip.js';
+import { picturesOnly } from '../../src/server/telegram/sade.js';
 import { markdownImages, markdownToTelegramHtml } from '../../src/lib/telegram/format.js';
 import { TelegramTransport } from '../../src/lib/telegram/transport.js';
 import { sendAnswerBlocks } from '../../src/server/telegram/blocks.js';
@@ -89,6 +91,18 @@ describe('a plain link to a local file reaches the fake bot', () => {
     const hits = await run('[Rapor](_dream_context/tmp/r.pdf)');
     expect(hits.map((h) => h.method)).toEqual(['sendDocument']);
     expect(hits[0].files).toEqual(['r.pdf']);
+  });
+  it('zip link → sendDocument once, never a picture; one with a key file in it says which', async () => {
+    put(join(ctxRoot, 'tmp', 'k.zip'), zipOf(['a.ts']));
+    put(join(ctxRoot, 'tmp', 's.zip'), zipOf(['kod/.env']));
+    const hits = await run('[Kaynak](_dream_context/tmp/k.zip)');
+    expect(hits.map((h) => h.method)).toEqual(['sendDocument']);
+    expect(hits[0].files).toEqual(['k.zip']);
+    const bad = await run('[Kod](_dream_context/tmp/s.zip)');
+    expect(bad.map((h) => h.method)).toEqual(['sendMessage']);
+    expect(bad[0].body).toContain('Dosya: Kod (gönderilmedi');
+    expect(bad[0].body).toContain('kod/.env');
+    expect(picturesOnly('[Kaynak](a/k.zip) ![r](a/r.png)').trim().split('\n')).toEqual(['![r](<a/r.png>)', '[Kaynak](<a/k.zip>)']);
   });
   it('picture link → sendPhoto', async () => {
     put(join(ctxRoot, 'tmp', 'p.png'), png());

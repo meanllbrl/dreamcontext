@@ -11,7 +11,7 @@ import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   __resetDraftsForTests, allDrafts, clearDraft, persistDraft, readDraft, seedAllDrafts, subscribeAnyDrafts, subscribeDraft,
-  MAX_DRAFT_TEXT, MAX_DRAFT_QUOTE, MAX_DRAFT_CHIPS, MAX_DRAFT_CONVERSATIONS, DRAFTS_BUDGET_BYTES, restoreDraftBody,
+  MAX_DRAFT_TEXT, MAX_DRAFT_QUOTE, MAX_DRAFT_CHIPS, MAX_DRAFT_CONVERSATIONS, DRAFTS_BUDGET_BYTES, draftForBox, restoreDraftBody,
 } from '../../dashboard/src/components/sleepy/chat/composerDrafts.js';
 import type { Attachment } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
 import { parseRefTokens, reconcileRefs, refToken, refTokenId } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
@@ -250,4 +250,23 @@ describe('a picture that has not reached disk never turns into words (resim-ulas
       expect(out.message).not.toContain('Screenshot');
     });
   }
+});
+
+describe('draftForBox: a project closed while a picture was uploading, then opened again', () => {
+  const chip: Attachment = { id: 'a1', kind: 'image', name: 'shot.png', uploading: true };
+  it('the staged chip stays and the words come back with its token; words in the box win', () => {
+    const text = `look ${refToken(chip)}`;
+    persistDraft(V, U1, box(text, [chip], 'quoted'));
+    const kept = readDraft(V, U1)!;
+    expect(draftForBox(kept, { draft: '', staged: true })).toEqual({ text, attachments: [], quote: null });
+    expect(parseRefTokens(text)[0]!.id).toBe(refTokenId(chip));
+    expect(draftForBox(kept, { draft: '', staged: false })?.quote).toBe('quoted');
+    expect(draftForBox(kept, { draft: 'typed', staged: false })).toBeNull();
+  });
+  it('a member open that answers after its project closed starts no chat', () => {
+    const s = readFileSync('dashboard/src/components/sleepy/AgentSurface.tsx', 'utf8');
+    const awaits = s.match(/const r = await openMemberSuper\(scopedApi, slug\);[\s\S]{0,260}/g) ?? [];
+    expect(awaits).toHaveLength(2);
+    for (const a of awaits) expect(a).toMatch(/if \(!mountedRef\.current/);
+  });
 });

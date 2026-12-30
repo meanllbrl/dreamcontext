@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import {
   AGENDA_REF, isMemberCardRef, MAIN_MEMBER_CARD_REF, MAX_PAD, PAD_AUTO_WHY, PAD_ID_RE, PAD_SECTIONS, PAD_STAGES, cleanPadText, MAX_OWNER_MARKS_BYTES, OWNER_MARK_KEY_RE, OWNER_MARK_KINDS, type OwnerMark, CHILD_ROWS, CONTAINER_ID_RE, CONTAINER_KINDS, CONTAINER_PLACES, CONTAINER_SHAPES, MAX_BRIEF, MAX_WAIT_KEY, MAX_CONTAINERS, MAX_DISMISSED, MAX_ENDED_CHILDREN,
-  MAX_OWNER_BATCHES, MAX_MAIN_BATCHES, MAX_COUNT_BATCHES, MAX_OWNER_TEXT, MAX_REQUEST_TEXT, MAX_REQUEST_RESULT, THREAD_HANDOFF_RE, MEMBER_SUPER_PREFIX, TEAM_JOB_CONCLUSIONS, TEAM_SAID_NOTES, type TeamJobConclusion, type TeamSaidNote, parseWorkOrigin, MAX_POOL, MAX_POOL_BYTES, MAX_POOL_PROMPT, MAX_QUEUE, MAX_REF, MAX_TEAM_JOBS, MAX_TITLE,
+  MAX_OWNER_BATCHES, MAX_MAIN_BATCHES, MAX_COUNT_BATCHES, MAX_OWNER_TEXT, MAX_REQUEST_TEXT, MAX_THREAD_JOB_TEXT, MAX_REQUEST_RESULT, THREAD_HANDOFF_RE, MEMBER_SUPER_PREFIX, TEAM_JOB_CONCLUSIONS, TEAM_SAID_NOTES, type TeamJobConclusion, type TeamSaidNote, parseWorkOrigin, MAX_POOL, MAX_POOL_BYTES, MAX_POOL_PROMPT, MAX_QUEUE, MAX_REF, MAX_TEAM_JOBS, MAX_TITLE,
   CONTAINER_SIZES, STOP_WHYS, type SuperStopped, MAX_START_ERROR, MSG_REF_RE, POOL_ID_RE, QUEUE_ID_RE, QUEUE_KINDS, QUEUE_STATES, STUCK_REASONS, TASK_SLUG_RE, TEAM_JOB_ID_RE, VIEW_MODES, askLine, cleanAskOptions, cleanAskSpec, defaultShape, isMediaKind, MAX_HELD,
   MAX_OWED_CLOSED, MAX_OWED_MSG_GIST, MAX_OWED_OPEN, MAX_OWED_SAID, MAX_OWED_SAID_HEAD, MAX_SENT, MEMBER_ITEM_OF, OWED_ID_RE, MAX_ROOM_SETTLED, ROOM_REF_KEEP_MS, SENT_RE, type SuperOwed, type SuperRoomRef,
   MAX_REFUSAL_INPUT, MAX_REFUSAL_REASON, REFUSAL_SOURCES, REFUSAL_WORD_RE, ROUTINE_FACT_RE, MAX_PROGRESS_JOBS, type ProgressJob, GRANT_SIZES, type GrantOffer, type GrantSize, type RefusalFact,
@@ -36,6 +36,8 @@ import { bindingVerdict, currentBinding, noteOwnWrite } from './record-binding.j
 import { archiveDoneLines } from './pad-archive.js';
 import { cleanPadRefs } from './pad.js';
 import { JOB_KEY_RE } from './start-claim.js';
+import { OWNER_TEXT_MAX_CHARS } from '../automations/types.js';
+import { boardCardFields } from '../whiteboards/design-shown.js';
 
 /**
  * The Super Agent's state file — `state/.super-agent.json`, one per vault (plan-r7 D2).
@@ -252,6 +254,8 @@ function sanitizeContainers(raw: unknown, children: Readonly<Record<string, Supe
       // A picture's shape (server-read): finite and in range, else dropped (drawn as today).
       ...(c.kind === 'image' && typeof c.aspect === 'number' && Number.isFinite(c.aspect) && c.aspect >= ASPECT_MIN && c.aspect <= ASPECT_MAX
         ? { aspect: Math.round(c.aspect * 1000) / 1000 } : {}),
+      // A design's screens or a board's place: dropped when malformed, the card stays.
+      ...(c.kind === 'whiteboard' ? boardCardFields(c) : {}),
     });
   }
   return out;
@@ -361,6 +365,8 @@ function sanitizeChildren(raw: unknown, session: string | null, opts: SanitizeOp
     if (waitEnd !== undefined && waitEnd >= 0) child.waitTurnEnd = waitEnd;
     const waitSince = finite(c.waitSince);
     if (waitSince !== undefined && waitSince >= 0) child.waitSince = waitSince;
+    const toldEnd = finite(c.toldEnd);
+    if (toldEnd !== undefined && toldEnd >= 0 && child.row === 'working') child.toldEnd = toldEnd;
     if (typeof c.task === 'string' && TASK_SLUG_RE.test(c.task)) child.task = c.task;
     if (child.row === 'stuck' && oneOf(STUCK_REASONS, c.stuckReason)) child.stuckReason = c.stuckReason;
     if (child.row === 'stuck' && typeof c.startError === 'string') child.startError = c.startError.slice(0, MAX_START_ERROR);
@@ -381,6 +387,7 @@ function sanitizeChildren(raw: unknown, session: string | null, opts: SanitizeOp
     }
     const outward = sanitizeOutward(c.outward);
     if (outward) child.outward = outward;
+    if (c.others === true) child.others = true;
     const cctx = sanitizeJobContext(c.context);
     if (cctx) child.context = cctx;
     if (Array.isArray(c.delegatedBy)) {
@@ -607,7 +614,10 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
     const teamText = !!team && (q.kind === 'done' || q.kind === 'question');
     // A `start-failed` event (plan delegate-hiz) names the Super's own session and says what happened.
     const isStartFailed = q.kind === 'start-failed';
-    const text = isRequest || isReply || teamText || isNote || isThreadJob || isProjectResult || isStartFailed ? cap(q.text, MAX_REQUEST_TEXT) : undefined;
+    // A finished hand-off keeps no quote and only the start of his words: the whole thread would be
+    // stored again with every message under it, past the record's size limit.
+    const finished = isThreadJob && q.state === 'done';
+    const text = finished ? undefined : isRequest || isReply || teamText || isNote || isThreadJob || isProjectResult || isStartFailed ? cap(q.text, isThreadJob ? MAX_THREAD_JOB_TEXT : MAX_REQUEST_TEXT) : undefined;
     if ((isRequest || isReply || isNote || isStartFailed) && !text) continue;
     if (isStartFailed && q.sessionId !== session) continue;
     const answers = (isReply || isMirror || (q.kind === 'question' && !!team)) && typeof q.answers === 'string' && QUEUE_ID_RE.test(q.answers) ? q.answers : undefined;
@@ -669,6 +679,7 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(askSpec && askSpec.ok ? { ask: askSpec.spec } : {}),
       ...(isAsk ? cleanAskStep(q.step) : {}),
       ...(isRequest && sanitizeOutward(q.outward) ? { outward: sanitizeOutward(q.outward)! } : {}),
+      ...(q.others === true ? { others: true as const } : {}),
       ...(isRequest && finite(q.outwardUsed) !== undefined ? { outwardUsed: q.outwardUsed as number } : {}),
       ...(read.length ? { read } : {}),
       ...(text ? { text } : {}),
@@ -680,8 +691,9 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(isRequest && q.light === true ? { light: true as const } : {}),
       ...(isRequest && q.global === true ? { global: true as const } : {}),
       ...(project ? { project } : {}),
-      ...(isRequest || isThreadJob ? cleanRelayedOwner(q.owner) : {}),
+      ...(isRequest || isThreadJob ? cleanRelayedOwner(finished ? shortOwner(q.owner) : q.owner) : {}),
       ...(thread ? { thread } : {}),
+      ...(isRequest && typeof q.post === 'string' && splitRef(q.post) !== null ? { post: q.post } : {}),
       ...(result ? { result } : {}),
       ...(acceptedAt !== undefined && acceptedAt >= 0 ? { acceptedAt } : {}),
       ...(doneAt !== undefined && doneAt >= 0 ? { doneAt } : {}),
@@ -866,6 +878,7 @@ function sanitizeTeam(raw: unknown): SuperTeamJob[] {
       ...(finite(j.deliveredAt) !== undefined ? { deliveredAt: finite(j.deliveredAt) } : {}),
       ...(finite(j.endedAt) !== undefined ? { endedAt: finite(j.endedAt) } : {}),
       ...(j.awaited === true ? { awaited: true as const } : {}),
+      ...(j.others === true ? { others: true as const } : {}),
       ...(typeof j.origin === 'string' && MSG_REF_RE.test(j.origin) ? { origin: j.origin } : {}),
       ...(typeof j.model === 'string' && sanitizeModel(j.model) ? { model: j.model } : {}),
       ...(typeof j.effort === 'string' && (JOB_EFFORTS as readonly string[]).includes(j.effort) ? { effort: j.effort } : {}),
@@ -887,6 +900,7 @@ function sanitizeTeam(raw: unknown): SuperTeamJob[] {
       ...(nonNegative(j.progressAt) !== undefined ? { progressAt: nonNegative(j.progressAt) } : {}),
       ...(isWhereTarget(j.target) ? { target: j.target } : {}),
       ...(typeof j.task === 'string' && TASK_SLUG_RE.test(j.task) ? { task: j.task } : {}),
+      ...(typeof j.post === 'string' && splitRef(j.post) !== null ? { post: j.post } : {}),
     });
   }
   // Over the cap the oldest follow-ups go first; a member's current root never does (plan-r10 1b).
@@ -1075,10 +1089,13 @@ function sanitizePool(raw: unknown, opts: SanitizeOpts): SuperPoolItem[] {
       ...(j.laneIntent ? { laneIntent: j.laneIntent } : {}),
       ...(j.sleep ? { sleep: true as const } : {}),
       ...(p.held === true ? { held: true } : {}),
+      ...(p.woken === true ? { woken: true } : {}),
+      ...(finite(p.wakeAfter) !== undefined ? { wakeAfter: finite(p.wakeAfter) } : {}),
       ...(p.maybeStarted === true ? { maybeStarted: true } : {}),
     };
     const outward = sanitizeOutward(p.outward);
     if (outward) row.outward = outward;
+    if (p.others === true) row.others = true;
     const pctx = sanitizeJobContext(p.context);
     if (pctx) row.context = pctx;
     const workOrigin = parseWorkOrigin(p.workOrigin);
@@ -1165,6 +1182,7 @@ function sanitizeOwed(raw: unknown): SuperOwed[] {
       const parts = d.parts.filter((p): p is string => typeof p === 'string' && MSG_REF_RE.test(p)).slice(0, 100);
       if (parts.length) out.parts = parts;
     }
+    if (d.others === true) out.others = true;
     if (typeof d.item === 'string' && QUEUE_ID_RE.test(d.item)) out.item = d.item;
     if (typeof d.child === 'string' && okSessionId(d.child)) out.child = d.child;
     if (typeof d.team === 'string' && TEAM_JOB_ID_RE.test(d.team)) out.team = d.team;
@@ -2120,13 +2138,17 @@ export function resetSuperIndex(): void {
 }
 
 /** A request's relayed owner message (C5), re-validated whole, or nothing. */
+/** A finished hand-off's words: enough for the lines that still name the job. */
+const shortOwner = (raw: unknown): unknown => (isRecord(raw) && typeof raw.own === 'string' ? { ...raw, own: raw.own.slice(0, 600) } : raw);
+
 function cleanRelayedOwner(raw: unknown): { owner?: NonNullable<SuperQueueItem['owner']> } {
   if (!raw || typeof raw !== 'object') return {};
   const o = raw as Record<string, unknown>;
   const s = (v: unknown, max: number): string | null => (typeof v === 'string' && v.length <= max ? v : null);
   const ref = s(o.ref, 6);
   const turn = s(o.turn, 128);
-  const own = s(o.own, MAX_REQUEST_TEXT);
+  // His whole message (a long voice note too): over a smaller cap the job would arrive without his words.
+  const own = s(o.own, OWNER_TEXT_MAX_CHARS);
   const at = s(o.at, 40);
   const via = o.via === 'composer' || o.via === 'phone' || o.via === 'telegram' || o.via === 'slack' ? o.via : null;
   if (!ref || !/^[0-9a-z]{6}$/.test(ref) || !turn || !own || !at || Number.isNaN(Date.parse(at)) || !via) return {};

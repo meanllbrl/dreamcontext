@@ -106,11 +106,13 @@ export interface StatValue {
   prev: number | null;
   spark: number[];
   unit: string | null;
+  /** The part the figure belongs to, when the insight's parts have no total. */
+  part?: string;
 }
 
 export function frameToStat(frame: Frame | null): StatValue | null {
   if (!frame) return null;
-  if (frame.kind === 'value') return { value: frame.value, prev: frame.prev, spark: frame.spark, unit: frame.unit };
+  if (frame.kind === 'value') return { value: frame.value, prev: frame.prev, spark: frame.spark, unit: frame.unit, ...(frame.part ? { part: frame.part } : {}) };
   if (frame.kind === 'series') {
     const first = frame.series[0];
     const values = first ? first.points.map((p) => p.v).filter((v) => Number.isFinite(v)) : [];

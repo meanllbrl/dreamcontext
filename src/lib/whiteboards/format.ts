@@ -262,6 +262,20 @@ export function serializeWhiteboard(board: Whiteboard): string {
   return out;
 }
 
+/** The lines of a board file around its drawing: what stands there beside what the format writes. */
+function proseLines(md: string): string[] {
+  return matter(md, {}).content.replace(DRAWING_BLOCK, '').split('\n').map((l) => l.trim()).filter((l) => l && l !== '%%' && !l.startsWith('==⚠'));
+}
+
+/**
+ * Text written into a board file outside the app: every write of the board drops it, so a merge
+ * must say so. Throws {@link WhiteboardCorruptError} for a file that is no board.
+ */
+export function foreignText(md: string): string[] {
+  const own = new Set(proseLines(serializeWhiteboard(parseWhiteboard(md))));
+  return proseLines(md).filter((l) => !own.has(l));
+}
+
 const canon = (v: unknown): string => JSON.stringify(sortKeysDeep(v));
 
 /**

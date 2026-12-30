@@ -179,7 +179,8 @@ describe('a waiting turn end is no result (owner 2026-12-12)', { timeout: 60_000
     busy.on = false;
     await advance(2 * STALE_SWEEP_MS, 5_000);
     expect(doneTexts(delivered)).toHaveLength(1);
-    expect((await state()).children[SID].row).toBe('done');
+    // Told, and its other shell still runs: the job goes on (owner 2026-12-26).
+    expect((await state()).children[SID].row).toBe('working');
   });
 
   it('a chain of wake turns never restarts the half-hour limit: one done comes once 30 min pass from the first held end (review 2026-12-12)', async () => {
@@ -264,7 +265,8 @@ describe('a turn that answers someone is never held, shells open or not (owner 2
       const told = doneTexts(delivered);
       expect(told).toHaveLength(1);
       expect(told[0]).toMatch(/event=done[^\n]*awaited=owner[^\n]*background=1/);
-      expect((await state()).children[SID].row).toBe('done');
+      // Told, and its other shell still runs: the job goes on (owner 2026-12-26).
+    expect((await state()).children[SID].row).toBe('working');
     });
   }
 
@@ -292,7 +294,8 @@ describe('a turn that answers someone is never held, shells open or not (owner 2
     h.observe({ type: 'result' });
     await advance(DONE_SETTLE_MS + 3_000, 1_000);
     expect(doneTexts(delivered)).toHaveLength(1);
-    expect((await state()).children[SID].row).toBe('done');
+    // Told, and its other shell still runs: the job goes on (owner 2026-12-26).
+    expect((await state()).children[SID].row).toBe('working');
   });
 
   it('a turn that asked a question is delivered at once too; an unprompted wake after it is held again', async () => {
@@ -310,6 +313,53 @@ describe('a turn that answers someone is never held, shells open or not (owner 2
     await advance(DONE_SETTLE_MS + 3_000, 1_000);
     expect(doneTexts(delivered)).toHaveLength(1);
     expect((await state()).children[SID].row).toBe('working');
+  });
+});
+
+describe('telling a result is not the end of the job (owner 2026-12-26: a job whose test waited in line left the Agenda)', { timeout: 60_000 }, () => {
+  /** A real result (a commit) with one shell still open. */
+  async function toldWithShell(busy?: { on: boolean }) {
+    const now = Date.now();
+    const b = await boot(jsonl(commitCall('c1', now), commitOk('c1', now + 1)), busy ? { busy } : {});
+    roster(b.h, 1);
+    say(b.h, 'Commit hazır; test sırada bekliyor.');
+    b.h.observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 3_000, 1_000);
+    return b;
+  }
+
+  it('the result goes at once and the row keeps working; the work closes with no turn: done, told once', async () => {
+    const { h, delivered } = await toldWithShell();
+    expect(doneTexts(delivered)).toHaveLength(1);
+    expect((await state()).children[SID].row).toBe('working');
+    await advance(2 * STALE_SWEEP_MS, 5_000);
+    expect((await state()).children[SID].row).toBe('working');
+    roster(h, 0);
+    await advance(BACKGROUND_WAKE_MS + 2 * STALE_SWEEP_MS, 5_000);
+    expect((await state()).children[SID].row).toBe('done');
+    expect(doneTexts(delivered)).toHaveLength(1);
+    expect(await owedResults()).toHaveLength(1);
+  });
+
+  it('a busy Super still hears the result of a job that runs on', async () => {
+    const busy = { on: true };
+    const { delivered } = await toldWithShell(busy);
+    expect(doneTexts(delivered)).toHaveLength(0);
+    await advance(STALE_SWEEP_MS, 5_000);
+    busy.on = false;
+    await advance(2 * STALE_SWEEP_MS, 5_000);
+    expect(doneTexts(delivered)).toHaveLength(1);
+    expect((await state()).children[SID].row).toBe('working');
+  });
+
+  it('the turn its work wakes hands back the end: a second done, and the row rests', async () => {
+    const { h, delivered } = await toldWithShell();
+    say(h, 'Testler bitti.');
+    roster(h, 0);
+    h.observe({ type: 'result' });
+    await advance(BACKGROUND_WAKE_MS + 5_000, 1_000);
+    expect(doneTexts(delivered)).toHaveLength(2);
+    expect((await state()).children[SID].row).toBe('done');
   });
 });
 

@@ -1,11 +1,13 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { isSafeAutomationSlug } from '../agents/slot.js';
 
 /**
  * Threads channels (plan threads C9): `~/.dreamcontext/threads/channels.json`, the owner's
- * channels on this Mac. Written ONLY through the owner-proven `POST /api/threads/channels`
- * (`writeChannel`); every agent and the CLI only read (`activeChannels`, `resolvePostChannel`).
+ * channels on this Mac. Written ONLY by `writeChannel`, behind the owner-proven
+ * `POST /api/threads/channels`, the project's main Super (`thread-channel`) and the owner's own
+ * terminal (`threads channel`); every other agent only reads (`activeChannels`, `resolvePostChannel`).
  *
  *  - `id` is the slug of the FIRST name and never changes (a rename keeps it), so a post's
  *    `channel` keeps pointing at its channel.
@@ -14,7 +16,18 @@ import { dirname, join } from 'node:path';
  *  - there is no delete and no cap; archiving keeps the record (its posts stay in All and under
  *    Archived) and stops new posts landing there.
  *  - nothing is seeded.
+ *  - `member` (optional) is the one AI Team member the channel belongs to, by project and slug. His
+ *    message there with no `@` goes to it, and its own posts land there. A member since removed stays
+ *    written here: whether it is still there is asked when the channel is shown or written to. A
+ *    malformed one costs the field, never the channel, and an older version just does not read it.
  */
+
+/** The AI Team member a channel belongs to. */
+export interface ChannelMember {
+  /** The registered project (vault) name. */
+  project: string;
+  slug: string;
+}
 
 export interface Channel {
   id: string;
@@ -23,14 +36,19 @@ export interface Channel {
   archived: boolean;
   createdAt: string;
   updatedAt: string;
+  member?: ChannelMember;
 }
 
-export type ChannelOp = 'create' | 'rename' | 'purpose' | 'archive' | 'unarchive';
+export type ChannelOp = 'create' | 'rename' | 'purpose' | 'archive' | 'unarchive' | 'member';
+export const CHANNEL_OPS: readonly ChannelOp[] = ['create', 'rename', 'purpose', 'archive', 'unarchive', 'member'];
 
 export interface ChannelArgs {
   id?: unknown;
   name?: unknown;
   purpose?: unknown;
+  /** `create` and `member`: whose channel it is, `{project, slug}`; null clears it. That the member
+   *  exists is the caller's check (`handoff.ts` `checkChannelMember`). */
+  member?: unknown;
   /** Tests only. */
   now?: Date;
 }
@@ -66,6 +84,15 @@ function isChannel(v: unknown): v is Channel {
     && typeof c.createdAt === 'string' && typeof c.updatedAt === 'string';
 }
 
+/** `{project, slug}` as stored, or null when it does not have that shape. */
+export function channelMemberOf(v: unknown): ChannelMember | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const { project, slug } = v as Record<string, unknown>;
+  if (typeof project !== 'string' || !project.trim() || project.length > 200 || CONTROL.test(project)) return null;
+  if (typeof slug !== 'string' || !isSafeAutomationSlug(slug)) return null;
+  return { project, slug };
+}
+
 /** Every channel, archived included, in creation order. Never throws: a missing, linked or
  *  corrupt file reads as no channels (posts then show in All only, which loses nothing). */
 export function listChannels(home: string = homedir()): Channel[] {
@@ -79,7 +106,8 @@ export function listChannels(home: string = homedir()): Channel[] {
     for (const c of list) {
       if (!isChannel(c) || seen.has(c.id)) continue;
       seen.add(c.id);
-      out.push({ id: c.id, name: c.name, purpose: c.purpose, archived: c.archived, createdAt: c.createdAt, updatedAt: c.updatedAt });
+      const member = channelMemberOf(c.member);
+      out.push({ id: c.id, name: c.name, purpose: c.purpose, archived: c.archived, createdAt: c.createdAt, updatedAt: c.updatedAt, ...(member ? { member } : {}) });
     }
     return out;
   } catch {
@@ -96,6 +124,11 @@ export function activeChannels(home: string = homedir()): Channel[] {
 export function channelById(id: string, home: string = homedir()): Channel | null {
   if (typeof id !== 'string') return null;
   return listChannels(home).find((c) => c.id === id) ?? null;
+}
+
+/** The channel a member's post lands in when it names none: the first active one that is its own. */
+export function ownChannelOf(project: string, slug: string, home: string = homedir()): Channel | null {
+  return activeChannels(home).find((c) => c.member?.project === project && c.member.slug === slug) ?? null;
 }
 
 /** A name's id: lower-case ASCII words joined by `-`. Letters outside ASCII fold to their base
@@ -130,6 +163,13 @@ function cleanPurpose(raw: unknown): string {
   return purpose;
 }
 
+function cleanMember(raw: unknown): ChannelMember | null {
+  if (raw === undefined || raw === null) return null;
+  const member = channelMemberOf(raw);
+  if (!member) throw new ChannelError('invalid', 'A channel\'s member is {project, slug}.');
+  return member;
+}
+
 function save(home: string, list: Channel[]): void {
   const path = channelsPath(home);
   mkdirSync(dirname(path), { recursive: true });
@@ -145,7 +185,7 @@ function nameTaken(list: Channel[], name: string, exceptId?: string): boolean {
 }
 
 /**
- * The one channel writer (the owner-proven route only). Returns the channel as written. Throws a
+ * The one channel writer (its callers are named at the top of this file). Returns the channel as written. Throws a
  * {@link ChannelError}: `channel_exists` (a name taken ignoring case), `invalid` (a bad name,
  * purpose, op or id), `not_found` (no channel with that id).
  */
@@ -155,17 +195,16 @@ export function writeChannel(op: ChannelOp, args: ChannelArgs, home: string = ho
   if (op === 'create') {
     const name = cleanName(args.name);
     const purpose = cleanPurpose(args.purpose);
+    const member = cleanMember(args.member);
     if (nameTaken(list, name)) throw new ChannelError('channel_exists', `A channel named "${name}" already exists.`);
     const base = channelSlug(name);
     let id = base;
     for (let n = 2; list.some((c) => c.id === id); n++) id = `${base.slice(0, ID_MAX - String(n).length - 1)}-${n}`;
-    const channel: Channel = { id, name, purpose, archived: false, createdAt: at, updatedAt: at };
+    const channel: Channel = { id, name, purpose, archived: false, createdAt: at, updatedAt: at, ...(member ? { member } : {}) };
     save(home, [...list, channel]);
     return channel;
   }
-  if (op !== 'rename' && op !== 'purpose' && op !== 'archive' && op !== 'unarchive') {
-    throw new ChannelError('invalid', 'op is create, rename, purpose, archive or unarchive.');
-  }
+  if (!CHANNEL_OPS.includes(op)) throw new ChannelError('invalid', `op is one of ${CHANNEL_OPS.join(', ')}.`);
   if (typeof args.id !== 'string' || !args.id) throw new ChannelError('invalid', 'Name the channel by its id.');
   const idx = list.findIndex((c) => c.id === args.id);
   if (idx < 0) throw new ChannelError('not_found', `No channel "${args.id}".`);
@@ -177,6 +216,10 @@ export function writeChannel(op: ChannelOp, args: ChannelArgs, home: string = ho
     next = { ...cur, name, updatedAt: at };
   } else if (op === 'purpose') {
     next = { ...cur, purpose: cleanPurpose(args.purpose), updatedAt: at };
+  } else if (op === 'member') {
+    const { member: _was, ...rest } = cur;
+    const member = cleanMember(args.member);
+    next = { ...rest, updatedAt: at, ...(member ? { member } : {}) };
   } else {
     next = { ...cur, archived: op === 'archive', updatedAt: at };
   }

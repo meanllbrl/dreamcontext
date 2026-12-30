@@ -7,7 +7,7 @@
 import type { SuperPadItem, TeamTodayRow } from '../../../lib/superTypes';
 import type { OwnerInboxRow } from '../../../hooks/useAgents';
 import type { SuperApproval } from './superApprovals';
-import { agendaUpdatedAt, padStatusOf, threadKeyOf, type AgendaRow } from './superHandover';
+import { agendaUpdatedAt, agendaWaitingCount, laterSet, padStatusOf, threadKeyOf, type AgendaRow } from './superHandover';
 
 /**
  * The groups of today's view, in the order he reads them (decision: by who acts next). An open
@@ -223,6 +223,20 @@ export function todayGroups(input: TodayInput): Record<AgendaGroup, AgendaEntry[
   // A Super line no job keeps true (stale, 2h+) sinks to the bottom of its section (outside Waiting).
   out.super = [...out.super.filter((e) => !e.row?.stale), ...out.super.filter((e) => !!e.row?.stale)];
   return out;
+}
+
+/** The rows of Waiting on you that are not in the Super's record: what the list is given beside it. */
+export type WaitingRows = Pick<TodayInput, 'approvals' | 'taskRows' | 'syncRows'>;
+
+/**
+ * The one number of what waits on him (the Mac's Agenda button and pill, the phone's button and
+ * Agenda tab): the record's ({@link agendaWaitingCount}) and the rows drawn beside it, less the
+ * ones he put off, so the number and the list say the same.
+ */
+export function waitingOnYou(state: Parameters<typeof agendaWaitingCount>[0], look: Parameters<typeof agendaWaitingCount>[1], rows: WaitingRows = {}, now = Date.now()): number {
+  const later = laterSet(state);
+  const keys = [...(rows.approvals ?? []).map((a) => a.key), ...(rows.taskRows ?? []).map((r) => r.id), ...(rows.syncRows ?? []).map((r) => r.id)];
+  return agendaWaitingCount(state, look, now) + keys.filter((k) => !later.has(k)).length;
 }
 
 /** D1's tier: a question, permission or owner-wait of a job (or the Super's own ask) holds a live

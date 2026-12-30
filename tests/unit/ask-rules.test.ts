@@ -9,7 +9,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ASK_DECIDED_LINE, ASK_HIS_KINDS, ASK_NEVER_KINDS, ASK_RULES, ASK_RULES_SHORT } from '../../src/lib/ask-rules.js';
+import { ASK_DECIDED_LINE, ASK_HIS_KINDS, ASK_NEVER_KINDS, ASK_ROOM_ANSWER, ASK_RULES, ASK_RULES_SHORT } from '../../src/lib/ask-rules.js';
+import { levelBrief } from '../../src/lib/agents/permission.js';
+import { ROOM_ASKED_LINE, ROOM_DONE_LINE, ROOM_OWED_LINE } from '../../src/lib/super/inbox.js';
+import { approvedTurnText } from '../../src/lib/telegram/rooms.js';
 import { SUPER_ASK_LINES, SUPER_BRIEF_TEXT, SUPER_TELEGRAM_LINE, memberSlotOf, modeBriefing, superBriefing, superMemberBriefing } from '../../src/server/chat-modes.js';
 import { CHAT_SURFACE_BRIEFING, SUPER_CHILD_BRIEFING } from '../../src/server/chat-surface.js';
 import { BATCH_LAST_LINE, MEMBER_LINE, PLAN_DONE_LINE, PLAN_QUESTION_LINE, heldLastLine } from '../../src/lib/super/inbox.js';
@@ -120,6 +123,37 @@ describe('every asker reads the same rule', () => {
     expect(GUIDE).toContain('A finished plan that changes no screen is built at once');
     expect(GUIDE).toContain("A child's question is yours first");
     expect(GUIDE).toContain('the summary stands there only: neither your text nor the card repeats it');
+  });
+});
+
+describe('the answer to a channel request is sent, never asked first (izin-genis C8)', () => {
+  const EXCEPTION = "not the answer to a channel or group request that carries a request id, sent with `dreamcontext super room say <id>`: send it, the server checks that person's permission; any other tool or place is still asked";
+  const AUTOMATIONS = flat(read('skill/references/automations.md'));
+  const turn = (over: Partial<Parameters<typeof approvedTurnText>[0]> = {}) => approvedTurnText({ group: 'Ürün ekibi', author: 'Can', owner: 'Deniz', requestId: 'abcde12345', words: 'raporu hazırla', summary: 'Rapor.', lines: [{ kind: 'grant', text: 'raporlar' }], ...over });
+
+  it('the kinds list, the guide and a member\'s routines carry the exception in the same words, right behind the rule', () => {
+    expect(ASK_ROOM_ANSWER).toBe(`(${EXCEPTION})`);
+    for (const t of [ASK_HIS_KINDS, ASK_RULES, ASK_RULES_SHORT, GUIDE]) expect(t).toContain(`a message to a real person (${EXCEPTION})`);
+    expect(AUTOMATIONS).toContain(`a message to a person (${EXCEPTION})`);
+    expect(levelBrief('guarded')).toContain("The answer to a channel or group request that carries a request id, sent with `dreamcontext super room say <id>`, is not such a step: send it, the server checks that person's permission.");
+    // Sending anything any other way is still asked.
+    expect(levelBrief('guarded')).toContain('(publishing, sending, deleting, force-anything)');
+  });
+  it('the Super\'s notes name `room say` and no question card first; a child puts the answer in its report', () => {
+    for (const l of [ROOM_DONE_LINE, ROOM_OWED_LINE, ROOM_ASKED_LINE]) { expect(l).toContain('dreamcontext super room say <'); expect(l).toMatch(/(never|no) a? ?question card (before it|first)/i); }
+    expect(flat(SUPER_CHILD_BRIEFING)).toContain("A channel or group asked for it: the finished answer and its files' paths go in that reply, no card; the Super posts it, the server checks who may get it");
+    expect(flat(read('skill/references/cli-reference.md'))).toContain('Send it with its files, no question card first');
+  });
+  it('the turn of a person\'s request says to answer with files and ask nobody, and that money, publishing, deleting and writing to others are not in the permission', () => {
+    for (const t of [turn(), turn({ pressed: false }), turn({ slack: true, channel: 'C0URUN' })]) {
+      expect(t).toContain('önce kimseye sormadan ve soru kartı açmadan bu kişiye yaz');
+      expect(t).toContain('Para harcama, yayınlama, silme ya da başka birine yazma bu iznin içinde değildir, bunu kendi yazdığın kodla ya da betikle yapacak olsan da');
+      expect(t).not.toContain('taslağı görüp gönderirse gider');
+    }
+    // One that went by a permission is never told as his press; the domains a press opened are for this one.
+    expect(turn({ pressed: false })).toContain('önceden izin verdi');
+    expect(turn({ pressed: false })).not.toContain('onayladı');
+    expect(turn({ once: 'Harcama' })).toContain('+ yalnız bu istek için verilebilir: Harcama');
   });
 });
 

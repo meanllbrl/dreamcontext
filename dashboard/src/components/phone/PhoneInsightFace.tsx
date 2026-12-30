@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
-import { formatValue } from '../../lib/labValueFormat';
+import { formatValue, unitWithPart } from '../../lib/labValueFormat';
 import { Part } from '../../lib/parts';
 import { InsightRefreshButton, useInsightRefresh, type RefreshState } from './InsightRefreshButton';
 import { LabScope } from './LabScope';
@@ -20,6 +20,10 @@ export interface InsightHeadlineView {
   title: string;
   unit: string | null;
   value: number | null;
+  /** The part `value` belongs to when the parts have no total; absent from an older Mac. */
+  part?: string | null;
+  /** There is data, but no single number stands for it. */
+  noNumber?: true;
   prev: number | null;
   granularity: 'daily' | 'weekly' | 'monthly' | null;
   points: number[];
@@ -191,17 +195,25 @@ export function LabFace({ item, asleep, logos, onSettled }: {
   if (lab.gone || !h) {
     return <>{head}<p className="pg-wd-note pg-wd-lab-msg" data-testid="pg-wd-lab-gone"><b>{t('phone.widgets.insight.gone')}</b><span>{t('phone.widgets.insight.holdRemove')}</span></p></>;
   }
+  if (h.noNumber) {
+    return <>{head}<p className="pg-wd-note pg-wd-lab-msg" data-testid="pg-wd-lab-nonumber"><b>{t('phone.widgets.insight.noNumber')}</b></p></>;
+  }
   if (h.freshness === 'never' || h.value === null) {
     return <>{head}<p className="pg-wd-note pg-wd-lab-msg" data-testid="pg-wd-lab-never"><b>{t('phone.widgets.insight.never')}</b>{item.size === 'small' ? null : <span>{t('phone.widgets.insight.neverBody')}</span>}</p></>;
   }
   const ch = h.render === 'funnel' ? null : changeOf(h, t);
   const lastShare = h.render === 'funnel' ? h.parts?.[h.parts.length - 1]?.share : undefined;
+  // Beside the unit where the row is wide; under the number where it is not, so the name is not cut.
+  const partBelow = !!h.part && (item.size === 'small' || (item.size === 'medium' && h.points.length >= 2));
+  const unit = item.size !== 'small' || (h.unit ?? '').length <= 2 ? h.unit : null;
+  const beside = unitWithPart(unit, partBelow ? null : h.part);
   const figure = (
     <div className="pg-wd-lab-fig" data-busy={refresh === 'running' || undefined}>
       <span className="pg-wd-lab-num">
         <b className="pg-wd-lab-value" data-testid="pg-wd-lab-value">{formatValue(h.value, null)}</b>
-        {h.unit && (item.size !== 'small' || h.unit.length <= 2) ? <span className="pg-wd-lab-unit">{h.unit}</span> : null}
+        {beside ? <span className="pg-wd-lab-unit">{beside}</span> : null}
       </span>
+      {partBelow ? <span className="pg-wd-lab-change" data-testid="pg-wd-lab-part">{h.part}</span> : null}
       {ch ? (
         <span className="pg-wd-lab-change" data-dir={ch.dir}>
           <b>{ch.dir === 'up' ? '▲' : ch.dir === 'down' ? '▼' : '='} {ch.amount}</b>{ch.words ? ` ${ch.words}` : ''}

@@ -13,6 +13,7 @@
  * summary (its `members`) and `GET /agents` (names, faces), under the same rule, for at most
  * `DRAWER_POLL_CAP` projects. Past the cap a row has no ring and no Ekip row.
  */
+import { notePhotoVersions } from '../components/agents/photoVersions';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiClient } from '../api/client';
 import type { AgentSummary } from './useAgents';
@@ -78,7 +79,7 @@ export function readFoldedMarks(vault: string): Promise<{ marks: SuperMarks; eki
   const api = new ApiClient(vault);
   return Promise.all([
     api.get<{ superWorking?: unknown; superAsking?: unknown; members?: unknown }>('/agent/sessions?summary=1'),
-    api.get<{ agents: AgentSummary[] }>('/agents').then((r) => r.agents).catch(() => [] as AgentSummary[]),
+    api.get<{ agents: AgentSummary[] }>('/agents').then((r) => { notePhotoVersions(vault, 'agent', r.agents); return r.agents; }).catch(() => [] as AgentSummary[]),
   ]).then(([summary, agents]) => {
     const members = membersOf(summary);
     return { marks: marksOf(summary), ekip: members ? { members, identities: identitiesOf(agents) } : {} };
@@ -89,8 +90,8 @@ export async function readFanoutFacts(vault: string): Promise<FanoutFacts> {
   const api = new ApiClient(vault);
   const [summary, agents, automations, feed] = await Promise.all([
     api.get<{ tabs?: unknown; superOn?: unknown; perWindow?: unknown; superWorking?: unknown; superAsking?: unknown; members?: unknown }>('/agent/sessions?summary=1').catch(() => null),
-    api.get<{ agents: AgentSummary[] }>('/agents').then((r) => r.agents).catch(() => []),
-    api.get<{ automations: AutomationSummary[] }>('/automations').then((r) => r.automations).catch(() => []),
+    api.get<{ agents: AgentSummary[] }>('/agents').then((r) => { notePhotoVersions(vault, 'agent', r.agents); return r.agents; }).catch(() => []),
+    api.get<{ automations: AutomationSummary[] }>('/automations').then((r) => { notePhotoVersions(vault, 'automation', r.automations); return r.automations; }).catch(() => []),
     api.get<AgentFeed>('/automations/threads').catch(() => null),
   ]);
   return {
@@ -106,12 +107,16 @@ export async function readFanoutFacts(vault: string): Promise<FanoutFacts> {
 }
 
 /** The summary's windows, each checked (the reply is another project's, read over the wire). */
-export function perWindowOf(raw: unknown[]): Array<{ id: string; name: string; tabs: number }> {
+export function perWindowOf(raw: unknown[]): NonNullable<FanoutFacts['windows']> {
   return raw.flatMap((w) => {
     if (!w || typeof w !== 'object') return [];
     const o = w as Record<string, unknown>;
     if (typeof o.id !== 'string' || typeof o.name !== 'string') return [];
-    return [{ id: o.id, name: o.name, tabs: typeof o.tabs === 'number' && o.tabs >= 0 ? o.tabs : 0 }];
+    const chats = Array.isArray(o.chats) ? o.chats.flatMap((c: unknown) => {
+      const x = c as Record<string, unknown> | null;
+      return x && typeof x.id === 'string' && typeof x.title === 'string' ? [{ id: x.id, title: x.title, ...(x.shell === true ? { shell: true as const } : {}) }] : [];
+    }) : undefined;
+    return [{ id: o.id, name: o.name, tabs: typeof o.tabs === 'number' && o.tabs >= 0 ? o.tabs : 0, ...(chats ? { chats } : {}) }];
   });
 }
 

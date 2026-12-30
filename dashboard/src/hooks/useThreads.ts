@@ -31,11 +31,11 @@ export const threadsWrite = {
   /** `sayId`: the message's own id; the server takes it once, however often it is sent. */
   say: (body: ({ ref: string } | { channel: string | null }) & { sayId?: string; text: string; intent: HandoffIntent; files?: string[]; mentions?: { target: string; intent: HandoffIntent }[] }) =>
     api.ownerPost<{ ok: boolean; ref?: string; handoffs: { id: string; target: string; state: string }[] }>('/threads/say', body),
-  channels: (body: { op: ChannelOp; id?: string; name?: string; purpose?: string }) =>
+  channels: (body: { op: ChannelOp; id?: string; name?: string; purpose?: string; member?: { project: string; slug: string } | null }) =>
     api.ownerPost<{ ok: boolean; channel: { id: string; name: string; purpose: string; archived: boolean; createdAt?: string } }>('/threads/channels', body),
 };
 
-export type ChannelOp = 'create' | 'rename' | 'purpose' | 'archive' | 'unarchive';
+export type ChannelOp = 'create' | 'rename' | 'purpose' | 'archive' | 'unarchive' | 'member';
 
 /** Fired on `window` whenever the count may have moved (a read, a say, a channel change), so the
  *  drawer row, which lives outside the Threads window's query cache, refetches at once. */
@@ -121,11 +121,12 @@ export function useThreadTargets(ref: string | null) {
   });
 }
 
-/** The channel box's `@` targets: every one he may name, with no post of its own. */
-export function useChannelTargets() {
+/** The channel box's `@` targets: every one he may name, with no post of its own. `project`: the one
+ *  a global agent (in many projects) is meant in; its row names it. */
+export function useChannelTargets(project: string | null = null) {
   return useQuery({
-    queryKey: keys.targets(''),
-    queryFn: () => api.get<{ targets: ThreadTarget[] }>('/threads/targets'),
+    queryKey: keys.targets(project ? `@${project}` : ''),
+    queryFn: () => api.get<{ targets: ThreadTarget[] }>(`/threads/targets${project ? `?project=${encodeURIComponent(project)}` : ''}`),
     staleTime: 30_000,
     retry: false,
   });

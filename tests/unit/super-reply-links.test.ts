@@ -157,7 +157,8 @@ describe('ChatPane reads it once per render', () => {
   const pane = readFileSync(join(fileURLToPath(new URL('../../', import.meta.url)), 'dashboard/src/components/sleepy/ChatPane.tsx'), 'utf-8');
   it('over the whole conversation, only in a Super view, and its memo key reads replyTo', () => {
     expect(pane).toMatch(/const replyMap = useMemo\(\(\) => \(superView \? replyGroups\(questEntries\) : null\), \[superView, questEntries\]\);/);
-    expect(pane).toMatch(/it\.kind === 'text' && it\.replyTo \? it\.replyTo\.join\(\) : ''/);
+    const facts = readFileSync(join(fileURLToPath(new URL('../../', import.meta.url)), 'dashboard/src/components/sleepy/chat/itemFacts.ts'), 'utf-8');
+    expect(facts).toMatch(/it\.kind === 'text' && it\.replyTo \? it\.replyTo\.join\(\) : ''/);
   });
 });
 

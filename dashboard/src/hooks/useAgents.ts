@@ -7,7 +7,8 @@ export type AgentAutonomy = 'balanced' | 'free';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useApi } from '../context/VaultContext';
 import { isConditionUnseen } from './useAutomations';
-import { bumpPhotoEpoch } from '../components/agents/photoEpoch';
+import { notePhotoVersions } from '../components/agents/photoVersions';
+import { useVaultId } from '../context/VaultContext';
 import { shrinkPhoto } from '../lib/shrinkPhoto';
 
 /**
@@ -61,6 +62,8 @@ export interface AgentSummary {
   title: string;
   /** Server-checked: the photo resolves inside the photos dir right now. False ⇒ initials. */
   hasPhoto: boolean;
+  /** That photo's version, for its address (photoVersions.ts); absent from an older server. */
+  photoVersion?: string | null;
   /** Its prompt, capped server-side: who it is, in the owner's words. */
   description: string;
   /** Its soul flattened to one line, at most 160 chars, `''` when it has none. A preview only:
@@ -194,9 +197,10 @@ function invalidateAgent(queryClient: QueryClient, slug?: string): void {
 /** The roster. `enabled: false` reads nothing (a surface that only sometimes needs it). */
 export function useAgents(opts: { enabled?: boolean } = {}) {
   const api = useApi();
+  const { vault } = useVaultId();
   return useQuery({
     queryKey: ['agents'],
-    queryFn: () => api.get<{ agents: AgentSummary[] }>('/agents').then((r) => r.agents),
+    queryFn: () => api.get<{ agents: AgentSummary[] }>('/agents').then((r) => { notePhotoVersions(vault, 'agent', r.agents); return r.agents; }),
     retry: 0,
     // Refreshed by the change hub when its kinds move; a hidden project's drawer rows re-read
     // it through `onKindsMoved` (DrawerFactsBridge), never on a timer (W2 C10).
@@ -298,12 +302,13 @@ export function useDeleteAgentIdentity() {
 
 /** Upload an agent's photo as raw bytes. The photo is unhashed: it never re-approves or blocks. */
 export function useUploadAgentIdentityPhoto() {
+  const { vault } = useVaultId();
   const queryClient = useQueryClient();
   const api = useApi();
   return useMutation({
     mutationFn: ({ slug, bytes }: { slug: string; bytes: Blob }) =>
       shrinkPhoto(bytes).then((small) => api.postBytes<{ agent: AgentSummary }>(`/agents/${encodeURIComponent(slug)}/photo`, small)).then((r) => r.agent),
-    onSuccess: (_agent, { slug }) => { bumpPhotoEpoch(); invalidateAgent(queryClient, slug); },
+    onSuccess: (agent, { slug }) => { notePhotoVersions(vault, 'agent', [agent]); invalidateAgent(queryClient, slug); },
   });
 }
 
@@ -314,7 +319,6 @@ export function useRemoveAgentIdentityPhoto() {
   return useMutation({
     mutationFn: (slug: string) =>
       api.post<{ agent: AgentSummary }>(`/agents/${encodeURIComponent(slug)}/photo/remove`, {}).then((r) => r.agent),
-    // No epoch bump: the face stops asking for the file as soon as `hasPhoto` reads false.
     onSuccess: (_agent, slug) => { invalidateAgent(queryClient, slug); },
   });
 }
@@ -628,13 +632,14 @@ export function useConfirmAgentSync() {
   });
 }
 
-export function useOwnerInbox() {
+export function useOwnerInbox(enabled = true) {
   const api = useApi();
   return useQuery({
     queryKey: ['agents', 'inbox'],
     queryFn: () => api.get<{ rows: OwnerInboxRow[] }>('/agents/inbox').then((r) => r.rows),
+    enabled,
     retry: 0,
-    // Hub-bound (the agents and automations kinds): no timer (W2 C10).
+    // Hub-bound (its own `inbox` kind beside the agents'): no timer (W2 C10).
   });
 }
 

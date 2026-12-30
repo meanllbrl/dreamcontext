@@ -701,14 +701,20 @@ export type ThreadHandoffEvent = 'queued' | 'on-it' | 'answered' | 'refused';
 export const THREAD_HANDOFF_EVENTS: readonly ThreadHandoffEvent[] = ['queued', 'on-it', 'answered', 'refused'];
 
 /** Threads (C1): what a post is. */
-export type ThreadPostKind = 'report' | 'announcement' | 'needs-yes' | 'routine';
-export const THREAD_POST_KINDS: readonly ThreadPostKind[] = ['report', 'announcement', 'needs-yes', 'routine'];
+export type ThreadPostKind = 'report' | 'announcement' | 'routine';
+export const THREAD_POST_KINDS: readonly ThreadPostKind[] = ['report', 'announcement', 'routine'];
+/** A kind agents no longer write (owner, 25 Dec: a post never asks for a yes). An entry stored with
+ *  it keeps the word, since its content hash covers it; everything that shows it is an ordinary post. */
+export const RETIRED_POST_KIND = 'needs-yes';
+/** The kind a post is shown and written with: the retired one, or none, is an ordinary post
+ *  (`undefined`); a word that was never a kind is `null`. */
+export function postKindOf(raw: unknown): ThreadPostKind | undefined | null {
+  if (raw === undefined || raw === null || raw === '' || raw === RETIRED_POST_KIND) return undefined;
+  return (THREAD_POST_KINDS as readonly unknown[]).includes(raw) ? raw as ThreadPostKind : null;
+}
 export type ThreadPostPriority = 'normal' | 'priority';
 /** Threads (C1): a post's title, plain text. */
 export const THREAD_POST_TITLE_MAX_CHARS = 140;
-/** Threads (C1): a post body over this is refused, never cut. */
-export const THREAD_POST_BODY_MAX_CHARS = 2000;
-export const THREAD_POST_LONG_REPORT = 'Long report: attach it with --file';
 
 /** Threads (C1): one hand-off the owner made in a `user` entry under a post. */
 export interface ThreadHandoff {
@@ -717,6 +723,9 @@ export interface ThreadHandoff {
   /** `super:<vault>`, `member:<vault>/<slug>` or `global:<slug>`. */
   target: string;
   intent: 'job' | 'fyi';
+  /** A global agent's hand-off: the project it ran in (its target names none), so a follow-up goes
+   *  back to the same one. Absent on older entries: the post's own project. */
+  project?: string;
 }
 
 /** Where an entry came from. Provenance, for the same reason `ReviewChannel`
@@ -747,6 +756,12 @@ export interface ThreadEntry {
    *  disagree, and `id` is what survives that. */
   at: string;
   text: string;
+  /** Its text is exactly {@link THREAD_TEXT_OLD_MAX} long and whole: written so {@link cut} is never
+   *  guessed of it. An older version ignores the field. */
+  whole?: true;
+  /** Set by the READER, never stored: an older version cut this text when it saved it, and the rest is
+   *  gone (`wasCut` in threads.ts). `text` stays as stored, since its hash covers it. */
+  cut?: true;
   /** Brain-relative paths only, validated at write. An absolute or escaping
    *  path is rejected before it is stored, never after it is read. */
   files?: string[];
@@ -772,7 +787,8 @@ export interface ThreadEntry {
   /** Plain text, at most {@link THREAD_POST_TITLE_MAX_CHARS}. */
   title?: string;
   priority?: ThreadPostPriority;
-  postKind?: ThreadPostKind;
+  /** As stored: read it through {@link postKindOf}. */
+  postKind?: ThreadPostKind | typeof RETIRED_POST_KIND;
   /** A channel id (C9). Unknown or archived reads as none. */
   channel?: string;
   /** A reply post: the ref (`<vault>:<author>:<postId>`) of the post it answers. */
@@ -784,6 +800,13 @@ export interface ThreadEntry {
   /** Phone view only, never stored: how many of this entry's hand-offs went to a project not on the
    *  phone (left out of `handoffs`). They reached their target; the phone just cannot show where. */
   handedAway?: number;
+  /** A `queued` line whose agent was busy: the first words of what this message waits behind, or ''
+   *  when they are not this post's to show. Absent: it starts at once. */
+  behind?: string;
+  /** A `user` entry: the message's own id (say-once.ts), so the same message sent again after a
+   *  server died in the middle finishes this entry's hand-offs instead of making a second one. The window that drew the
+   *  message as he sent it knows this copy by it. */
+  sayId?: string;
 }
 
 /** One run's thread, as a channel list renders it. */
@@ -798,11 +821,21 @@ export interface ThreadRunSummary {
   lastEntry: ThreadEntry | null;
 }
 
-/** Per entry. A post is a summary, not a document: the document rides as a
- *  `files[]` path. */
-export const THREAD_TEXT_MAX_CHARS = 2000;
-/** Hard ceiling on one serialized entry block, after text truncation. */
-export const THREAD_ENTRY_MAX_BYTES = 8 * 1024;
+/** Per entry, in a run's thread and in a post: a storage ceiling against abuse, far above any real
+ *  message (a long answer with a drawing is about 7,000 characters). What is said is kept WHOLE: a text
+ *  over this is REFUSED ({@link threadTextTooLong}), never cut. A place with little room (a banner, a
+ *  prompt, Telegram) makes its own short form from the whole text (`threads/post-blocks.ts`). */
+export const THREAD_TEXT_MAX_CHARS = 256 * 1024;
+/** Where an agent's text was cut, without a word, before 0.50.45. Only to tell such a record apart. */
+export const THREAD_TEXT_OLD_MAX = 2000;
+/** Why a text is refused: its size, the ceiling, that nothing was saved, and the way out. */
+export const threadTextTooLong = (chars: number, max: number = THREAD_TEXT_MAX_CHARS): string =>
+  `This text is ${chars} characters; one message holds at most ${max}. Nothing was saved. Shorten it, or attach the long part with --file.`;
+/** His own words are never a summary: a 20 minute voice note is about 20,000 characters, and it goes
+ *  whole (owner 2026-12-26: a 2:30 note was refused at the agents' cap). The owner ledger's cap. */
+export const OWNER_TEXT_MAX_CHARS = 64 * 1024;
+/** Hard ceiling on one serialized entry block: the longest text with every character escaped, and its fields. */
+export const THREAD_ENTRY_MAX_BYTES = 2 * 1024 * 1024;
 /** Per day file. A further append that day is REFUSED with an error, never
  *  dropped silently — a post the agent believes it made is worse than one it
  *  knows it could not. */

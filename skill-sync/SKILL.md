@@ -1,84 +1,46 @@
 ---
 name: dream-sync
 description: >-
-  The agent half of a team brain sync: write the semantic merge of prose files two people edited,
-  then hand back to the CLI. Load on `/dream-sync`, "sync the brain", or when `dreamcontext brain
-  sync` or the snapshot reports a team merge awaiting resolution.
+  Sync the team brain on demand, and finish a team merge an older dreamcontext left open. Load on
+  `/dream-sync`, "sync the brain", or when `dreamcontext brain sync` answers `already-awaiting-agent`.
 user-invocable: true
 alwaysApply: false
 tags: [sync, brain-repo, git, merge, collaboration, dreamcontext]
 ---
 
-# /dream-sync — the agent half of the brain-repo merge contract
+# /dream-sync — sync the brain now
 
-You are the **semantic merge resolver**. The CLI (`dreamcontext brain sync`) already did
-everything it safely can on its own: every JSON class (changelog, releases, config, taxonomy) and
-every task markdown file were merged and committed automatically — set-unions and furthest-status
-logic never lose data and never need judgment. The only thing left for you is **prose that two
-people edited in the same `##` section** of a knowledge file or feature doc — a case the CLI
-correctly refuses to resolve on its own (see `references/merge-rules.md` — the "C1 discard
-contract"), because a naive textual merge mangles Markdown and a "remote wins" default would
-silently throw away one author's words.
+Since 2026-12-23 no sync leaves work for this skill: notes two people changed are merged by the sync
+itself, and any other file is **held** until the next sleep joins both versions. So this is short.
 
-`references/merge-rules.md` is the single source of truth for the deterministic rules, the
-CLI-vs-agent split, and the full pull-only → resume → resolve → continue state machine you are
-stepping into; open the part you need when a step below does not settle your case.
+## Step 1 — sync
 
-## Step 1 — determine the handoff state
+Run `dreamcontext brain sync`. Then, by its answer:
 
-Run `dreamcontext brain status`. It prints two independent lines:
-
-- `Merge in progress: yes` (a real git `MERGE_HEAD` exists) — the **classic** path: `brain sync` (auto
-  mode) hit an agent-class conflict directly and left the merge open.
-- `Pending team-merge handoff: yes` (no `MERGE_HEAD`, but a report was deferred) — the **pull-only** path: a
-  headless background pull (session-start) hit the same conflict, but pull-only never leaves the
-  tree mid-merge — it aborted back to a clean commit and recorded the defer for you to redo
-  attended.
-
-Branch on exactly these two signals (equivalently: a plain `dreamcontext brain sync` returning
-`already-awaiting-agent` tells you one of the two is true, without telling you which):
-
-| State | What to do |
+| Answer | What to do |
 |---|---|
-| `Merge in progress: yes` | Go straight to **Step 2** (report already exists, real `MERGE_HEAD`). |
-| `Pending team-merge handoff: yes`, `Merge in progress: no` | Run `dreamcontext brain sync --resume` first. If it returns `pushed` or `pulled`, the handoff is done — the remote moved on and nothing needed your judgment. If it returns `awaiting-agent`, a fresh report + a real `MERGE_HEAD` now exist — go to **Step 2**. |
-| Neither | Just run `dreamcontext brain sync` (normal on-demand sync) — nothing to resolve. |
+| `pushed`, `pulled`, `noop` | Done. It may say how many files are held: the next sleep joins them. Do not settle them here, do not ask anybody, never discard them. |
+| `locked` | Another sync is at work; it names the holder. Try again in a minute. Never delete the lock. |
+| `blocked-scrub` | A file looks like it holds a secret. Fix that file, run it again. |
+| `user-merge-in-progress` | The user has their own `git merge` open. Tell them; never finish it for them. |
+| `already-awaiting-agent`, `code-conflict` | A version before 2026-12-23 left a merge open less than 12 hours ago: Step 2. |
 
-## Step 2 — read the report and resolve each deferred file
+`dreamcontext brain status` shows the whole state at any time; `dreamcontext doctor` the fix for each
+problem.
 
-Read `_dream_context/state/.brain-merge/report.json`. For each entry in `deferred`:
+## Step 2 — only for a merge an older version left open
 
-1. Read the three snapshots it names: `basePath` (common ancestor), `oursPath` (this machine's
-   version), `theirsPath` (the remote/teammate's version) — all under `state/.brain-merge/`.
-2. Write the semantically-merged content directly into the REAL file at `path` (repo-relative,
-   possibly under an `_dream_context/` prefix in in-tree mode — strip it to find the file on disk).
-   Preserve both authors' intent: don't just pick one side. For a knowledge/feature doc, merge
-   section-by-section — sections only one side touched keep that side's version; sections BOTH
-   touched are the ones you're here for — read them and write prose that keeps both people's point,
-   reconciling wording, not concatenating raw diffs.
-3. Stage it — run `git add <path>` at the project root (the git root is the project folder, so
-   `path` carries the `_dream_context/` prefix).
+Leaving it is fine: the next sync after it is 12 hours old takes it back (what a person wrote in it is
+set aside first) and makes the merge again by itself. To finish it now:
 
-Do this for every entry in `deferred` before moving on — `--continue` commits everything staged in
-one shot.
+1. `dreamcontext brain sync --resume` when `brain status` says a handoff is pending and no merge is
+   open: it is a normal sync, and that is all.
+2. With an open merge, read `_dream_context/state/.brain-merge/report.json`. For each `deferred`
+   entry read the three snapshots it names (`basePath`, `oursPath`, `theirsPath`), write one text
+   that carries both people's points into the real file at `path`, and `git add` it. Never pick one
+   side, never leave a marker, never edit the report or its snapshots.
+3. A `codeConflicts` entry: join it only when the two changes plainly stand side by side; else leave
+   the merge to the 12-hour rule, which holds the file for the next sleep.
+4. `dreamcontext brain sync --continue`: it checks for secrets again, commits and pushes.
 
-## Step 3 — hand back to the CLI
-
-Run `dreamcontext brain sync --continue`. It re-scrubs (a secret can be reintroduced by a merge —
-never skip this), commits, and pushes (retrying once on a non-fast-forward race). On success the
-report and its snapshot files are gone, the pending handoff clears (`brain status`: `Pending team-merge handoff: no`), and a normal
-`brain sync` runs cleanly from here on. If it instead reports `blocked-scrub`, something you wrote
-looks like a secret or a local path — fix it and re-run `--continue`.
-
-## What you never do
-
-- **Never call `--resume` or `--continue` unattended / speculatively** — they are the explicit
-  attended gates for exactly this handoff. The syncs nobody watches (`sleep done`'s background
-  sync, the daily desktop sync) never drive these flags: they merge a markdown note both sides
-  changed on the spot (a model, else git's line union) and only what they cannot write (JSON,
-  scripts, code, a merge you opened in the last 12 hours) is left for you. So a handoff you find is one those syncs could not settle.
-- **Never write the CLI's discarded remote-wins output** for a deferred knowledge/feature file —
-  if you see `report.json`'s `deferred` entry for a path, that means the CLI's own attempt was
-  thrown away specifically because it would have clobbered one side; only your snapshot-based
-  merge is authoritative for that file.
-- **Never hand-edit `.brain-merge/report.json`** or its snapshots — they are inputs, not outputs.
+`references/merge-rules.md` holds every rule of the merge; open the part you need.

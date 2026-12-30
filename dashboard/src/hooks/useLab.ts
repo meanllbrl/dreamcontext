@@ -45,6 +45,8 @@ export interface InsightSummary {
   unit: string | null;
   binding: Binding | null;
   latest: number | null;
+  /** The part `latest` belongs to when the parts have no total; absent from an older server. */
+  latestPart?: string | null;
   fetchedAt: string | null;
   granularity: string | null;
   error: string | null;
@@ -139,6 +141,8 @@ export interface InsightDetail {
   /** Previous-period values (server-computed: adapter `prev` wins, else the
    *  best equal-length history snapshot). Null for non-funnel insights. */
   funnelPrev?: FunnelPrev | null;
+  /** The one number a small surface shows (server: `lab/headline.ts`); absent from an older server. */
+  headline?: { kind: string; value: number | null; part: string | null; parts: number; points: SeriesPoint[] };
 }
 
 export interface SyncResult {

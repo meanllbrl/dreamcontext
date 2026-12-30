@@ -5,7 +5,7 @@ import { PhoneSheet, PhoneSheetClose } from './PhoneSheet';
 import { findAgent, useAgents } from '../../../hooks/useAgents';
 import { AgentAvatar } from '../../agents/AgentAvatar';
 import { ChildTranscript } from './ChildTranscript';
-import { MemberRefusalLine } from './MemberStage';
+import { MemberOpeningLine, MemberRefusalLine } from './MemberStage';
 import { memberNameParts } from './MemberPanel';
 import type { MemberRefusal } from './memberStageModel';
 import './TaskStrip.css';
@@ -72,7 +72,7 @@ export function PhoneMemberStage({ slug, session, refusal, onRetry, card }: {
               </div>
             </>
           )
-          : <p className="super-member-refusal phone-member-note" role="status">{t('superStage.member.opening').replace('{name}', name)}</p>}
+          : <MemberOpeningLine slug={slug} />}
     </section>
   );
 }

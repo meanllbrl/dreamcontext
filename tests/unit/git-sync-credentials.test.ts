@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { accessSync, chmodSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
-import { dirname, delimiter } from 'node:path';
+import { accessSync, chmodSync, constants, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { dirname, delimiter, join } from 'node:path';
 import { withGitCredentials, resolveAskpassPath, withNodeDirOnPath } from '../../src/lib/git-sync/credentials.js';
 
 describe('git-sync/credentials — withGitCredentials', () => {
@@ -102,5 +103,30 @@ describe('git-sync/credentials — withGitCredentials', () => {
       });
       expect(passwordOut).toBe('the-real-token');
     });
+  });
+
+  it('a key file a killed sync left goes at the next one; a running sync keeps its own', async () => {
+    const box = mkdtempSync(join(tmpdir(), 'dc-keys-'));
+    const gone = spawnSync('true').pid!;
+    const put = (name: string, ageH = 0): string => {
+      writeFileSync(join(box, name), 'x', { mode: 0o600 });
+      const at = new Date(Date.now() - ageH * 3_600_000);
+      utimesSync(join(box, name), at, at);
+      return name;
+    };
+    const saved = process.env.TMPDIR;
+    try {
+      put(`dreamcontext-askpass-${gone}-p-1`);
+      put('dreamcontext-askpass-0b0e9c1e-1111-4222-8333-444455556666', 3); // written by an older version
+      const stay = [put(`dreamcontext-askpass-${process.pid}-p-2`), put('dreamcontext-askpass-12345678-1111-4222-8333-444455556666'), put('somebody-else', 99)];
+      process.env.TMPDIR = box;
+      let during: string[] = [];
+      await withGitCredentials('t', () => { during = readdirSync(box); });
+      expect(during).toHaveLength(stay.length + 1);
+      expect(readdirSync(box).sort()).toEqual(stay.sort());
+    } finally {
+      if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved;
+      rmSync(box, { recursive: true, force: true });
+    }
   });
 });

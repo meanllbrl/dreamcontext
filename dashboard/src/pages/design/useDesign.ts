@@ -3,10 +3,10 @@
  * master's specimen and the themes, each cached by the state's rev so a token or master edit
  * redraws everything once.
  */
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, useVault } from '../../context/VaultContext';
-import type { DesignStateDto, PagePayload, Specimen, ThemesView } from './designModel';
+import type { DesignStateDto, DeviceSize, PagePayload, Specimen, ThemesView } from './designModel';
 
 export const designKey = (vault: string | null) => ['design', vault ?? ''] as const;
 
@@ -36,18 +36,49 @@ export function useDesignState() {
  */
 const KEYED = { refetchInterval: false, refetchOnWindowFocus: false } as const;
 
-/** A card's page, keyed by the state's rev (a change anywhere redraws it once). */
-export function useCardPage(board: string | null, card: string | null, rev: string | undefined) {
+/** A card's page, keyed by the state's rev (a change anywhere redraws it once). `version`: as that
+ *  kept version of its screen drew it, with today's design system. */
+export function useCardPage(board: string | null, card: string | null, rev: string | undefined, version?: number) {
   const api = useApi();
   const { vault } = useVault();
   return useQuery({
-    queryKey: [...designKey(vault), 'page', board, card, rev],
-    queryFn: () => api.get<PagePayload>(`/design/page/${encodeURIComponent(board!)}/${encodeURIComponent(card!)}`),
+    queryKey: [...designKey(vault), 'page', board, card, rev, version ?? null],
+    queryFn: () => api.get<PagePayload>(`/design/page/${encodeURIComponent(board!)}/${encodeURIComponent(card!)}${version ? `?version=${version}` : ''}`),
     enabled: !!board && !!card && !!rev,
     staleTime: Infinity,
     ...KEYED,
     placeholderData: (prev) => prev,
   });
+}
+
+/** How long a screen stands in front of him before it counts as seen. */
+export const SEEN_MS = 1000;
+
+/**
+ * A screen he looks at is recorded as seen, once per look (design-changes.ts): what an agent shows
+ * next is what changed since. A look begins when the screen comes in front of him: opened, stepped
+ * to, or shown again (`shown`, what the agent's card says of it). A redraw under a card left open
+ * is not one: that edit is still Changed when the agent shows it.
+ */
+export function useSeen(flow: string, key: string | null, size: DeviceSize, shown: string, on: boolean) {
+  const api = useApi();
+  useEffect(() => {
+    if (!on || !key) return undefined;
+    let timer: number | undefined;
+    const begin = () => {
+      window.clearTimeout(timer);
+      if (document.visibilityState !== 'visible') return;
+      timer = window.setTimeout(() => {
+        document.removeEventListener('visibilitychange', begin);
+        // Not recorded (offline): it only shows as new or changed once more.
+        void api.post('/design/seen', { flow, key, size }).catch(() => undefined);
+      }, SEEN_MS);
+    };
+    // Shown while he was away: the look begins when he is back.
+    document.addEventListener('visibilitychange', begin);
+    begin();
+    return () => { window.clearTimeout(timer); document.removeEventListener('visibilitychange', begin); };
+  }, [api, flow, key, size, shown, on]);
 }
 
 export function useSpecimen(master: string | null, theme: string | null, rev: string | undefined) {

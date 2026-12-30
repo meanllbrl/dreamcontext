@@ -81,7 +81,7 @@ const MAX_HEAVY_WHAT = 160;
  * is long over). A `--wait <id>` names a detached runner, which is outside the tree on purpose (it
  * outlives the child): its command is read from the runner's own row.
  */
-export function heavyStepUnder(rows: readonly ProcRow[], root: number): { id?: string; what?: string } | null {
+export function heavyStepUnder(rows: readonly ProcRow[], root: number): { id?: string; what?: string; pid?: number } | null {
   for (const p of descendants(rows, root).values()) {
     if (SHELL_PROGRAM.test(p.args) || !HEAVY_CALL.test(p.args)) continue;
     const id = /\s--wait[ =](h[0-9a-z]{6,24})(?=\s|$)/.exec(p.args)?.[1];
@@ -90,7 +90,8 @@ export function heavyStepUnder(rows: readonly ProcRow[], root: number): { id?: s
     // No ` -- `: `builder test <slug>` is its own name.
     const named = cut >= 0 ? row!.args.slice(cut + 4) : !id && row ? row.args.slice(row.args.search(/\bbuilder\s/)) : '';
     const what = named.replace(/\s+/g, ' ').trim().slice(0, MAX_HEAVY_WHAT);
-    return { ...(id ? { id } : {}), ...(what ? { what } : {}) };
+    // The builder process itself: its ticket in the machine's line carries this pid while it waits.
+    return { ...(id ? { id } : {}), ...(what ? { what } : {}), ...(row ? { pid: row.pid } : {}) };
   }
   return null;
 }

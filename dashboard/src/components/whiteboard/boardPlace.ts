@@ -16,6 +16,9 @@ export interface BoardViewport {
   scrollX: number;
   scrollY: number;
   zoom: number;
+  /** Kept since boards open at reading size: a small zoom in it is one he chose, never the old
+   *  too-small fit. Absent on every view written before. */
+  chosen?: true;
 }
 
 // [key in the project's prefs file, localStorage key]
@@ -45,10 +48,10 @@ export function writeLastBoard(vault: string, board: string): void {
 /** A viewport is usable when every number is finite and the zoom is in Excalidraw's range. */
 export function parseViewport(raw: unknown): BoardViewport | null {
   if (!raw || typeof raw !== 'object') return null;
-  const { scrollX, scrollY, zoom } = raw as Record<string, unknown>;
+  const { scrollX, scrollY, zoom, chosen } = raw as Record<string, unknown>;
   if (typeof scrollX !== 'number' || typeof scrollY !== 'number' || typeof zoom !== 'number') return null;
   if (![scrollX, scrollY, zoom].every(Number.isFinite) || zoom < 0.1 || zoom > 30) return null;
-  return { scrollX, scrollY, zoom };
+  return { scrollX, scrollY, zoom, ...(chosen === true ? { chosen } : {}) };
 }
 
 export function readViewport(vault: string, board: string): BoardViewport | null {
@@ -105,8 +108,84 @@ export const READABLE_ZOOM = 0.3;
  * too-small fit (a view is saved on every poll, touched or not), never the owner's choice of
  * reading distance, so the readable open replaces it; at or above the floor it is kept as left.
  */
-export function keepsSavedView(saved: BoardViewport, openAt: 'fit' | 'readable', floor = READABLE_ZOOM): boolean {
-  return openAt !== 'readable' || saved.zoom >= floor;
+export function keepsSavedView(saved: BoardViewport, openAt: BoardOpenAt, floor = READABLE_ZOOM): boolean {
+  if (openAt === 'start' && saved.chosen) return true;
+  return openAt === 'fit' || saved.zoom >= floor;
+}
+
+/**
+ * How a board opens when no view of it is kept: `fit` shows all of it, `readable` is Studio's flow
+ * canvas ({@link readableTopView}), `start` is the Whiteboard page ({@link readingStartView}).
+ */
+export type BoardOpenAt = 'fit' | 'readable' | 'start';
+
+/** The size, in screen px, the board's usual text gets at least on a `start` open. */
+export const READING_TEXT_PX = 10;
+
+/**
+ * The Whiteboard page's open (owner, 2026-12-26: 24 of 35 boards opened too small to read). A board
+ * whose whole fit is at `floor` or more keeps that fit (null). A larger one opens at its beginning:
+ * its short side fitted, and never so small that its median text is under {@link READING_TEXT_PX}.
+ * It starts where the top row has something to read ({@link readingStartX}).
+ */
+export function readingStartView(
+  boxes: readonly (SceneBox & { type?: string; fontSize?: number })[], width: number, height: number,
+  insets: { top: number; right: number; bottom: number; left: number }, floor = READABLE_ZOOM,
+): BoardViewport | null {
+  if (!boxes.length || !(width > 0 && height > 0)) return null;
+  let x1 = Infinity; let y1 = Infinity; let x2 = -Infinity; let y2 = -Infinity;
+  const sizes: number[] = [];
+  for (const b of boxes) {
+    x1 = Math.min(x1, b.x, b.x + b.width); y1 = Math.min(y1, b.y, b.y + b.height);
+    x2 = Math.max(x2, b.x, b.x + b.width); y2 = Math.max(y2, b.y, b.y + b.height);
+    if (b.type === 'text' && b.fontSize && b.fontSize > 0) sizes.push(b.fontSize);
+  }
+  const cw = Math.max(1, x2 - x1);
+  const ch = Math.max(1, y2 - y1);
+  const roomW = Math.max(1, width - insets.left - insets.right);
+  const roomH = Math.max(1, height - insets.top - insets.bottom);
+  if (Math.min(1, roomW / cw, roomH / ch) * 0.9 >= floor) return null;
+  sizes.sort((a, b) => a - b);
+  const text = sizes.length ? READING_TEXT_PX / sizes[Math.floor(sizes.length / 2)] : 0;
+  const zoom = Math.min(1, Math.max(floor, text, roomW / cw, roomH / ch));
+  const scrollY = insets.top / zoom - y1;
+  // Narrower than the view: the whole board is centred across.
+  if (cw * zoom <= roomW) return { scrollX: (insets.left + (roomW - cw * zoom) / 2) / zoom - x1, scrollY, zoom };
+  const topRow = boxes.filter((b) => Math.min(b.y, b.y + b.height) < y1 + roomH / zoom);
+  return { scrollX: insets.left / zoom - readingStartX(topRow, roomW / zoom), scrollY, zoom };
+}
+
+/** The fit-on-open's clear margins, in screen px: the top clears Excalidraw's tool bar and the
+ *  "To move canvas…" hint under it; the sides and bottom keep content off the edges. */
+export const FIT_INSETS = { top: 112, right: 32, bottom: 32, left: 32 };
+
+/**
+ * The view a board is about to open at, for the picture loader (it asks before the canvas is
+ * placed): the kept view, or a `start` open's own. Null when the open fits the whole board.
+ */
+export function openingView(
+  elements: readonly unknown[], saved: BoardViewport | null, width: number, height: number, openAt: BoardOpenAt,
+): BoardViewport | null {
+  if (openAt !== 'start') return saved;
+  const live = (elements as readonly (SceneBox & { isDeleted?: boolean; type?: string; fontSize?: number })[]).filter((e) => e && e.isDeleted !== true);
+  if (saved && keepsSavedView(saved, openAt) && viewportShowsAny(saved, width, height, live)) return saved;
+  return readingStartView(live, width, height, FIT_INSETS);
+}
+
+/** A title and one more text or card make a spot worth opening on (one, when the row holds one). */
+const READING_START_ITEMS = 2;
+
+/**
+ * The left edge a `start` open begins at: the row's leftmost one with enough to read in the view's
+ * left half. The leftmost element alone is not it: a sketch left beside a real board opened that
+ * board on a nearly empty screen. With nothing to read anywhere, the row's own left edge.
+ */
+function readingStartX(row: readonly (SceneBox & { type?: string })[], viewW: number): number {
+  const lefts = [...new Set(row.map((b) => Math.min(b.x, b.x + b.width)))].sort((a, b) => a - b);
+  const items = row.filter((b) => b.type === 'text' || b.type === 'embeddable').map((b) => Math.min(b.x, b.x + b.width));
+  const need = Math.min(READING_START_ITEMS, items.length);
+  if (!need) return lefts[0];
+  return lefts.find((x) => items.filter((i) => i >= x && i < x + viewW / 2).length >= need) ?? lefts[0];
 }
 
 export function readableTopView(

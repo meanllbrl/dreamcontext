@@ -233,6 +233,7 @@ function WhiteboardsPageBody({ focus }: WhiteboardsPageProps) {
         onGone={onGone}
         recent={prefs.recent}
         explorerToggle={explorerToggle}
+        openAt="start"
       />
     );
   }

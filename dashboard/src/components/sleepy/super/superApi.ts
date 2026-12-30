@@ -7,6 +7,7 @@
  * After the first paint the window never asks for the state again: the server PUSHES it as
  * `_meta{subtype:'super_state'}` down the Super Agent's own socket after every store write.
  */
+import type { BoardFocus, DesignShown } from '../../../lib/designShown';
 import type { ApiClient } from '../../../api/client';
 import { readSuperStateView, type PadStatus, type SuperId, type SuperPadItem, type SuperStateView } from '../../../lib/superTypes';
 import type { LayoutPatch } from './superLayout';
@@ -170,7 +171,7 @@ export async function postSuperOwedDrop(api: ApiClient, id: string, superId: Sup
 }
 
 /** What the owner may open himself: a kind and a ref, or a project file by its path. */
-export type SuperOpenBody = { kind: 'web' | 'knowledge' | 'task' | 'insight' | 'whiteboard'; ref: string } | { path: string };
+export type SuperOpenBody = { kind: 'web' | 'knowledge' | 'task' | 'insight' | 'whiteboard'; ref: string; design?: { screens: DesignShown[] }; focus?: BoardFocus } | { path: string };
 
 /** The card a `POST /api/super/open` opened, and the group it went into. */
 export interface SuperOpened { id: string; groupId: string | null; state: SuperStateView | null }

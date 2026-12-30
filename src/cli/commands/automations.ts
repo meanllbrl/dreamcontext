@@ -1,4 +1,7 @@
 import { isTaskStepRunOf } from '../../lib/agents/task-delivery.js';
+import { callMac } from './handsfree-mac.js';
+import { ringPriorityPost } from '../../lib/threads/notify.js';
+import { formatRef } from '../../lib/threads/ref.js';
 import { inheritedJobTool } from '../../lib/session-id.js';
 import { Command } from 'commander';
 import { dirname, resolve } from 'node:path';
@@ -30,8 +33,11 @@ import {
   type AutomationQuestion,
   type ReviewMode,
   type FlowGraph,
+  type ThreadPostKind,
   type ThreadSummaryRow,
+  THREAD_POST_KINDS,
   THREAD_SUMMARY_MAX_ROWS,
+  postKindOf,
   createNeedsOwner,
   needsOwnerConsent,
   ROUTINE_POST_RE,
@@ -73,8 +79,10 @@ import {
   readThread,
   threadUnread,
 } from '../../lib/automations/threads.js';
+import { toldText } from '../../lib/threads/post-blocks.js';
 import { RUN_POST_STAMP_ENV, runPostStamp } from '../../lib/telegram/member-forward.js';
-import { resolvePostChannel } from '../../lib/threads/channels.js';
+import { ownChannelOf, resolvePostChannel } from '../../lib/threads/channels.js';
+import { vaultAtPath } from '../../lib/vaults.js';
 import { approvalQuestionTarget, proposeFromRun, resumeWithAnswer } from '../../lib/automations/verdict.js';
 import { approvalCardBlock, nextFireIso, staleApprovalBlock } from '../../lib/automations/approval-card.js';
 import { checkRoutineCreate, ownerInTurn, recordRoutineCreated } from '../../lib/automations/routine-gate.js';
@@ -229,40 +237,51 @@ function collectKv(value: string, previous: ThreadSummaryRow[]): ThreadSummaryRo
   return [...previous, { key, value: val }];
 }
 
-/** Threads (plan threads, C1): the post kinds and the title cap a run's first post may carry. */
-const THREADS_POST_KINDS = ['report', 'announcement', 'needs-yes', 'routine'] as const;
-type ThreadsPostKind = typeof THREADS_POST_KINDS[number];
+/** Threads (plan threads, C1): the title cap a run's first post may carry. */
 const THREADS_TITLE_MAX = 140;
 
 /**
  * `post --title --kind --channel` as the entry fields `title`, `postKind`, `channel`, or a refusal.
  * An unknown or archived channel is not a refusal: the post goes without one (All) and `notice`
- * says so once (C9, Decision 4).
+ * says so once (C9, Decision 4). None named: the member's own channel (`own`), when it has one.
  */
 export function threadsPostFields(
-  opts: { title?: string; kind?: string; channel?: string },
+  opts: { title?: string; kind?: string; channel?: string; priority?: boolean },
   home?: string,
-): { fields: { title?: string; postKind?: ThreadsPostKind; channel?: string }; notice?: string } | { error: string } {
-  const fields: { title?: string; postKind?: ThreadsPostKind; channel?: string } = {};
+  own?: { project: string; slug: string } | null,
+): { fields: { title?: string; postKind?: ThreadPostKind; channel?: string; priority?: 'priority' }; notice?: string } | { error: string } {
+  const fields: { title?: string; postKind?: ThreadPostKind; channel?: string; priority?: 'priority' } = {};
+  if (opts.priority) fields.priority = 'priority';
   if (opts.title !== undefined) {
     const title = opts.title.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (!title) return { error: 'A --title needs some words.' };
     if (title.length > THREADS_TITLE_MAX) return { error: `A --title is at most ${THREADS_TITLE_MAX} characters — yours has ${title.length}.` };
     fields.title = title;
   }
-  if (opts.kind !== undefined) {
-    if (!(THREADS_POST_KINDS as readonly string[]).includes(opts.kind)) {
-      return { error: `Unknown --kind "${opts.kind}": one of ${THREADS_POST_KINDS.join(', ')}.` };
-    }
-    fields.postKind = opts.kind as ThreadsPostKind;
-  }
+  const kind = postKindOf(opts.kind);
+  if (kind === null) return { error: `Unknown --kind "${opts.kind}": one of ${THREAD_POST_KINDS.join(', ')}.` };
+  if (kind) fields.postKind = kind;
   let notice: string | undefined;
   if (opts.channel !== undefined && opts.channel.trim()) {
     const resolved = resolvePostChannel(opts.channel.trim(), home);
     if (resolved.channel) fields.channel = resolved.channel;
     if (resolved.notice) notice = resolved.notice;
+  } else if (own) {
+    const channel = ownChannelOf(own.project, own.slug, home);
+    if (channel) fields.channel = channel.id;
   }
   return notice !== undefined ? { fields, notice } : { fields };
+}
+
+/** Ring a run's Priority post. Best-effort: the post is written, whatever happens here. */
+async function ringRunPost(ref: string): Promise<void> {
+  try {
+    await callMac('POST', 'thread-post', { ref });
+  } catch {
+    // No app, or one older than this CLI (it stays open over an install) with no such route: the
+    // Mac rings from here. Better twice than never.
+    try { ringPriorityPost(ref); } catch { /* no banner */ }
+  }
 }
 
 /** Commander's repeatable-option collector for `propose --choice`. */
@@ -2030,9 +2049,10 @@ export function registerAutomationsCommand(program: Command): void {
     .option('--kv <pair>', `A key=value summary row (repeatable, max ${THREAD_SUMMARY_MAX_ROWS})`, collectKv, [])
     .option('--run <id>', 'The run this belongs to (default: this run, from the environment)')
     .option('--title <text>', `Threads: the post's title, plain text (at most ${THREADS_TITLE_MAX} characters; the run's first post only)`)
-    .option('--kind <kind>', `Threads: what it is, ${THREADS_POST_KINDS.join('|')} (the run's first post only)`)
+    .option('--kind <kind>', `Threads: what it is, ${THREAD_POST_KINDS.join('|')} (the run's first post only)`)
     .option('--channel <id>', 'Threads: the channel it belongs to (`dreamcontext threads channels`); none fits: leave it out (All)')
-    .action(async (slug: string, text: string, opts: { file: string[]; kv: ThreadSummaryRow[]; run?: string; title?: string; kind?: string; channel?: string }) => {
+    .option('--priority', 'Threads: it rings once on his phone and Mac. Only for a plan or proposal that waits for his yes, something broken in production or money, a deadline today')
+    .action(async (slug: string, text: string, opts: { file: string[]; kv: ThreadSummaryRow[]; run?: string; title?: string; kind?: string; channel?: string; priority?: boolean }) => {
       if (refuseOtherAgent(slug, 'post')) return;
       const root = ensureContextRoot();
       try {
@@ -2089,12 +2109,12 @@ export function registerAutomationsCommand(program: Command): void {
         // which is what the feed reads as the post. Refused before anything is written.
         // A follow-up drops these fields anyway, so only the first agent entry can be refused
         // for a bad --title or --kind.
-        const wantsThreadFields = opts.title !== undefined || opts.kind !== undefined
+        const wantsThreadFields = opts.title !== undefined || opts.kind !== undefined || opts.priority === true
           || (opts.channel !== undefined && opts.channel.trim() !== '');
-        const firstAgentEntry = wantsThreadFields
-          && !readThread(root, slug, { runId }).some((e) => e.kind === 'agent');
+        const firstAgentEntry = !readThread(root, slug, { runId }).some((e) => e.kind === 'agent');
+        const project = vaultAtPath(projectRootFor(root))?.name;
         const threadFields: ReturnType<typeof threadsPostFields> = firstAgentEntry
-          ? threadsPostFields(opts)
+          ? threadsPostFields(opts, undefined, project ? { project, slug: manifest.agent || slug } : null)
           : { fields: {} };
         if ('error' in threadFields) {
           error(threadFields.error);
@@ -2117,7 +2137,7 @@ export function registerAutomationsCommand(program: Command): void {
         });
         success(`Posted to "${slug}".`);
         if (wantsThreadFields && !firstAgentEntry) {
-          console.log(chalk.dim('  --title, --kind and --channel apply to the run\'s first post only: this one is a follow-up in its thread.'));
+          console.log(chalk.dim('  --title, --kind, --channel and --priority apply to the run\'s first post only: this one is a follow-up in its thread.'));
         } else if (firstAgentEntry && threadFields.notice) {
           console.error(threadFields.notice);
         }
@@ -2126,6 +2146,8 @@ export function registerAutomationsCommand(program: Command): void {
         if (entry.summary?.length) {
           console.log(chalk.dim(`  summary: ${entry.summary.map((r) => `${r.key}=${r.value}`).join(' · ')}`));
         }
+        // The app rings it (his phone is only reachable from there); with the app closed, the Mac does.
+        if (entry.priority === 'priority' && project) await ringRunPost(formatRef(project, slug, runId));
         // Retention is ANNOUNCED, never silent — the same rule the answered-
         // question prune follows. A channel that quietly loses its history is
         // indistinguishable from one that was never written to.
@@ -2192,7 +2214,7 @@ export function registerAutomationsCommand(program: Command): void {
           }
           const when = e.at.slice(11, 16);
           const who = e.kind === 'agent' ? chalk.bold(manifest.title) : e.kind === 'user' ? chalk.bold(e.via === 'app' ? `the app ${e.app ?? ''}` : 'you') : chalk.dim('·');
-          const body = e.kind === 'system' ? chalk.dim(e.text) : e.text;
+          const body = e.kind === 'system' ? chalk.dim(e.text) : toldText(e);
           console.log(`  ${chalk.dim(when)} ${who} ${body}`);
           if (e.files?.length) console.log(chalk.dim(`         ${e.files.join(', ')}`));
         }

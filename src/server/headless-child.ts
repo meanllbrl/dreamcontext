@@ -21,7 +21,7 @@
 import { randomUUID } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { appendOpenLog } from '../lib/window-open-log.js';
-import { HEADLESS_START_MS, HeadlessSocket } from './headless-super.js';
+import { HEADLESS_START_MS, HeadlessSocket, OPEN_FAILED } from './headless-super.js';
 import { findLiveChat } from './routes/agent-chat-live.js';
 import { awaitTwinsGone } from './orphan-chats.js';
 import { rosterPermissionMode } from './routes/agent-sessions.js';
@@ -83,8 +83,8 @@ export async function startChildHeadless(o: HeadlessChildOpts): Promise<Headless
   const sessionId = o.resumeId ?? o.sessionId ?? randomUUID();
   if (o.resumeId && findLiveChat(o.resumeId)) return { ok: true, sessionId };
   if (o.resumeId) {
-    // A copy an earlier server left running this conversation is waited for, never ended, as a
-    // window's resume does (orphan-chats.ts): one conversation never has two writers.
+    // A copy an earlier server left running this conversation is waited for (ended only when its
+    // turn is over), as a window's resume does (orphan-chats.ts): one conversation never has two writers.
     if (!(await awaitTwinsGone(contextRoot, o.resumeId, '', HEADLESS_TWIN_WAIT_MS))) {
       appendOpenLog('child_headless_failed', { session: o.resumeId.slice(0, 8), refusal: 'earlier_copy_running' }, o.home);
       return { ok: false, why: 'an earlier copy of it is still running' };
@@ -110,6 +110,7 @@ export async function startChildHeadless(o: HeadlessChildOpts): Promise<Headless
       ...(o.sleep ? { sleep: true } : {}),
       ...(o.member ? { memberCrew: o.member, memberCrewCap: [o.member] } : {}),
     });
+    if (sock.refusal === OPEN_FAILED) throw new Error(OPEN_FAILED);
   } catch (err) {
     appendOpenLog('child_headless_failed', { session: short, error: String((err as Error)?.message ?? err).slice(0, 120) }, o.home);
     sock.close();

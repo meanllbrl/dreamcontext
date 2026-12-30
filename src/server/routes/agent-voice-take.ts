@@ -27,10 +27,11 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { createReadStream, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { sendJson, sendError, parseJsonBody } from '../middleware.js';
 import { isDesktop } from '../desktop.js';
 import { isPhoneSocket } from '../phone-origin.js';
+import { fileEtag, REVALIDATE, serveMedia } from '../media.js';
 import { VoiceGate, MAX_STT_BYTES, PHONE_MAX_STT_BYTES } from '../../lib/voice/limits.js';
 import {
   openLongTake, appendChunk, readLongRecord, deleteLongTake, finishLongTake, longTakeStatus,
@@ -296,7 +297,7 @@ export async function handleTakeDelivered(req: IncomingMessage, res: ServerRespo
 
 /**
  * The audio, as a WAV, with single byte ranges: iOS Safari will not play (or seek) a media
- * element whose server ignores `Range`. Private, never cached by an intermediary.
+ * element whose server ignores `Range`. Private: kept by his own device only.
  */
 export async function handleTakeAudio(req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string): Promise<void> {
   if (!gated(res)) return;
@@ -307,25 +308,9 @@ export async function handleTakeAudio(req: IncomingMessage, res: ServerResponse,
   if (!rec) return;
   const size = short ? fileSize(rec.wavPath) : longTakeAudioSize(rec.ref);
   if (size === null) { sendError(res, 404, 'unknown_take', 'No such voice recording.'); return; }
-  const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''));
-  let start = 0;
-  let end = size - 1;
-  if (range && (range[1] || range[2])) {
-    if (range[1]) { start = Number(range[1]); end = range[2] ? Math.min(Number(range[2]), size - 1) : size - 1; } else { start = Math.max(0, size - Number(range[2])); }
-    if (!(start <= end) || start >= size) {
-      res.writeHead(416, { 'Content-Range': `bytes */${size}` });
-      res.end();
-      return;
-    }
-  }
-  const headers: Record<string, string | number> = {
-    'Content-Type': 'audio/wav', 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store',
-    'Content-Length': end - start + 1,
-  };
-  if (range) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
-  res.writeHead(range ? 206 : 200, headers);
-  if (req.method === 'HEAD') { res.end(); return; }
-  const stream = createReadStream(rec.wavPath, { start, end });
-  stream.on('error', () => res.destroy());
-  stream.pipe(res);
+  // Kept by the device that played it, and asked about by its tag (owner 2026-12-27: each play
+  // downloaded the note again).
+  let mtimeMs: number;
+  try { mtimeMs = statSync(rec.wavPath).mtimeMs; } catch { sendError(res, 404, 'unknown_take', 'No such voice recording.'); return; }
+  serveMedia(req, res, rec.wavPath, size, 'audio/wav', REVALIDATE, fileEtag({ size, mtimeMs }));
 }

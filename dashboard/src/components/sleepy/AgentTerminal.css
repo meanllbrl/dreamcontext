@@ -2279,3 +2279,37 @@
 /* The Chat page's landing (ChatLanding): its process-less pane fills the surface like a tab's. */
 .agent-chat-landing { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; height: 100%; }
 .agent-chat-landing > .agent-pane-chat { flex: 1 1 auto; min-height: 0; }
+
+/* ── One chat per window (owner 2026-12-26): the drawer's rows are the tabs, so the head is only
+   each chat's name, and side by side there is ONE right panel, right of the chats. ── */
+.agent-overlay-tabs[data-solo] > .agent-pane-tabbar { padding: 0 var(--space-3); }
+.agent-overlay-tabs[data-solo] > .agent-pane-tabbar:last-child::after { content: none; }
+.agent-overlay-tabs[data-solo] .agent-tab,
+.agent-overlay-tabs[data-solo] .agent-tab.active {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+  padding: 0 var(--space-1);
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  cursor: default;
+}
+.agent-overlay-tabs[data-solo][data-split] > .agent-pane-tabbar:not(.active) .agent-tab { color: var(--color-text-secondary); }
+.agent-overlay-tabs[data-solo] .agent-tab:focus-visible { box-shadow: 0 0 0 2px var(--color-border-focus); }
+.agent-overlay-tabs[data-solo] .agent-tab-title { flex: 1 1 auto; min-width: 0; }
+.agent-overlay-tabs[data-solo] .agent-tab-kind[data-session-kind="chat"] { display: none; }
+.agent-overlay-tabs[data-solo] .agent-tab-btn.stand-alone { opacity: 1; }
+.agent-overlay-tabs[data-solo][data-split],
+.agent-panes.split { box-sizing: border-box; padding-right: var(--shared-panel-w, 0px); }
+.agent-panel-dock { position: absolute; inset: 0; z-index: 5; pointer-events: none; }
+.agent-panel-dock > .chat-side-slide > * { pointer-events: auto; }
+/* Two chats and the panel: Send keeps its place. The terminal and the browser stand in the panel's
+   own head right beside, and a branch cut to one letter says nothing. */
+@container chatcmp (max-width: 380px) {
+  .agent-panes.split .chat-cmp-toolbar :is([data-testid="chat-cmp-terminal"], [data-testid="chat-cmp-browser"], .pin-inline) { display: none; }
+}

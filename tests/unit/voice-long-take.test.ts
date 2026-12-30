@@ -381,6 +381,12 @@ describe('the routes', () => {
     expect(audio.status()).toBe(206);
     expect(audio.headers()['Content-Range']).toBe(`bytes 0-43/${pcm.length + 44}`);
     expect(audio.raw().toString('ascii', 0, 4)).toBe('RIFF');
+    // A device that holds it asks by its tag and downloads nothing (owner 2026-12-27).
+    const tag = String(audio.headers().ETag);
+    expect(tag).toMatch(/^W\/"/);
+    const again = makeRes();
+    await handleTakeAudio(makeReq('GET', `/api/agent/voice/take/${ref}/audio`, '', { 'if-none-match': tag }), again.res, { ref }, ROOT);
+    expect(again.status()).toBe(304);
 
     // A sent voice note is kept: the delete refuses it.
     const del = makeRes();

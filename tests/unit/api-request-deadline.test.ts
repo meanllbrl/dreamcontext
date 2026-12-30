@@ -132,15 +132,15 @@ describe('what a wait draws', () => {
 
   it("the desktop stage names the member while its conversation opens, never a blank stage", () => {
     const surface = read('components/sleepy/super/SuperSurface.tsx');
-    expect(surface).toMatch(/props\.page && !superSession && !member\.refusal && !remote && <MemberOpeningLine slug=\{member\.slug\} \/>/);
+    expect(surface).toMatch(/props\.page && !superSession && !member\.refusal && !remote && !props\.heldChat && <MemberOpeningLine slug=\{member\.slug\} \/>/);
     const stage = read('components/sleepy/super/MemberStage.tsx');
-    expect(stage).toMatch(/export function MemberOpeningLine[\s\S]*?t\('superStage\.member\.opening'\)/);
+    expect(stage).toMatch(/export function MemberOpeningLine[\s\S]*?t\(slow \? 'superStage\.member\.openingSlow' : 'superStage\.member\.opening'\)/);
   });
 
   it('a photo on its way shows the figure under it, never a grey square', () => {
     const av = read('components/agents/AgentAvatar.tsx');
-    expect(av).toMatch(/\{!loaded && <AgentFigure slug=\{slug\} face=\{stamped\} size=\{size\} \/>\}/);
-    expect(av).toMatch(/onLoad=\{\(\) => setLoadedSrc\(src\)\}/);
+    expect(av).toMatch(/\{!loaded && \(last \? <img className="agent-av__last" src=\{last\} alt="" \/> : <AgentFigure slug=\{slug\} face=\{stamped\} size=\{size\} \/>\)\}/);
+    expect(av).toMatch(/onLoad=\{\(\) => \{ photoLoaded\(src\); setShown\(\{ who, src \}\); \}\}/);
     expect(av).toMatch(/img\?\.complete && img\.naturalWidth > 0/);
     const css = read('components/agents/AgentAvatar.css');
     expect(css).toMatch(/\.agent-av--loading img \{[^}]*opacity: 0;/);

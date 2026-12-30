@@ -3,6 +3,7 @@ import { join, relative } from 'node:path';
 import fg from './glob.js';
 import { readFrontmatter } from './frontmatter.js';
 import { isDiagramPage } from './knowledge-paths.js';
+import { runInSlices, runSteps, type Steps } from './slices.js';
 import {
   isExcalidrawPath,
   extractExcalidrawText,
@@ -102,7 +103,8 @@ export function lightKnowledgeEntry(e: KnowledgeEntry): LightKnowledgeEntry {
  * Every page as last parsed, per knowledge folder, kept while its file is the same (size and
  * mtime). The server lists knowledge on every page poll and live change; re-reading and
  * re-parsing every file each time held its only thread 100-330 ms on a 300-page brain (CPU
- * profile of the load gate, 2026-12-14). Only files present at the last build are kept.
+ * profile of the load gate, 2026-12-14). Only files present at the last build are kept. A page is
+ * kept the moment it is parsed, so two sliced builds of a cold brain share the reading.
  */
 interface ParsedPage { stamp: string; indexable: boolean; entry: KnowledgeEntry }
 const parsedByDir = new Map<string, Map<string, ParsedPage>>();
@@ -153,10 +155,16 @@ function parsePage(file: string, knowledgeDir: string, mtimeMs: number, stamp: s
   return { stamp, indexable, entry };
 }
 
-export function buildKnowledgeIndex(
-  contextRoot: string,
-  options: KnowledgeIndexOptions = {},
-): KnowledgeEntry[] {
+export function buildKnowledgeIndex(contextRoot: string, options: KnowledgeIndexOptions = {}): KnowledgeEntry[] {
+  return runSteps(knowledgeIndexSteps(contextRoot, options));
+}
+
+/** {@link buildKnowledgeIndex} for the server: the same rows, other requests let in between files. */
+export function buildKnowledgeIndexInSlices(contextRoot: string, options: KnowledgeIndexOptions = {}): Promise<KnowledgeEntry[]> {
+  return runInSlices(knowledgeIndexSteps(contextRoot, options));
+}
+
+function* knowledgeIndexSteps(contextRoot: string, options: KnowledgeIndexOptions): Steps<KnowledgeEntry[]> {
   const knowledgeDir = join(contextRoot, 'knowledge');
   if (!existsSync(knowledgeDir)) return [];
 
@@ -166,18 +174,24 @@ export function buildKnowledgeIndex(
   const boardDirs = diagramFolderDirs(files);
   const entries: KnowledgeEntry[] = [];
 
-  const had = parsedByDir.get(knowledgeDir);
-  const next = new Map<string, ParsedPage>();
+  let pages = parsedByDir.get(knowledgeDir);
+  if (!pages) {
+    if (parsedByDir.size >= PARSED_DIRS_MAX) parsedByDir.clear();
+    parsedByDir.set(knowledgeDir, pages = new Map());
+  }
+  const present = new Set<string>();
   for (const file of files) {
+    yield;
     let st: { size: number; mtimeMs: number };
     try { st = statSync(file); } catch { continue; } // vanished between the listing and here
     const stamp = `${st.size}:${st.mtimeMs}`;
-    let page = had?.get(file);
+    let page = pages.get(file);
     if (!page || page.stamp !== stamp) {
       page = parsePage(file, knowledgeDir, st.mtimeMs, stamp) ?? undefined;
       if (!page) continue; // unreadable: skipped, read again next time
     }
-    next.set(file, page);
+    pages.set(file, page);
+    present.add(file);
     if (isDarkDiagramSibling(file, boardDirs, page.indexable)) continue;
     const slug = page.entry.slug;
     // knowledge/features/** is excluded by default — the snapshot Features
@@ -187,8 +201,7 @@ export function buildKnowledgeIndex(
     // A copy: a caller may change its rows, the remembered page stays as read.
     entries.push({ ...page.entry, tags: [...page.entry.tags], ...(page.entry.paths ? { paths: [...page.entry.paths] } : {}) });
   }
-  if (parsedByDir.size >= PARSED_DIRS_MAX && !parsedByDir.has(knowledgeDir)) parsedByDir.clear();
-  parsedByDir.set(knowledgeDir, next);
+  for (const file of pages.keys()) if (!present.has(file)) pages.delete(file);
 
   entries.sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;

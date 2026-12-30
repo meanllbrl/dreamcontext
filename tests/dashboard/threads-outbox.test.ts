@@ -245,30 +245,80 @@ describe('he writes while a message of his is on its way', () => {
   });
 });
 
-describe('an answer to a question is one message (soru-2)', () => {
-  const say = (text: string, ref = 'orchard:p1', intent: 'job' | 'fyi' = 'job') => ({ text, place: { ref }, where: 'Atlas', intent, mentions: [] });
-  beforeEach(async () => { disk.clear(); full = false; await reload(); });
-  it('the same answer that was not heard of goes again as itself, from whichever box it left', () => {
-    const id = m.sendStarted(BOX, say('Yes'));
-    expect(m.keptAnswer('orchard:p1', 'Yes')).toBeNull();
-    expect(m.readSending('orchard:p1')).toBe(true);
-    expect(m.readSending('orchard:p2')).toBe(false);
-    expect(m.readSending(null)).toBe(false);
-    m.sendFailed(id, 'why');
-    expect(m.readSending('orchard:p1')).toBe(false);
-    expect(m.keptAnswer('orchard:p1', 'Yes')).toBe(id);
-    expect(m.keptAnswer('orchard:p1', 'No')).toBeNull();
-    expect(m.keptAnswer('orchard:p2', 'Yes')).toBeNull();
-    expect(m.sendAgain(id)?.id).toBe(id);
+it('a send with no signal fails at once', () => {
+  expect(src('../../hooks/useThreads.ts')).toMatch(/mutationFn: threadsWrite\.say,[\s\S]{0,140}networkMode: 'always'/);
+});
+
+describe('what he sent is on screen at once (owner 2026-12-26)', () => {
+  const drawn = (kept: string[], place = UNDER_A) => m.stillGoing(m.goingFor(m.readGoing(), place), new Set(kept)).map((g) => g.text);
+  it('drawn from the send until the server\'s copy is there: never a gap, never twice', () => {
+    const id = m.sendStarted(BOX, msg('Ship it on Friday'));
+    expect(drawn([])).toEqual(['Ship it on Friday']);
+    // The copy can be there before the answer is.
+    expect(drawn([id])).toEqual([]);
+    m.sendLanded(id);
+    expect(drawn([])).toEqual(['Ship it on Friday']);
+    expect(drawn([id])).toEqual([]);
+    expect(disk.size).toBe(0);
   });
-  it('an FYI of the same word is another message', () => {
-    m.sendFailed(m.sendStarted(BOX, say('Yes', 'orchard:p1', 'fyi')), 'why');
-    expect(m.keptAnswer('orchard:p1', 'Yes')).toBeNull();
+  it('the same word twice is two messages; one failing never hides or doubles the other', () => {
+    const [a, b] = [m.sendStarted(BOX, msg('yes')), m.sendStarted(BOX, msg('yes'))];
+    expect(drawn([])).toHaveLength(2);
+    m.sendFailed(a, 'threads.say.failed');
+    m.sendLanded(b);
+    expect(drawn([b])).toEqual([]);
+    m.sendAgain(a);
+    expect(drawn([b])).toEqual(['yes']);
+    expect(drawn([a, b])).toEqual([]);
   });
-  it('Yes and No never let go of a message by themselves, and a send with no signal fails at once', () => {
-    const answer = /const answer = \(word: string\) => \{[\s\S]*?\n  \};/.exec(src('ThreadSendBox.tsx'))![0];
-    expect(answer).toMatch(/keptAnswer\(askedRef, word\)/);
-    expect(answer).not.toMatch(/dropMessage/);
-    expect(src('../../hooks/useThreads.ts')).toMatch(/mutationFn: threadsWrite\.say,[\s\S]{0,140}networkMode: 'always'/);
+  it('one that did not go leaves this row for the one with why and Try again', () => {
+    const id = m.sendStarted(BOX, msg('Ship it'));
+    m.sendFailed(id, 'threads.say.failed');
+    expect(drawn([])).toEqual([]);
+    expect(m.readFailed(BOX)).toHaveLength(1);
+  });
+  it('one whose answer was lost, though the server has it, is not said to have failed', () => {
+    const [a, b] = [m.sendStarted(BOX, msg('Ship it')), m.sendStarted(BOX, msg('And the tablet'))];
+    // The copy came first: the one on its way keeps its record until its own answer.
+    m.serverHolds(new Set([a]));
+    expect(disk.size).toBe(2);
+    m.sendFailed(a, 'threads.say.failed');
+    m.sendFailed(b, 'threads.say.failed');
+    m.serverHolds(new Set([a]));
+    expect(m.readFailed(BOX).map((x) => x.id)).toEqual([b]);
+    expect(m.sendAgain(a)).toBeNull();
+    expect(disk.size).toBe(1);
+  });
+  it('every view that reads his messages says which the server holds', () => {
+    for (const f of ['ThreadPanel.tsx', 'PhoneThreadsChat.tsx', 'ThreadsFeed.tsx']) expect(src(f)).toMatch(/useServerHolds\(/);
+  });
+  it('only in its own place', () => {
+    m.sendStarted(BOX, msg('Ship it'));
+    expect(m.goingFor(m.readGoing(), { ref: 'orchard:post-b' })).toEqual([]);
+    expect(m.goingFor(m.readGoing(), { channel: null })).toEqual([]);
+  });
+  it('a landed one no view will ever hold goes after a while', () => {
+    vi.useFakeTimers();
+    try {
+      m.sendLanded(m.sendStarted(BOX, msg('Ship it')));
+      expect(m.readGoing()).toHaveLength(1);
+      vi.advanceTimersByTime(31_000);
+      expect(m.readGoing()).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+describe('the server\'s copy is the row he already saw', () => {
+  it('a thread names his line by the message\'s own id, from the server\'s page and from the feed row alike', async () => {
+    const { threadsLines } = await import('../../dashboard/src/components/threads/threadsModel.js');
+    const { detailFromFeed, sayIdsOf } = await import('../../dashboard/src/components/threads/threadsLocal.js');
+    const post = {
+      ref: 'orchard:atlas:x', project: 'orchard', author: { kind: 'member', name: 'Atlas' }, source: 'post', title: 'A', body: 'b', priority: 'normal', postKind: null,
+      channel: null, channelArchived: false, at: '2026-12-26T10:00:00.000Z', unread: false, replies: [], handed: [], last: '', lastId: '',
+      said: [{ kind: 'owner', at: '2026-12-26T10:01:00.000Z', text: 'Ship it', sayId: 'say-0123456789abcdef' }],
+    } as never;
+    const detail = detailFromFeed(post);
+    expect([...sayIdsOf(detail.entries)]).toEqual(['say-0123456789abcdef']);
+    expect(threadsLines(detail).find((l) => l.kind === 'owner')?.key).toBe('say-0123456789abcdef');
   });
 });

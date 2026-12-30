@@ -64,7 +64,7 @@ describe('a far project\'s facts', () => {
 });
 
 describe('GET /agent/sessions?summary=1', () => {
-  it('answers the window and tab counts and the Super flag, never titles or drafts', async () => {
+  it('answers the windows with their chats by name and the Super flag, never the drafts', async () => {
     const { handleAgentSessionsGet } = await import('../../src/server/routes/agent-sessions.js');
     const realDesktop = process.env.DREAMCONTEXT_DESKTOP;
     process.env.DREAMCONTEXT_DESKTOP = '1';
@@ -94,8 +94,7 @@ describe('GET /agent/sessions?summary=1', () => {
     // plan-r10 1: each AI Team member's owner-facing facts ride along, and every session a member
     // Super holds (field 2026-11-18); this project has none. mainUnread (okunmadi-sayisi C8,
     // dd02fa3ba): main Super's unread count for the drawer, rail and tabs; 0 with the Super off.
-    expect(json).toEqual({ windows: 1, tabs: 2, superOn: false, superWorking: 0, superAsking: false, superWaiting: 0, perWindow: [{ id: 'main', name: 'Chat', tabs: 2 }], members: [], memberHeld: [], mainUnread: 0 });
-    expect(body).not.toContain('Secret plan');
+    expect(json).toEqual({ windows: 1, tabs: 2, superOn: false, superWorking: 0, superAsking: false, superWaiting: 0, perWindow: [{ id: 'main', name: 'Chat', tabs: 2, chats: [{ id: '11111111-1111-4111-8111-111111111111', title: 'Secret plan' }] }], members: [], memberHeld: [], mainUnread: 0 });
     expect(body).not.toContain('private draft');
   });
 });

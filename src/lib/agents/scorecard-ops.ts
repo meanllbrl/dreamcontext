@@ -3,8 +3,8 @@ import { basename, dirname, join } from 'node:path';
 import { vaultNameForContextRoot } from '../app-link.js';
 import { readThreadRun } from '../automations/threads.js';
 import { listInsights, readCache } from '../lab/store.js';
-import { bindingSeriesOf } from '../lab/sync.js';
-import type { SeriesPoint } from '../lab/types.js';
+import { pickHeadline } from '../lab/headline.js';
+import type { InsightManifest, SeriesPoint } from '../lab/types.js';
 import { conversationKeysFromEnv, findQuoteTurn, OWNER_WORDS_MAX_AGE_DAYS, quoteCovers, readOwnerTurns, sameConversation } from '../owner-words.js';
 import { rateAskAnchor } from '../automations/super-quiet.js';
 import { isDeliveryNoteEntries, listAgentHistory, recentRunFacts, requestFacts, superJobSession, type HistorySession, type ListHistoryOptions } from './history.js';
@@ -641,18 +641,16 @@ export interface GoalInput {
 }
 
 /** The insight's binding series and latest value in this project, or null when it is gone or not numeric. */
-export function goalSeries(projectRoot: string, insight: string): { title: string; latest: number; points: SeriesPoint[]; unit: string | null } | null {
+export function goalSeries(projectRoot: string, insight: string): { title: string; latest: number; part: string | null; points: SeriesPoint[]; unit: string | null } | null {
   const contextRoot = contextRootOf(projectRoot);
   let manifest;
   try { manifest = listInsights(contextRoot).find((i) => i.slug === insight); } catch { manifest = undefined; }
   if (!manifest) return null;
   let cache;
   try { cache = readCache(contextRoot, insight); } catch { cache = null; }
-  if (!cache || typeof cache.latest !== 'number' || !Number.isFinite(cache.latest)) return null;
-  const series = bindingSeriesOf(Array.isArray(cache.series) ? cache.series : [], manifest.binding ?? null);
-  const points = (series?.points ?? []).filter((p) => typeof p.v === 'number' && Number.isFinite(p.v));
-  if (points.length === 0) return null;
-  return { title: manifest.title, latest: cache.latest, points, unit: cache.unit ?? null };
+  const h = pickHeadline(manifest, cache);
+  if (!cache || h.value === null || h.points.length === 0) return null;
+  return { title: manifest.title, latest: h.value, part: h.part, points: h.points, unit: cache.unit ?? null };
 }
 
 export interface GoalCandidate {
@@ -660,6 +658,8 @@ export interface GoalCandidate {
   title: string;
   /** Its cached latest number, or null (never synced, or no single number). */
   latest: number | null;
+  /** The part `latest` belongs to when the insight's parts have no total, else null. */
+  part: string | null;
   unit: string | null;
   /** It can be the main goal: a numeric latest and a dated binding series (`goalSeries`). */
   numeric: boolean;
@@ -669,16 +669,16 @@ export interface GoalCandidate {
  *  link; the goal form keeps only those, "Watch" takes any. */
 export function goalCandidates(projectRoot: string): GoalCandidate[] {
   const contextRoot = contextRootOf(projectRoot);
-  let all: Array<{ slug: string; title: string; unit: string | null }> = [];
+  let all: InsightManifest[] = [];
   try { all = listInsights(contextRoot); } catch { all = []; }
   const out: GoalCandidate[] = [];
   for (const i of all) {
     const g = goalSeries(projectRoot, i.slug);
-    if (g) { out.push({ slug: i.slug, title: g.title, latest: g.latest, unit: g.unit, numeric: true }); continue; }
+    if (g) { out.push({ slug: i.slug, title: g.title, latest: g.latest, part: g.part, unit: g.unit, numeric: true }); continue; }
     let cache;
     try { cache = readCache(contextRoot, i.slug); } catch { cache = null; }
-    const latest = cache && typeof cache.latest === 'number' && Number.isFinite(cache.latest) ? cache.latest : null;
-    out.push({ slug: i.slug, title: i.title, latest, unit: cache?.unit ?? i.unit ?? null, numeric: false });
+    const h = pickHeadline(i, cache);
+    out.push({ slug: i.slug, title: i.title, latest: h.value, part: h.part, unit: cache?.unit ?? i.unit ?? null, numeric: false });
   }
   return out;
 }
@@ -793,6 +793,8 @@ export interface WatchFacts {
   /** A single number to show (`latest` is it). */
   numeric: boolean;
   latest: number | null;
+  /** The part `latest` belongs to when the insight's parts have no total, else null. */
+  part: string | null;
   unit: string | null;
   /** Last successful sync, or null (never synced). */
   fetchedAt: string | null;
@@ -818,26 +820,21 @@ export function insightFacts(projectRoot: string, insight: string, fallbackTitle
   const contextRoot = contextRootOf(projectRoot);
   let manifest;
   try { manifest = listInsights(contextRoot).find((i) => i.slug === insight); } catch { manifest = undefined; }
-  const none: WatchFacts = { here: true, gone: true, title: fallbackTitle, numeric: false, latest: null, unit: null, fetchedAt: null, freshness: 'never', ttlMinutes: 0, error: null, errorAt: null, points: [] };
+  const none: WatchFacts = { here: true, gone: true, title: fallbackTitle, numeric: false, latest: null, part: null, unit: null, fetchedAt: null, freshness: 'never', ttlMinutes: 0, error: null, errorAt: null, points: [] };
   if (!manifest) return none;
   let cache;
   try { cache = readCache(contextRoot, insight); } catch { cache = null; }
   const ttl = Number.isFinite(manifest.refresh?.ttl_minutes) ? manifest.refresh.ttl_minutes : 0;
   const { freshness } = insightFreshness(cache, ttl, now);
-  const latest = cache && typeof cache.latest === 'number' && Number.isFinite(cache.latest) ? cache.latest : null;
-  let points: SeriesPoint[] = [];
-  if (latest !== null) {
-    const series = bindingSeriesOf(Array.isArray(cache?.series) ? cache!.series : [], manifest.binding ?? null);
-    points = (series?.points ?? []).filter((p) => typeof p.v === 'number' && Number.isFinite(p.v));
-  }
+  const { value: latest, part, points } = pickHeadline(manifest, cache);
   return {
     here: true, gone: false, title: safeLabel(manifest.title) || fallbackTitle,
-    numeric: latest !== null, latest, unit: cache?.unit ?? manifest.unit ?? null,
+    numeric: latest !== null, latest, part, unit: cache?.unit ?? manifest.unit ?? null,
     fetchedAt: cache?.fetchedAt && Number.isFinite(Date.parse(cache.fetchedAt)) ? cache.fetchedAt : null,
     freshness, ttlMinutes: ttl,
     error: cache?.error ? String(cache.error) : null,
     errorAt: cache?.error && cache.errorAt ? cache.errorAt : null,
-    points,
+    points: latest === null ? [] : points,
   };
 }
 

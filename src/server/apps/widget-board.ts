@@ -57,7 +57,7 @@ import { superSanitizeOpts } from '../../lib/super/inbox.js';
 import { mapLimit, roundFaceImage } from './threads-widget-images.js';
 import { getInsight, isSafeInsightSlug, listInsights, readCache } from '../../lib/lab/store.js';
 import { insightTtlMinutes, lastConfirmedMs } from '../../lib/lab/sync.js';
-import { insightFallbackDoc, insightHeadline, labWidgetSizes, type InsightHeadline } from '../../lib/lab/widget-headline.js';
+import { figureLabel, insightFallbackDoc, insightHeadline, labWidgetSizes, type InsightHeadline } from '../../lib/lab/widget-headline.js';
 import { autoSyncSlugs } from '../../lib/lab/auto-sync.js';
 import type { InsightManifest } from '../../lib/lab/types.js';
 import { startLabSyncJob } from '../lab-sync-job.js';
@@ -934,7 +934,9 @@ function labRows(res: ServerResponse, source: string, entry: WidgetStore[string]
     v: 1, app: { name: v.name },
     widget: { id: LAB_WIDGET_ID, title: h.title, sizes: labWidgetSizes(h.render), every: DC_EVERY },
     every: DC_EVERY, fetchedAt: new Date(deps.now()).toISOString(),
-    headline: h, ref: source, doc: insightFallbackDoc(h),
+    // A script already on a phone draws `unit` beside the number, so the part's name travels there;
+    // with no single number it draws the doc, which says so.
+    ...(h.noNumber ? {} : { headline: { ...h, unit: figureLabel(h) || null } }), ref: source, doc: insightFallbackDoc(h),
   });
 }
 

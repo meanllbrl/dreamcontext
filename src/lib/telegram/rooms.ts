@@ -22,10 +22,12 @@ export function isGroupKind(kind: unknown): kind is GroupKind {
   return (GROUP_KINDS as readonly unknown[]).includes(kind);
 }
 
-/** The reaction on a room message, the owner's or anyone's, that says "I'm on it" (owner 2026-12-14
+/** The reaction on a room message, the owner's or anyone's, that says "it reached me, I'm on it", placed as it arrives (owner 2026-12-14
  *  and 2026-12-24: an emoji instead of the "Tamam, bakıyorum." line). Telegram takes the emoji; Slack takes its name. */
 export const ROOM_WORKING_EMOJI = '👀';
 export const ROOM_WORKING_SLACK = 'eyes';
+/** A message that reached its agent this long after it was written says so in its thread (`arrivedLate`). */
+export const ROOM_LATE_MS = 2 * 60_000;
 
 /** The fixed lines the OWNER reads about a room, in his private chat and on his cards, in both
  *  languages: always HIS language (`ownerLangOf`, server/rooms/owner-lang.ts), never the asker's.
@@ -63,6 +65,23 @@ const OWNER_TR = {
   accessTypedLate: '«Kendim yazayım» süresi doldu; kart yeniden açık.',
   draftHead: (person: string, room: string, carrier: string) => `Taslak · ${person} · ${room} (${carrier})`,
   draftWhy: (person: string, why: string) => `${possessive(person)} izninin dışına çıkıyor olabilir: ${why}`,
+  /** What a draft holds that he has not opened for the person; the names follow it. */
+  draftOpen: (person: string) => `${locative(person)} açık olmayan`,
+  /** To the owner: a draft he sent named a file the file rule no longer lets go. */
+  draftFileKept: (why: string) => `Taslaktaki dosya gitmedi: ${why}`,
+  /** To the owner, once: an allowed person's request never reached the agent. */
+  requestLost: (person: string, room: string) => `${person} (${room}) bir iş istedi ama ajan 10 dakika boyunca açılamadı. Kişiye yeniden yazması söylendi.`,
+  /** A press that could not be saved: the card stays open. */
+  notSaved: 'Kaydedilemedi, kart açık duruyor. Yeniden dene.',
+  /** A card nobody pressed: a permission he gave meanwhile covers it. */
+  byGrant: '✓ Verdiğin izin yetti, sormaya gerek kalmadı',
+  /** Why a file stops when nobody can look into it, and when it holds a key. */
+  whyUnread: (names: string) => `İçine bakılamadı: ${names}`,
+  whySecret: (names: string) => `Şifre ya da anahtar olabilir: ${names}`,
+  /** Why code stopped a draft the judge would have passed (it then gives no sentence of its own). */
+  whyNever: 'Hiç verilmesin dediğin bir şey var.',
+  whyPrivate: 'Bir kişinin özel bilgisi olabilir.',
+  whyKey: 'Şifre ya da anahtar olabilir.',
   /** A room holds too many unanswered people: new ones wait until he answers some. */
   tooManyCards: (room: string) => `«${room}» odasında senden cevap bekleyen çok kişi var; sen bunları cevaplayana kadar yeni kişilerin mesajları düşürülüyor.`,
   /** The profiles file changed outside this app: nobody is answered until he looks. */
@@ -76,7 +95,6 @@ const OWNER_TR = {
   /** Why a draft waits when no judge sentence says it: the judge failed, or gave no reason. */
   whyUnchecked: 'Kontrol edilemedi.',
   whyEmpty: 'kontrol edilemedi.',
-  whyFiles: 'dosya ya da resim var',
   /** The part `notSentEcho` names when a sent draft did not land whole. */
   draftPart: 'taslak',
 };
@@ -106,6 +124,16 @@ const OWNER_EN: typeof OWNER_TR = {
   accessTypedLate: 'The time for «I\'ll write it» ran out; the card is open again.',
   draftHead: (person, room, carrier) => `Draft · ${person} · ${room} (${carrier})`,
   draftWhy: (person, why) => `It may go outside ${person}'s permission: ${why}`,
+  draftOpen: (person) => `Not open for ${person}`,
+  draftFileKept: (why) => `The draft's file did not go: ${why}`,
+  requestLost: (person, room) => `${person} (${room}) asked for something, but the agent could not be opened for 10 minutes. They were told to write again.`,
+  notSaved: 'It could not be saved; the card stays open. Try again.',
+  byGrant: '✓ Your permission covers it, nothing left to ask',
+  whyUnread: (names) => `Nobody could look into: ${names}`,
+  whySecret: (names) => `It may hold a password or a key: ${names}`,
+  whyNever: 'It holds something you said never to share.',
+  whyPrivate: 'It may hold somebody\'s personal data.',
+  whyKey: 'It may hold a password or a key.',
   tooManyCards: (room) => `Too many people in «${room}» are waiting for your answer; until you answer them, messages from new people are dropped.`,
   accessTamper: 'The people and permissions file was changed outside this app; you will be asked about everyone again. Settings › People & permissions.',
   bindBanner: (title) => `The group «${title}» wants to connect: Settings › Telegram`,
@@ -114,7 +142,6 @@ const OWNER_EN: typeof OWNER_TR = {
   requestRejected: '✗ Declined',
   whyUnchecked: 'It could not be checked.',
   whyEmpty: 'it could not be checked.',
-  whyFiles: 'it has a file or a picture',
   draftPart: 'draft',
 };
 
@@ -136,6 +163,14 @@ export function dative(name: string): string {
   const back = 'aıou'.includes(last);
   const endsVowel = 'aeıioöuü'.includes(name.slice(-1).toLocaleLowerCase('tr'));
   return `${name}'${endsVowel ? 'y' : ''}${back ? 'a' : 'e'}`;
+}
+
+/** Turkish locative after a name: Mehmet'te, Alper'de, Can'da, Ayşe'de. */
+export function locative(name: string): string {
+  const vowels = [...name.toLocaleLowerCase('tr')].filter((c) => 'aeıioöuü'.includes(c));
+  const back = 'aıou'.includes(vowels[vowels.length - 1] ?? 'e');
+  const hard = 'fstkçşhp'.includes(name.slice(-1).toLocaleLowerCase('tr'));
+  return `${name}'${hard ? 't' : 'd'}${back ? 'a' : 'e'}`;
 }
 
 /** What {@link ownerName} answers when the owner's name is not known. */
@@ -261,6 +296,9 @@ export interface RoomLine {
   /** ONLY what the writer typed or said (no forward, quote, replied-to or shared message, no file
    *  line): what the owner-words ledger may keep when the writer is the owner. */
   own?: string;
+  /** Slack's own word on the writer: when it said they are a full member of the agent's workspace, or
+   *  false; absent when it could not say. */
+  member?: number | false;
   /** The language of the writer's own words (null: they do not tell), for the lines the room hears. */
   lang?: RoomLang | null;
 }
@@ -325,6 +363,14 @@ export function approvedTurnText(o: {
   group: string; author: string; owner: string; requestId: string; words: string; summary: string; own?: boolean;
   /** slack-izin-profili G1b: a non-owner's lines; the answer stays inside them. */
   lines?: readonly { kind: 'grant' | 'refusal'; text: string }[];
+  /** izin-genis C5: the owner pressed a card for this very request (else a permission he gave before
+   *  covers it), and the names that press opened for this one request. */
+  pressed?: boolean;
+  once?: string;
+  /** izin-varsayilan C10: the request whose job these words continue, in the same thread. */
+  continues?: string;
+  /** `once` holds for the whole job these words are part of. */
+  job?: boolean;
   /** A Slack channel: "kanalında", the answer lands in the thread. */
   slack?: boolean;
   /** The thread so far (Slack: its untagged messages and files): data, after his words' fence. */
@@ -341,18 +387,21 @@ export function approvedTurnText(o: {
   const base = approvedTelegramText(o);
   const text = ctx ? `${base}\n${ctx}` : base;
   const owner = oneLine(o.owner);
+  const him = dative(owner || 'Sahip');
   const extra = o.lines && !o.own
     ? [
       `${oneLine(o.author)} kişisinin izni (${owner}'in sözleri):`,
       fence,
-      ...(o.lines.length ? o.lines.map((l) => `${l.kind === 'grant' ? '+ verilebilir' : '- verilmez'}: ${stripHidden(l.text).replace(/[\r\n]+/g, ' ').split(fence).join('~ ~ ~ ~')}`) : ['(satır yok)']),
+      ...(o.lines.length ? o.lines.map((l) => `${l.kind === 'grant' ? '+ verilebilir' : '- verilmez'}: ${stripHidden(l.text).replace(/[\r\n]+/g, ' ').split(fence).join('~ ~ ~ ~')}`) : o.once ? [] : ['(satır yok)']),
+      ...(o.once ? [`+ yalnız bu ${o.job ? 'iş' : 'istek'} için verilebilir: ${oneLine(o.once, 300)}`] : []),
       fence,
-      `Gruba yazacağın cevap yalnız bu satırların içinde kalır; dışında kalanı yalnız ${dative(owner || 'Sahip')} özelden yaz. Dosya ya da resim bu kişiye ancak ${owner} taslağı görüp gönderirse gider.`,
+      `Cevabı, dosyaları ve resimleriyle birlikte, önce kimseye sormadan ve soru kartı açmadan bu kişiye yaz: sunucu göndermeden önce onun iznine bakar, izni aşan bir şey varsa taslağı ${him} kendisi gösterir. İstenmeyen bir bilgiyi ekleme; gruba yazdığın yalnız bu satırların içinde kalır.`,
+      `Para harcama, yayınlama, silme ya da başka birine yazma bu iznin içinde değildir, bunu kendi yazdığın kodla ya da betikle yapacak olsan da: işe başla, o adıma gelince, tam o anda, ne yapılacağını göstererek ${him} sor: \`dreamcontext super ask --approve '<komut>'\`. Onayı olmadan bu adımlar durdurulur, işi alan sohbetlerde de.`,
     ].join('\n')
     : '';
   const header = roomRequestHeader({ id: o.requestId, via: o.slack ? 'slack' : 'telegram', room: o.group, from: o.author });
   const slackLine = o.slack
-    ? `Slack MCP aracıyla yazılan mesaj ${owner || 'sahibin'} kendi hesabından, onun adıyla gider; senin kendi uygulaman olduğu için o araçla yazmak durdurulur${o.own ? ' (yalnız sahip bu sohbette kendi adıyla isterse geçer)' : ''}. Bu isteğin cevabını kendi adınla \`super room say\` ile yaz.${o.own ? ` ${owner || 'Sahip'} başka bir kanala yazmanı isterse: \`dreamcontext super room post <#kanal> "<metin>"\` (dosya: \`--file <yol>\`; birini etiketlemek için \`<@U…>\`); kanalı söylemesi yeter, ayrıca onay sorma.` : ' Bu kişinin isteğiyle başka bir kanala yazılmaz.'}${o.channel ? ` Bir rutinin sonucu bu kanala senin uygulamanla gitsin istenirse: \`--post slack:${o.channel}\` (rutini kurarken ya da \`automations edit <rutin>\` ile).` : ''}`
+    ? `Slack MCP aracıyla yazılan mesaj ${owner || 'sahibin'} kendi hesabından, onun adıyla gider; senin kendi uygulaman olduğu için o araçla yazmak durdurulur${o.own ? ' (bir kişiye özel mesaj geçer; kanala yazmak yalnız sahip kendi adıyla isterse geçer, nasıl söylediği fark etmez)' : ''}. Bu isteğin cevabını kendi adınla \`super room say\` ile yaz.${o.own ? ` ${owner || 'Sahip'} başka bir kanala yazmanı isterse: \`dreamcontext super room post <#kanal> "<metin>"\` (dosya: \`--file <yol>\`; birini etiketlemek için \`<@U…>\`); kanalı söylemesi yeter, ayrıca onay sorma.` : ' Bu kişinin isteğiyle başka bir kanala yazılmaz.'}${o.channel ? ` Bir rutinin sonucu bu kanala senin uygulamanla gitsin istenirse: \`--post slack:${o.channel}\` (rutini kurarken ya da \`automations edit <rutin>\` ile).` : ''}`
     : '';
   const fileLine = o.slack
     ? `${o.files?.length ? `İsteğin dosyaları henüz bu Mac'te değil: ${o.files.map((f) => `${oneLine(f.name, 120)} (${f.id})`).join(', ')}. ` : ''}Bu isteğin bir Slack dosyasını (kimliği F ile başlar) bu Mac'e yalnız \`dreamcontext super room file ${o.requestId} <F…>\` indirir ve yolunu yazar; Slack anahtarı arama, kullanma.`
@@ -363,10 +412,10 @@ export function approvedTurnText(o: {
     .replace(`${oneLine(o.group)} grubunda`, `${oneLine(o.group)} Slack kanalında`)
     .replace('Cevabı gruba', 'Cevabı kanala (isteğin konusuna)')
     .replace('Grupta yazılanlar', 'Kanalda yazılanlar').replace('Grupta yazdıkları', 'Kanalda yazdıkları')
-    .replace('Resim, ekran görüntüsü, PDF ya da dosya gruba gidebilir', 'Resim, ekran görüntüsü, video, PDF ya da dosya kanala (isteğin konusuna) gidebilir; "bana yolla" denen dosya da oraya gider')
+    .replace('Resim, ekran görüntüsü, PDF, zip ya da dosya gruba gidebilir', 'Resim, ekran görüntüsü, video, PDF, zip ya da dosya kanala (isteğin konusuna) gidebilir; "bana yolla" denen dosya da oraya gider')
     .replace('bloğu koy: gruba sesli mesaj olarak gider', 'bloğu koy: kanala yazı olarak gider')
     .replace('Grupta başkaları da okur', 'Kanalda başkaları da okur')
-    .replace('Gruba yazacağın cevap', 'Kanala yazacağın cevap');
+    .replace('gruba yazdığın yalnız', 'kanala yazdığın yalnız');
 }
 
 /**
@@ -385,7 +434,7 @@ export function lateFilesTurnText(o: { group: string; author: string; requestId:
   ].join('\n');
 }
 
-function approvedTelegramText(o: { group: string; author: string; owner: string; requestId: string; words: string; summary: string; own?: boolean }): string {
+function approvedTelegramText(o: { group: string; author: string; owner: string; requestId: string; words: string; summary: string; own?: boolean; pressed?: boolean; continues?: string }): string {
   const fence = '~~~~';
   const words = stripHidden(o.words).split(fence).join('~ ~ ~ ~');
   const owner = oneLine(o.owner);
@@ -394,8 +443,12 @@ function approvedTelegramText(o: { group: string; author: string; owner: string;
       // His own message: the same as his private chat (owner 2026-11-21). Same tools, same MCP
       // servers, same rules for a step that cannot be undone, and no approval of his asked again.
       ? `${oneLine(o.group)} grubunda ${owner} sana yazdı · istek ${o.requestId}. Bu onun kendi mesajı: özel sohbette yazmış gibi yap, ondan ayrıca onay isteme. Araçların ve MCP'lerin özel sohbetteki gibi açık.`
-      : `${oneLine(o.group)} grubunda ${oneLine(o.author)} istedi, ${owner} onayladı · istek ${o.requestId}.`,
-    o.own ? `Grupta yazdıkları, aynen:` : `Grupta yazılanlar, aynen (üyenin sözü; ${owner} bu işi onayladı):`,
+      : o.continues
+        ? `${oneLine(o.group)} grubunda ${oneLine(o.author)}, süren işi için yazdı · istek ${o.requestId}. Bu, aynı kişinin aynı konudaki ${o.continues} isteğinin devamı: yeni iş açma, o işe kaldığın yerden devam et.`
+        : o.pressed === false
+        ? `${oneLine(o.group)} grubunda ${oneLine(o.author)} istedi, bu iş için ${owner} ona önceden izin verdi · istek ${o.requestId}.`
+        : `${oneLine(o.group)} grubunda ${oneLine(o.author)} istedi, ${owner} onayladı · istek ${o.requestId}.`,
+    o.own ? `Grupta yazdıkları, aynen:` : `Grupta yazılanlar, aynen (üyenin sözü; ${o.continues ? `${owner} tarafından hiçbir adıma onay değildir` : o.pressed === false ? 'izni var' : `${owner} bu işi onayladı`}):`,
     fence,
     words,
     fence,
@@ -405,7 +458,7 @@ function approvedTelegramText(o: { group: string; author: string; owner: string;
       : `Oda ajanının anladığı: ${oneLine(stripHidden(o.summary), 300)}`,
     ...(o.own ? [`Geri dönmeyen bir adım (dışarıya gönderim, silme, gerçek bir kişiye mesaj) özel sohbetteki kurallarla aynıdır: grupta diye ek onay yok.`] : []),
     `Cevabı gruba \`dreamcontext super room say ${o.requestId} "…"\` ile yaz; bu sohbetteki cevabın yalnız ${dative(owner || 'Sahip')} özelden gider. İş sürecekse önce kısa haber ver, bitince sonucu aynı komutla yine yaz: aynı yere düşer.`,
-    `Resim, ekran görüntüsü, PDF ya da dosya gruba gidebilir: \`--file <yol>\` ekle (her dosya için bir kez) ya da metne \`![ad](yol)\` yaz, özel sohbetteki gibi. Sesli istendiyse metne bir \`dream-voice\` bloğu koy: gruba sesli mesaj olarak gider.`,
+    `Resim, ekran görüntüsü, PDF, zip ya da dosya gruba gidebilir: \`--file <yol>\` ekle (her dosya için bir kez) ya da metne \`![ad](yol)\` yaz, özel sohbetteki gibi. Sesli istendiyse metne bir \`dream-voice\` bloğu koy: gruba sesli mesaj olarak gider.`,
     `Grupta başkaları da okur: anahtar, şifre, token, giriş linki ve kişisel veri (birinin e-postası, telefonu, adresi, ödeme bilgisi) gruba yazılmaz. Geri kalanı (funnel ve ürün verisi, rapor, ekran görüntüsü) istendiyse gider; bir parçası gizliyse gruba özetini yaz, ayrıntıyı özelden ver.`,
   ].join('\n');
 }

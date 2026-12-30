@@ -376,6 +376,25 @@ export function isAutomationBoundSession(sessionId: string, home: string = homed
 }
 
 /**
+ * Every session some automation on this machine recorded, lowercased: {@link isAutomationBoundSession}
+ * for a caller with hundreds of ids, which reads each bindings file once instead of once per id.
+ * A snapshot: take a new one per request, never keep it.
+ */
+export function automationBoundSessions(home: string = homedir()): Set<string> {
+  const out = new Set<string>();
+  let names: string[];
+  try { names = readdirSync(automationSessionsDir(home)); } catch { return out; }
+  const nowMs = Date.now();
+  for (const name of names) {
+    if (!name.endsWith(SESSIONS_FILE_SUFFIX)) continue;
+    const slug = name.slice(0, -SESSIONS_FILE_SUFFIX.length);
+    if (!isSafeAutomationSlug(slug)) continue;
+    for (const id of Object.keys(readAll(slug, home, nowMs))) out.add(id.toLowerCase());
+  }
+  return out;
+}
+
+/**
  * The task a session was bound to as a task step on this machine, or null. Read by every resume
  * gate (the answer and talk paths, the chat socket): a task session resumes only through its host.
  */

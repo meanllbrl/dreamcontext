@@ -362,10 +362,12 @@ export function voiceDayAnswer(md: string): { voice: VoiceBlock; text: string } 
   return { voice: spoken.voice, text: `${lines.join('\n')}${picturesOnly(md)}` };
 }
 
-/** The pictures and linked files (PDFs) of a text, as their own lines after a blank one (a voice
+/** The pictures and linked files (PDFs, zips) of a text, as their own lines after a blank one (a voice
  *  day's one line keeps them: the hub sends each after the text, never a silent drop), or ''. */
 export function picturesOnly(md: string): string {
-  const pics = markdownImages(md).filter((i) => !i.web).map((i) => `![${i.alt.replace(/[[\]]/g, '')}](<${i.src}>)`);
+  // A linked PDF or zip is a file, never also a picture.
+  const linked = new Set(markdownFileLinks(md).map((f) => f.src));
+  const pics = markdownImages(md).filter((i) => !i.web && !(i.link && linked.has(i.src))).map((i) => `![${i.alt.replace(/[[\]]/g, '')}](<${i.src}>)`);
   const files = markdownFileLinks(md).map((f) => `[${f.alt.replace(/[[\]]/g, '')}](<${f.src}>)`);
   const all = [...pics, ...files];
   return all.length ? `\n\n${all.join('\n')}` : '';

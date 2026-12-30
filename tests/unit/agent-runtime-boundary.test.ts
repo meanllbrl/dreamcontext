@@ -90,6 +90,7 @@ export const ALLOWLIST: Readonly<Record<string, string>> = {
   'src/cli/commands/snapshot.ts': "hook wire format: the Codex hook's own sub-agent briefing cap (`hookTool()`), on the light hook path that never loads the registry",
   'src/cli/commands/t3-chat.ts': 'the `t3-run`/`t3-chat` command itself: the bridge entry the Gemini and Codex adapters drive (D1)',
   'src/cli/interactive.ts': 'install platform ids: the setup menu pre-checks the Claude platform, not a tool choice inside a feature',
+  'src/cli/command-names.ts': 'the same command names as plain words for the prompt hook, not a spawn',
   'src/cli/lazy-program.ts': 'registers the `t3-run` command name in the CLI table, not a spawn',
   'src/cli/onboarding-tty.ts': 'onboarding: hands off to Claude after setup (out-of-scope launch site, C7)',
   'src/lib/account-switch.ts': 'light module: the registry loads every launch site (would load ~470 modules into hooks, the test setup and hot reads)',

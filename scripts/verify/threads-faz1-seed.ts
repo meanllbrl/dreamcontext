@@ -8,7 +8,7 @@
  *                                          global agent's post (rover), an answer under orchard's <ref>
  *   reply <lighthouseProj> <ref>           E2E-FALLBACK only: lighthouse's answer as a reply post
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { appendPostEntry, type PostEntryInput } from '../../src/lib/automations/threads.js';
 import { formatRef } from '../../src/lib/threads/ref.js';
@@ -44,9 +44,9 @@ if (verb === 'posts') {
       text: 'Ran the fixed 40-question set against the new index. **58%** of answers cite the right page; misses cluster on pricing questions.',
       now: ago(26 * 60),
     }),
-    // Today: a Priority needs-yes post in Growth.
-    needsYes: post('orchard', orchard, '_super', {
-      title: 'Raise the trial price to 9.99 in two markets?', postKind: 'needs-yes', priority: 'priority', channel: 'growth',
+    // Today: a Priority post in Growth, stored below as the retired question kind.
+    oldQuestion: post('orchard', orchard, '_super', {
+      title: 'Raise the trial price to 9.99 in two markets?', postKind: 'report', priority: 'priority', channel: 'growth',
       text: 'The test ran 14 days: conversion held (-0.4 pt), revenue per visitor +11%. Yes or no is on your agenda card.',
       now: ago(180),
     }),
@@ -64,6 +64,15 @@ if (verb === 'posts') {
       now: ago(20),
     }),
   };
+  // As an older version wrote it: the feed must show it as an ordinary post.
+  const dir = join(ctx(orchard), 'automations', 'posts', '_super');
+  let old = 0;
+  for (const f of readdirSync(dir)) {
+    const raw = readFileSync(join(dir, f), 'utf-8');
+    const next = raw.replace(/("postKind":\s*)"report"/g, (_m, k: string) => { old += 1; return `${k}"needs-yes"`; });
+    writeFileSync(join(dir, f), next);
+  }
+  if (old !== 1) throw new Error(`expected one old question, wrote ${old}`);
   process.stdout.write(`${JSON.stringify(refs)}\n`);
 } else if (verb === 'cellar') {
   const [cellar, ref] = args;

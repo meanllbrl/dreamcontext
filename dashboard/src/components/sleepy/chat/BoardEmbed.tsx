@@ -6,6 +6,9 @@ import { boardFailure, boardRetryDelay, type BoardFailure } from '../../../lib/b
 import { loadWhiteboardPictures, whiteboardSlugOf, type BoardPictureFile } from '../../../lib/boardFit';
 import { ExcalidrawPreview } from '../../core/ExcalidrawPreview';
 import { FullscreenOverlay } from '../../layout/FullscreenOverlay';
+import { BoardFaceView } from '../../../pages/design/DesignCard';
+import { namedScreens } from '../../../hooks/useBoardFace';
+import type { BoardFocus, DesignShown } from '../../../lib/designShown';
 
 /**
  * An Excalidraw board the answer named, DRAWN — inline as a transcript card
@@ -114,7 +117,7 @@ export function useBoardScene(path: string): BoardScene {
 }
 
 export function boardName(path: string): string {
-  const clean = path.replace(/\/+$/, '');
+  const clean = path.replace(/#.*$/, '').replace(/\/+$/, '');
   const i = clean.lastIndexOf('/');
   return (i === -1 ? clean : clean.slice(i + 1)).replace(/\.excalidraw(\.md)?$/i, '');
 }
@@ -129,32 +132,52 @@ export function boardName(path: string): string {
  * its own `boardKey` suffix, so opening full-screen fits the board to the big viewport and
  * closing leaves the card exactly where the reader had panned it.
  */
-export function BoardFullscreen({ path, onClose }: { path: string; onClose: () => void }) {
-  const { content, assets, assetsLoading, failed, failure, whiteboard } = useBoardScene(path);
+export function BoardFullscreen({ path, title, design, focus, onClose }: { path: string; title?: string; onClose: () => void } & BoardShown) {
   return createPortal(
-    <FullscreenOverlay label={boardName(path)} onClose={onClose}>
+    <FullscreenOverlay label={title || boardName(path)} onClose={onClose}>
       <div className="chat-board-full">
-        {failed
-          ? <p className="chat-slideover-status error">{failure?.missing ? 'This board is not in the project yet.' : `Couldn't read this board: ${failure?.detail ?? ''}`}</p>
-          : content === null
-            ? <div className="chat-board-loading">Loading board…</div>
-            : <ExcalidrawPreview content={content} boardKey={`${path}#full`} assets={assets} assetsLoading={assetsLoading} whiteboard={whiteboard} />}
+        <BoardFaceView slug={whiteboardSlugOf(boardFile(path))} design={design} keys={namedScreens(path)} onLeave={onClose}
+          canvas={() => <FullCanvas path={boardFile(path)} focus={focus} />} />
       </div>
     </FullscreenOverlay>,
     document.body,
   );
 }
 
-/** The board as a transcript card: named, drawn, with a way to open it bigger. */
-export function BoardEmbed({
-  path, onOpenBoard, bare = false,
-}: {
+/** What the card that shows a board carries with it: a design's screens, or a place on a plain board. */
+export interface BoardShown { design?: { screens: DesignShown[] }; focus?: BoardFocus }
+
+/** An embed may name screens after the file (`…#<screen>,<screen>`): the file itself. */
+const boardFile = (path: string) => path.replace(/#.*$/, '');
+
+function FullCanvas({ path, focus }: { path: string; focus?: BoardFocus }) {
+  const { content, assets, assetsLoading, failed, failure, whiteboard } = useBoardScene(path);
+  return failed
+    ? <p className="chat-slideover-status error">{failure?.missing ? 'This board is not in the project yet.' : `Couldn't read this board: ${failure?.detail ?? ''}`}</p>
+    : content === null
+      ? <div className="chat-board-loading">Loading board…</div>
+      : <ExcalidrawPreview content={content} boardKey={`${path}#full`} assets={assets} assetsLoading={assetsLoading} whiteboard={whiteboard} focus={focus} />;
+}
+
+/** The board as a transcript card: a design as a row of its new and changed screens, any other board drawn. */
+export function BoardEmbed(props: BoardEmbedProps) {
+  const { path, onOpenBoard, design } = props;
+  return (
+    <BoardFaceView slug={whiteboardSlugOf(boardFile(path))} design={design} keys={namedScreens(path)}
+      row={{ onOpen: () => onOpenBoard(path) }}
+      canvas={() => <CanvasEmbed {...props} path={boardFile(path)} />} />
+  );
+}
+
+interface BoardEmbedProps extends BoardShown {
   path: string;
   /** Open this board fullscreen — the "bigger" affordance. */
   onOpenBoard: (path: string) => void;
   /** Hosted where a tab already names it (the Super panel, C13): no head row of its own. */
   bare?: boolean;
-}) {
+}
+
+function CanvasEmbed({ path, onOpenBoard, bare = false, focus }: BoardEmbedProps) {
   const { content, assets, assetsLoading, failed, failure, whiteboard } = useBoardScene(path);
 
   if (failed) {
@@ -185,7 +208,7 @@ export function BoardEmbed({
       <div className="chat-board-canvas">
         {content === null
           ? <div className="chat-board-loading">Loading board…</div>
-          : <ExcalidrawPreview content={content} boardKey={path} assets={assets} assetsLoading={assetsLoading} whiteboard={whiteboard} />}
+          : <ExcalidrawPreview content={content} boardKey={path} assets={assets} assetsLoading={assetsLoading} whiteboard={whiteboard} focus={focus} />}
       </div>
     </div>
   );

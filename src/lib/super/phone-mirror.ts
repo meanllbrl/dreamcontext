@@ -38,6 +38,7 @@ import type { WhereAt, WhereTarget } from './where.js';
 import { shownQuestion } from './question-text.js';
 import { MAX_DIGEST_PAD_REFS } from './types.js';
 import { ownerBrief } from './owner-brief.js';
+import { runningWork, type RunningRow, type RunningSource } from './running-work.js';
 
 /** The socket surface a mirror needs (the `ws` package's WebSocket satisfies it). */
 export interface MirrorSocket {
@@ -500,7 +501,7 @@ function phoneJobs(children: PhoneSuperRecord['children'], live: readonly LiveRo
 // ─── The agenda's digest (task hands-free-telefonda-super-agent-sohbeti-ajandayi…) ──────────
 
 /** The digest's fields, mirrored by `dashboard/src/lib/superTypes.ts` (super-types-mirror test). */
-export const SUPER_DIGEST_FIELDS = ['pad', 'waiting', 'ownerBatches', 'mainBatches', 'names', 'owed', 'later', 'key'] as const;
+export const SUPER_DIGEST_FIELDS = ['pad', 'waiting', 'ownerBatches', 'mainBatches', 'names', 'owed', 'later', 'running', 'key'] as const;
 export const DIGEST_MAX_PAD = 40;
 export const DIGEST_MAX_PAD_TEXT = 160;
 export const DIGEST_MAX_WAITING = 40;
@@ -593,7 +594,11 @@ export interface SuperDigest {
   /** The rows in Later now (task bekleyen-sonra C5): the phone leaves the pad lines among them out
    *  of Waiting (queue rows are left out here already). Soonest back first. */
   later: Array<{ key: string; until: number }>;
-  /** Changes when (and only when) anything above changes. */
+  /** What this Super works on now (running-work.ts): the Agenda's Working rows and the Stage's
+   *  running jobs. Not in `key`: its lines move every few seconds, and `key` makes a phone read its
+   *  stage again ({@link digestSentKey} is what a mirror was last sent). */
+  running: RunningRow[];
+  /** Changes when (and only when) anything above but `running` changes. */
   key: string;
 }
 
@@ -637,7 +642,7 @@ function digestRefs(raw: unknown): Array<{ ref: string; at: number }> | undefine
 }
 
 /** The digest of `state`. Pure. */
-export function superDigest(state: SuperDigestSource, opts: { titles?: DigestTitles; now?: number } = {}): SuperDigest {
+export function superDigest(state: SuperDigestSource, opts: { titles?: DigestTitles; now?: number; running?: readonly RunningRow[] } = {}): SuperDigest {
   // Later by the server clock (D6): a row he put off is not on the phone's Waiting until it returns.
   // It still travels in `waiting`, after the live rows, so the phone draws it in its Later group
   // with Bring back as the Mac does; every reader leaves a `later` key out of its counts.
@@ -716,8 +721,11 @@ export function superDigest(state: SuperDigestSource, opts: { titles?: DigestTit
     ...(d.kind === 'step' ? { ...(d.target ? { target: d.target } : {}), ...(d.where ? { where: d.where } : {}), ...(d.unchecked ? { unchecked: digestText(d.unchecked, DIGEST_MAX_PAD_TEXT) } : {}), ...(stepRuns(d) ? { runs: stepRuns(d) } : {}) } : {}),
   }));
   const body = { pad, waiting, ownerBatches, mainBatches, names, owed, later: laterRows };
-  return { ...body, key: fnv(JSON.stringify(body)) };
+  return { ...body, running: [...(opts.running ?? [])], key: fnv(JSON.stringify(body)) };
 }
+
+/** What a mirror was last sent: the digest's key and its running rows. */
+export const digestSentKey = (d: Pick<SuperDigest, 'key' | 'running'>): string => `${d.key}|${JSON.stringify(d.running)}`;
 
 /** How a {@link superDigestFor} reads a title (tests pass their own; the default reads the stores). */
 export interface DigestTitleReaders {
@@ -735,12 +743,14 @@ const DISK_TITLES: DigestTitleReaders = {
  * Only the slugs of rows that can reach the phone are read, each once. Never throws: a member or
  * routine that is gone or unreadable has no title, and the phone names that row by its slug.
  */
-export function superDigestFor(contextRoot: string, state: SuperDigestSource, readers: DigestTitleReaders = DISK_TITLES): SuperDigest {
+export function superDigestFor(contextRoot: string, state: SuperDigestSource & RunningSource, readers: DigestTitleReaders = DISK_TITLES): SuperDigest {
   const members: Record<string, string> = {};
   const routines: Record<string, string> = {};
   const read = (fn: () => string | null | undefined): string => {
     try { const t = fn(); return typeof t === 'string' ? t : ''; } catch { return ''; }
   };
+  // A child is named as every mirror frame names it.
+  const running = runningWork(contextRoot, state).map((r) => (r.kind === 'child' ? { ...r, title: childDigestName(state, r.key) } : r));
   let reads = 0;
   for (const q of state.queue) {
     if (q.state === 'done' || reads >= DIGEST_MAX_WAITING) continue;
@@ -752,10 +762,10 @@ export function superDigestFor(contextRoot: string, state: SuperDigestSource, re
       routines[q.routine] = read(() => readers.routine(contextRoot, q.routine!));
     }
   }
-  return superDigest(state, { titles: { members, routines } });
+  return superDigest(state, { titles: { members, routines }, running });
 }
 
 /** The `_meta` frame carrying `d` to a phone mirror. */
 export function superDigestFrame(d: SuperDigest): string {
-  return JSON.stringify({ type: '_meta', subtype: 'super_digest', pad: d.pad, waiting: d.waiting, ownerBatches: d.ownerBatches, mainBatches: d.mainBatches, names: d.names, owed: d.owed, later: d.later, key: d.key });
+  return JSON.stringify({ type: '_meta', subtype: 'super_digest', pad: d.pad, waiting: d.waiting, ownerBatches: d.ownerBatches, mainBatches: d.mainBatches, names: d.names, owed: d.owed, later: d.later, running: d.running, key: d.key });
 }

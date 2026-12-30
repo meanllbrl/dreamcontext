@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { runDocumentPath } from '../automations/feed.js';
 import { readAutomationCache } from '../automations/store.js';
 import { readThreadRun } from '../automations/threads.js';
+import { postInWords } from '../threads/post-blocks.js';
 import { findChatReply } from './scorecard-subjects.js';
 import { OWNER_WORDS_MAX_AGE_DAYS, readOwnerTurns } from '../owner-words.js';
 import { findTranscriptBySessionId } from '../transcript-locate.js';
@@ -35,7 +36,11 @@ export type JudgeFn = (prompt: string, deadlineAt: number) => Promise<JudgeCall>
 const defaultJudge: JudgeFn = (prompt, deadlineAt) => runJudge(prompt, deadlineAt, { model: JUDGE_MODEL });
 
 function tail(text: string, max: number): string {
-  return text.length > max ? text.slice(text.length - max) : text;
+  if (text.length <= max) return text;
+  // From the first whole word in reach.
+  const kept = text.slice(text.length - max);
+  const at = /\s/.test(text[text.length - max - 1]) ? 0 : kept.search(/\s/);
+  return at > 0 && at < max / 2 ? kept.slice(at).trimStart() : kept;
 }
 
 function readDocument(path: string, max: number): string {
@@ -114,7 +119,7 @@ export function readRunText(projectRoot: string, sessionKey: string, opts: { hom
   try {
     posts = readThreadRun(contextRoot, parts.source, parts.runId)
       .filter((e) => e.kind === 'agent')
-      .map((e) => [e.text, ...(e.summary ?? []).map((r) => `- ${r.key}: ${r.value}`)].filter(Boolean).join('\n'))
+      .map((e) => [postInWords(e.text), ...(e.summary ?? []).map((r) => `- ${r.key}: ${r.value}`)].filter(Boolean).join('\n'))
       .join('\n\n');
   } catch { posts = ''; }
   let document = '';

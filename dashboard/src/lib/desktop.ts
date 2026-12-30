@@ -6,6 +6,7 @@
 import type { BackgroundThrottlingPolicy } from '@tauri-apps/api/window';
 import { checklistWindowLabel } from './checklistStore';
 import { showWebviewConfirm } from './confirmDialog';
+import type { BoardFocus, DesignShown } from './designShown';
 
 /**
  * The shell of every window that can hold a project's chats (a project window, the Launcher
@@ -855,7 +856,7 @@ export async function openViewerWindow(vault: string, projectPath: string): Prom
 }
 
 /** One picture of a presentation in its own window: a project file is drawn, a web page only named. */
-export interface PresentWindowSlide { id: string; title: string; label: string; path?: string; href?: string }
+export interface PresentWindowSlide { id: string; title: string; label: string; path?: string; href?: string; design?: { screens: DesignShown[] }; focus?: BoardFocus }
 export interface PresentWindowPayload { name: string; slides: PresentWindowSlide[]; pair: boolean; at: number }
 
 /** A presentation's own window label: under the narrow `viewer-*` capability (drag, close, focus). */

@@ -9,10 +9,12 @@
 //
 // This is the backstop for that case, derived from what the OS says right now, never from a
 // record: before a conversation is spawned again, the resume WAITS while a headless `claude` of
-// this user still runs it outside this server, and does not spawn while it does. The copy is
-// never signalled (owner 2026-11-30: wait for it, never kill it): it cannot be adopted either,
-// its stdin was the dead server's pipe, so nothing can reach it; it ends on its own at its turn's
-// end. An unreadable process table fails open (the spawn goes ahead, as it always did).
+// this user still runs it outside this server, and does not spawn while it does. A copy whose turn
+// runs is never signalled (owner 2026-11-30: wait for it, never kill it): it cannot be adopted
+// either, its stdin was the dead server's pipe, so nothing can reach it; it ends on its own at its
+// turn's end. Unless it left a command in the background: then it lives as long as that command,
+// so a copy PROVEN finished is ended (orphan-close.ts), and the owner can end one by hand
+// ({@link closeEarlierCopy}). An unreadable process table fails open (the spawn goes ahead).
 //
 // Field 2026-11-29 (child 2f2215d4, a relaunch at load ~120): the old copy was missed three ways,
 // each closed here. (1) It ran under the tab's FIRST id (`--session-id 2f2215d4`) while the tab had
@@ -30,6 +32,7 @@ import { statSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { clearOpenMark, openMarkAt, resolveAgentSession, writeOpenMark } from '../lib/agent-session-map.js';
 import { liveTranscriptPath } from '../lib/transcript-locate.js';
+import { allClosable, closeCopies, finishedStamp, type CloseDeps } from './orphan-close.js';
 import { TABLE_ARGS, createRunPs, isOwnerClaude, parseEnvLines, parseProcTable, type EnvMarkers, type ProcRow, type RunPs } from '../lib/orphan-processes.js';
 
 const execFileAsync = promisify(execFile);
@@ -48,7 +51,7 @@ export function withDeadline(run: RunPs, ms: number): RunPs {
     run(args, okCodes).then(done, fail).finally(() => clearTimeout(t));
   });
 }
-const patientPs: RunPs = withDeadline(createRunPs((file, args, opts) => execFileAsync(file, [...args], { ...opts, timeout: PATIENT_PS_MS, encoding: 'utf8' })), PATIENT_PS_MS + 500);
+export const patientPs: RunPs = withDeadline(createRunPs((file, args, opts) => execFileAsync(file, [...args], { ...opts, timeout: PATIENT_PS_MS, encoding: 'utf8' })), PATIENT_PS_MS + 500);
 
 /**
  * The copies of one conversation running outside this server: this user's `claude` executable
@@ -115,7 +118,7 @@ export interface TwinDeps {
 }
 
 /** The table, asked twice before giving up: one slow `ps` must not let a twin spawn. */
-async function readTable(run: RunPs): Promise<Map<number, ProcRow> | null> {
+export async function readTable(run: RunPs): Promise<Map<number, ProcRow> | null> {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const rows = parseProcTable(await run(TABLE_ARGS, [0]));
@@ -222,17 +225,17 @@ function sharedLook(key: string, touched: Touched, deps: TwinDeps): Promise<Look
   return s.done;
 }
 
-/** The copies of `ids` (null = unreadable), and whether the look behind it was whole. */
-interface Answer { pids: number[] | null; whole: boolean }
+/** The copies of `ids` (null = unreadable), the look behind it and whether that was whole. */
+interface Answer { pids: number[] | null; whole: boolean; look: Look | null }
 
 async function lookOnce(contextRoot: string, ids: readonly string[], deps: TwinDeps, first: boolean): Promise<Answer> {
-  if ((deps.platform ?? process.platform) === 'win32') return { pids: [], whole: true };
+  if ((deps.platform ?? process.platform) === 'win32') return { pids: [], whole: true, look: null };
   // A copy it saw is noted HERE, as the look lands: whoever asked may have stopped waiting by then,
   // and the next ask must still know.
   const answer = (look: Look | null): Answer => {
     const pids = copiesIn(look, ids, deps);
     if (pids?.length) doubt(ids, pids);
-    return { pids, whole: !!look?.whole };
+    return { pids, whole: !!look?.whole, look };
   };
   if (deps.runPs && !deps.shared) return answer(await readLook(deps).catch(() => null)); // tests: their own table
   const key = keyOf(ids);
@@ -343,8 +346,9 @@ export function _resetTwinLooksForTests(): void { flying = null; queued = null; 
  * then = false, and the caller does NOT spawn (it refuses, and is asked again later). Once a copy
  * was seen, by any ask, an unreadable or half-read table is not "ended": the spawn goes once a whole
  * look finds no copy, or the seen process itself is gone.
- * Never signals a process. Never throws. A conversation whose last process was this server's own
- * asks nothing ({@link lastRanHere}).
+ * A copy whose turn is over and that only waits for a background command is ended meanwhile
+ * (orphan-close.ts); any other is never signalled. Never throws. A conversation whose last process
+ * was this server's own asks nothing ({@link lastRanHere}).
  */
 export async function awaitTwinsGone(contextRoot: string, resumeId: string, sessionId: string, maxMs: number, deps: TwinDeps = {}): Promise<boolean> {
   const ids = resumeIds(contextRoot, resumeId, sessionId);
@@ -360,7 +364,7 @@ export async function awaitTwinsGone(contextRoot: string, resumeId: string, sess
     const look = lookOnce(contextRoot, ids, deps, first);
     const got = deps.lookMs === undefined ? await look : await within(look, deps.lookMs);
     if (got === 'late') return false;
-    const { pids, whole } = got;
+    const { pids, whole, look: seen } = got;
     if (!pids?.length) {
       if (pids && whole) {
         if (said || ids.some((id) => doubted.get(id)?.size)) log(`[agent-chat] the earlier copy of ${ids.join(', ')} ended: resuming now.`);
@@ -370,13 +374,62 @@ export async function awaitTwinsGone(contextRoot: string, resumeId: string, sess
       // Unreadable or half read: with no copy seen (by any ask), or the seen one gone, it fails
       // open, no worse than before this check existed.
       if (!seenAlive(ids, deps)) { doubt(ids, []); return letGo(ids); }
-    } else if (!said) {
-      said = true;
-      log(`[agent-chat] ${ids.join(', ')} still runs in a process an earlier server left (pid ${pids.join(', ')}): waiting for it to end, never a second writer.`);
+    } else {
+      if (!said) {
+        said = true;
+        log(`[agent-chat] ${ids.join(', ')} still runs in a process an earlier server left (pid ${pids.join(', ')}): waiting for it to end, never a second writer.`);
+      }
+      // In the background: a window's ask is answered now, and its next one finds the copy gone.
+      if (seen) void closeCopies(contextRoot, ids, seen, pids, {}, closeDeps(deps));
     }
     if (now() >= until) return false;
     await sleep(Math.min(TWIN_POLL_MS, Math.max(0, until - now())));
   }
+}
+
+const closeDeps = (deps: TwinDeps): CloseDeps => ({
+  look: () => readLook(deps).catch(() => null),
+  ...(deps.uid === undefined ? {} : { uid: deps.uid }),
+  ...(deps.log ? { log: deps.log } : {}),
+});
+
+/** What a waiting chat waits for: no earlier process, one whose turn is over (it is being closed),
+ *  or one that still works, as far as anyone can prove. `closable`: the owner's press can end it. */
+export interface EarlierCopy { state: 'none' | 'finished' | 'running'; closable: boolean }
+
+/** The earlier copies of a conversation an open was refused over ({@link awaitTwinsGone} saw them);
+ *  null = none is left. The process table is read only while a seen one still runs. */
+async function earlierCopies(contextRoot: string, ids: readonly string[], deps: TwinDeps): Promise<{ look: Look | null; pids: number[] } | null> {
+  if ((deps.platform ?? process.platform) === 'win32' || !seenAlive(ids, deps)) return null;
+  const look = await readLook(deps).catch(() => null);
+  const pids = copiesIn(look, ids, deps);
+  return pids && !pids.length ? null : { look, pids: pids ?? [] };
+}
+
+/** Why a chat still waits, for its notice. Reads only. */
+export async function earlierCopy(contextRoot: string, id: string, deps: TwinDeps = {}): Promise<EarlierCopy> {
+  const ids = resumeIds(contextRoot, id);
+  const found = await earlierCopies(contextRoot, ids, deps);
+  if (!found) return { state: 'none', closable: false };
+  const { look, pids } = found;
+  if (!look) return { state: 'running', closable: false };
+  const done = await Promise.all(pids.map((p) => finishedStamp(contextRoot, look.rows.get(p)!, look.env?.get(p), ids)));
+  return { state: done.every((d) => d !== null) ? 'finished' : 'running', closable: allClosable(look, pids, deps.uid) };
+}
+
+/**
+ * The owner pressed "Close it and continue" (routes/earlier-copy.ts proves it was him). A copy that
+ * still works is ended only when he said so (`running`): else `running`, and he is asked. `refused`:
+ * it is not provably this conversation's own orphan, or it did not end.
+ */
+export async function closeEarlierCopy(contextRoot: string, id: string, running: boolean, deps: TwinDeps = {}): Promise<'gone' | 'running' | 'refused'> {
+  const ids = resumeIds(contextRoot, id);
+  const found = await earlierCopies(contextRoot, ids, deps);
+  if (!found) return 'gone';
+  const { look, pids } = found;
+  if (!look || !allClosable(look, pids, deps.uid)) return 'refused';
+  if (await closeCopies(contextRoot, ids, look, pids, { running }, closeDeps(deps))) return 'gone';
+  return running ? 'refused' : 'running';
 }
 
 /** The spawn goes ahead. A kept look lets a conversation go once: the next open looks again. */

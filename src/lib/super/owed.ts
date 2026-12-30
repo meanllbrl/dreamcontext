@@ -299,9 +299,9 @@ export function openDebts(s: Pick<SuperState, 'owed'>): SuperOwed[] {
 
 /** His own message under `ref` (a `msg` debt, open or among the kept closed ones, by its ref or a
  *  part ref): its gist, his words server-cut. Null when the record holds no message of his by
- *  that ref (a ref a child, a page or a guess named). */
+ *  that ref (a ref a child, a page or a guess named, or a request somebody else wrote). */
 export function ownerMessageGist(s: Pick<SuperState, 'owed'>, ref: string): string | null {
-  const d = (s.owed ?? []).find((x) => x.kind === 'msg' && (x.ref === ref || x.parts?.includes(ref)));
+  const d = (s.owed ?? []).find((x) => x.kind === 'msg' && !x.others && (x.ref === ref || x.parts?.includes(ref)));
   return d ? d.gist : null;
 }
 
@@ -322,7 +322,9 @@ export function openDebt(s: SuperState, d: Omit<SuperOwed, 'id' | 'seq' | 'nudge
   stampOwedSince(s, now);
   const seq = (s.owedSeq ?? 0) + 1;
   s.owedSeq = seq;
-  const debt: SuperOwed = { ...d, id: `o${seq}`, seq, nudges: 0 };
+  // Whose work it is stays with the debt: its job may be trimmed from the record before it is told.
+  const job = d.team ? s.team.find((j) => j.id === d.team) : d.child ? s.children[d.child] : undefined;
+  const debt: SuperOwed = { ...d, id: `o${seq}`, seq, nudges: 0, ...(job?.others ? { others: true as const } : {}) };
   s.owed = [...(s.owed ?? []), debt];
   const open = openDebts(s);
   for (const old of open.slice(0, Math.max(0, open.length - MAX_OWED_OPEN))) old.closed = { at: now, by: 'owner' };

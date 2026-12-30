@@ -167,7 +167,7 @@ export function claudeSurfaceArgv(spec: SurfaceSpec, o: { prompt?: string; sessi
       const i = cmd.args.indexOf('--settings');
       return i >= 0 ? [...cmd.args.slice(0, i), ...cmd.args.slice(i + 2)] : [...cmd.args];
     }
-    // Rows 11-19: agent-chat.ts#startChatSession → chatChildArgs(chatPermissionParts(spec)).
+    // Rows 11-19: agent-chat.ts#openChatSession → chatChildArgs(chatPermissionParts(spec)).
     case 'chat':
     case 'super':
     case 'super-child':

@@ -22,9 +22,14 @@ export interface SlackMessageLike {
   user?: string;
   team?: string;
   user_team?: string;
+  source_team?: string;
   text?: string;
   ts?: string;
   thread_ts?: string;
+  /** On a live event: when it happened (an edit: the edit's moment). */
+  event_ts?: string;
+  /** On a thread's parent as history lists it: its newest reply. */
+  latest_reply?: string;
   channel?: string;
   channel_type?: string;
   /** Files shared with the message (`file_share`): read with `files:read` from Slack's file host. */
@@ -157,9 +162,10 @@ export function mentionsApp(text: string | undefined, botUserId: string): boolea
   return mentionedUsers(text).has(botUserId);
 }
 
-/** The person's workspace: the message's `user_team`, else its `team` (never the envelope's). */
+/** The person's workspace: the message's `user_team`, else its `source_team` (a shared channel's
+ *  sender), else its `team` (never the envelope's). */
 function teamOf(m: SlackMessageLike, fallback: string): string {
-  const t = m.user_team ?? m.team ?? fallback;
+  const t = m.user_team ?? m.source_team ?? m.team ?? fallback;
   return typeof t === 'string' && SLACK_TEAM_RE.test(t) ? t : fallback;
 }
 

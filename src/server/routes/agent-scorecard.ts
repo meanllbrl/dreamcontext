@@ -157,7 +157,7 @@ export async function handleScorecardGet(req: IncomingMessage, res: ServerRespon
       const here = card.goal.project?.key === projectKey(projectRoot);
       const series = here ? goalSeries(projectRoot, card.goal.insight) : null;
       goal = here
-        ? { ...card.goal, here: true, gone: !series, ...(series ? { title: series.title, latest: series.latest, unit: series.unit, points: series.points } : {}) }
+        ? { ...card.goal, here: true, gone: !series, ...(series ? { title: series.title, latest: series.latest, part: series.part, unit: series.unit, points: series.points } : {}) }
         : { insight: card.goal.insight, project: card.goal.project, here: false };
     }
     const phone = isPhoneSocket(req);

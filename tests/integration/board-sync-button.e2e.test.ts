@@ -5,12 +5,13 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { updateSetupConfig } from '../../src/lib/setup-config.js';
 import { runBrainSync } from '../../src/lib/git-sync/sync-engine.js';
+import { openOldMerge } from '../setup/two-macs.js';
 import { createWhiteboard, mutateWhiteboard, readWhiteboard, trashWhiteboard } from '../../src/lib/whiteboards/store.js';
 import type { WhiteboardElement } from '../../src/lib/whiteboards/widgets.js';
 
 /**
- * The board's Sync button (owner, 2026-11-18): it runs the normal brain sync, and a team merge
- * that waits for sleep (/dream-sync) no longer holds the boards back. Two clones of one project
+ * The board's Sync button (owner, 2026-11-18): it runs the normal brain sync, and a team merge an
+ * older version left open (its /dream-sync still waits) does not hold the boards back. Two clones of one project
  * and a local bare origin, real git, no network.
  */
 
@@ -47,6 +48,7 @@ describe('e2e: the board Sync button (full-repo, two clones)', { timeout: 180_00
 
   beforeAll(async () => {
     process.env.GITHUB_TOKEN = 'e2e-dummy-token';
+    process.env.DREAMCONTEXT_BRAIN_MERGE_MODEL = 'off';
     bare = mkdtempSync(join(tmpdir(), 'dc-wb-btn-bare-'));
     execFileSync('git', ['init', '--bare', bare]);
     a = mkdtempSync(join(tmpdir(), 'dc-wb-btn-a-'));
@@ -75,6 +77,7 @@ describe('e2e: the board Sync button (full-repo, two clones)', { timeout: 180_00
   afterAll(() => {
     if (ORIGINAL_GITHUB_TOKEN === undefined) delete process.env.GITHUB_TOKEN;
     else process.env.GITHUB_TOKEN = ORIGINAL_GITHUB_TOKEN;
+    delete process.env.DREAMCONTEXT_BRAIN_MERGE_MODEL;
     for (const d of dirs) rmSync(d, { recursive: true, force: true });
   });
 
@@ -90,7 +93,7 @@ describe('e2e: the board Sync button (full-repo, two clones)', { timeout: 180_00
     expect(ids(a, 'roadmap')).toEqual(['a1', 'a2', 'a3', 'b1', 'b2', 'base1']);
   });
 
-  it('a prose conflict waits for sleep while the boards still go both ways', async () => {
+  it('an older version\'s open merge waits while the boards still go both ways', async () => {
     // Both edit the same line of a note (a conflict only /dream-sync resolves) and both draw.
     writeFileSync(join(a, notePath), '---\nname: plan-notes\n---\n\n## Plan\n\nThe launch is on Tuesday.\n');
     await add(a, 'roadmap', rect('a4', 'a6', 600));
@@ -102,8 +105,9 @@ describe('e2e: the board Sync button (full-repo, two clones)', { timeout: 180_00
     await add(b, 'roadmap', rect('b3', 'a7', 700));
     const headBefore = git(b, ['rev-parse', 'HEAD']).trim();
 
+    openOldMerge(b, { hours: 1 });
     const rb = await press(b);
-    expect(rb.action).toBe('awaiting-agent');
+    expect(rb.action).toBe('already-awaiting-agent');
     expect(rb.awaitingSleep).toBe(1);
     expect(rb.boards?.error).toBeUndefined();
     expect(rb.boards?.sent).toBeGreaterThanOrEqual(1);
@@ -227,18 +231,17 @@ describe('e2e: the board Sync button (full-repo, two clones)', { timeout: 180_00
     expect(readFileSync(join(a, '_dream_context/whiteboards/roadmap/roadmap.excalidraw.md'), 'utf-8'))
       .toBe(readFileSync(join(b, '_dream_context/whiteboards/roadmap/roadmap.excalidraw.md'), 'utf-8'));
   });
-  it('the unattended 24-hour sync backs the merge out yet still brings the team\'s shapes in and sends its own', async () => {
+  it('without an old merge the note is joined and the shapes go both ways in the one sync', async () => {
     writeFileSync(join(a, notePath), '---\nname: plan-notes\n---\n\n## Plan\n\nThe launch is in March.\n');
     await add(a, 'roadmap', rect('a5', 'a9', 900));
     expect((await press(a)).action).toBe('pushed');
     writeFileSync(join(b, notePath), '---\nname: plan-notes\n---\n\n## Plan\n\nThe launch is in April.\n');
     await add(b, 'roadmap', rect('b5', 'aA', 1000));
 
-    const rb = await runBrainSync({ cwd: join(b, '_dream_context'), mode: 'auto', headless: true });
-    expect(rb.action).toBe('awaiting-agent');
+    const rb = await runBrainSync({ cwd: join(b, '_dream_context'), mode: 'auto' });
+    expect(rb.action).toBe('pushed');
     expect(existsSync(join(b, '.git', 'MERGE_HEAD'))).toBe(false);
-    expect(rb.boards?.received).toBe(1);
-    expect(rb.boards?.sent).toBe(1);
+    expect(rb.boards).toBeUndefined();
     expect(ids(b, 'roadmap')).toContain('a5');
     expect(ids(b, 'roadmap')).toContain('b5');
     expect(readFileSync(join(b, notePath), 'utf-8')).toContain('April');

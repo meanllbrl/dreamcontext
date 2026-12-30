@@ -1,3 +1,4 @@
+import { photoVersion } from '../agents/photo-version.js';
 import { ownerAskedRun } from '../notch-importance.js';
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, isAbsolute, sep } from 'node:path';
@@ -76,6 +77,8 @@ export interface FeedMessage {
   ownerAsked: boolean;
   /** The body. Empty only when a run neither posted nor published. */
   text: string;
+  /** An older version cut that post when it saved it (`ThreadEntry.cut`). */
+  cut?: true;
   /** Where `text` came from. `post` — the agent chose to say it. `result` —
    *  it said nothing, so this is its document's opening line. `error` — it
    *  failed, and this is why. `skipped` — it never ran, and this is why.
@@ -143,7 +146,7 @@ export interface FeedResult {
   /** Every agent in the channel, for the chip row and the avatars — including
    *  those that have never run, so a new agent is visible before its first
    *  fire. */
-  agents: { slug: string; title: string; agent: string; agentTitle: string; hasPhoto: boolean }[];
+  agents: { slug: string; title: string; agent: string; agentTitle: string; hasPhoto: boolean; photoVersion: string | null }[];
 }
 
 /**
@@ -573,6 +576,7 @@ export function buildFeedMessage(
     ask: ask ? { text: ask.text, at: ask.at, ...(ask.via === 'app' && ask.app ? { app: ask.app } : {}) } : null,
     ownerAsked: ownerAskedRun(ordered[0]),
     text: body?.text ?? fallback ?? '',
+    ...(body?.cut ? { cut: true as const } : {}),
     textFrom: body ? 'post' : failure ? 'error' : skipped ? 'skipped' : fallback ? 'result' : 'none',
     files: files.slice(0, FILES_PER_MESSAGE),
     // The BODY's summary, not the run's: a later post's figures belong to that
@@ -728,8 +732,9 @@ export function buildFeed(
   const questionByRun = openQuestionsByRun(contextRoot);
 
   for (const manifest of manifests) {
-    const hasPhoto = resolveMemberPhoto(contextRoot, manifest.agent || manifest.slug, manifest.photo) !== null;
-    agents.push({ slug: manifest.slug, title: manifest.title, ...agentOf(manifest), hasPhoto });
+    const photo = resolveMemberPhoto(contextRoot, manifest.agent || manifest.slug, manifest.photo);
+    const hasPhoto = photo !== null;
+    agents.push({ slug: manifest.slug, title: manifest.title, ...agentOf(manifest), hasPhoto, photoVersion: photoVersion(photo) });
 
     // ONE bounded read per agent, and everything else is derived from it.
     // Unread used to come from `threadUnread`, which re-read the same files a

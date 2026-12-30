@@ -27,7 +27,15 @@ export type DrawerIntent =
   /** "+" on a project row, ⌘N or New chat window's pick: a new named chat window (W3, D8). */
   | { kind: 'new-window' }
   /** A chat window row: show that window's chats (not the stage). */
-  | { kind: 'open-window'; windowId?: string }
+  | { kind: 'open-window'; windowId?: string; chat?: string }
+  /** "Open beside": this chat (its conversation) stands right of the one on screen. */
+  | { kind: 'open-beside'; chat: string }
+  /** A row's Rename on one chat (its conversation). */
+  | { kind: 'rename-chat'; chat: string; name: string }
+  /** A row's close: the chat, and its window when it held no other. */
+  | { kind: 'end-chat'; chat: string; windowId: string }
+  /** The project menu's New terminal: a shell in a window of its own. */
+  | { kind: 'new-terminal' }
   /** A window row's Rename (inline in the drawer; a blank name reverts). */
   | { kind: 'rename-window'; windowId: string; name: string }
   /** A window row's Close window: its tabs close; nothing opens in their place, even in the last window. */
@@ -122,7 +130,7 @@ export function tappedChatOnScreen(
  *  (`AgentSurface`'s arrival), never on the page it would otherwise start on. */
 export function landsOnChat(intent: DrawerIntent): boolean {
   return intent.kind !== 'rename-window' && intent.kind !== 'close-window' && intent.kind !== 'move-window'
-    && intent.kind !== 'close-chat' && intent.kind !== 'page';
+    && intent.kind !== 'close-chat' && intent.kind !== 'rename-chat' && intent.kind !== 'end-chat' && intent.kind !== 'page';
 }
 
 /**
@@ -157,6 +165,8 @@ export function mayStartStoppedChat(intent: DrawerIntent, list: PhoneListFact): 
  *  fields (so the tunnel's `homeRows` reads the same shape) and the window it sits in. */
 export interface DrawerChatFact extends StackTab {
   windowId: string;
+  /** A terminal: its row carries the terminal's mark. */
+  shell?: true;
 }
 
 export interface DrawerSurfaceState {
@@ -179,6 +189,8 @@ export interface DrawerSurfaceState {
   chats?: DrawerChatFact[];
   /** The tab on screen in the window on screen. */
   activeChatId?: string;
+  /** This Mac can run a terminal in the app (the project menu's New terminal). */
+  terminal?: true;
   /** Open items per AI Team member in MAIN's record (`memberWaitCounts`: its mirrors and
    *  routines). The member's own summary says only "asking" and misses a refusal or a stalled
    *  job, so the side menu's red count is read from here. Absent: the summary is all it knows. */
@@ -186,7 +198,7 @@ export interface DrawerSurfaceState {
 }
 
 export function sameSurfaceState(a: DrawerSurfaceState | null, b: DrawerSurfaceState): boolean {
-  return !!a && a.superOn === b.superOn && a.superSelected === b.superSelected
+  return !!a && a.superOn === b.superOn && a.terminal === b.terminal && a.superSelected === b.superSelected
     && a.activeWindowId === b.activeWindowId && a.member === b.member && JSON.stringify([a.shown, a.superMarks]) === JSON.stringify([b.shown, b.superMarks])
     && JSON.stringify(a.memberWaits ?? null) === JSON.stringify(b.memberWaits ?? null)
     && JSON.stringify(a.windows ?? []) === JSON.stringify(b.windows ?? [])

@@ -123,9 +123,10 @@ function num(v: number): string {
   return Number.isInteger(v) ? String(v) : String(Math.round(v * 10_000) / 10_000);
 }
 
-function valueWithUnit(v: number, unit: string | null): string {
+function valueWithUnit(v: number, unit: string | null, part: string | null): string {
   const u = safeLabel(unit ?? '', 24);
-  return u ? `${num(v)} ${u}` : num(v);
+  const p = safeLabel(part ?? '', 40);
+  return `${num(v)}${u ? ` ${u}` : ''}${p ? ` (${p})` : ''}`;
 }
 
 const name = (title: string, slug: string): string => {
@@ -136,18 +137,18 @@ const name = (title: string, slug: string): string => {
 type HereFacts = Extract<WatchRow, { here: true }>;
 
 /** What a row's value part says: its number and time, or the one state that replaces them. */
-function stateOf(r: Pick<HereFacts, 'gone' | 'numeric' | 'latest' | 'unit' | 'fetchedAt' | 'freshness' | 'ttlMinutes' | 'error' | 'errorAt'>, caps: SessionCaps, slug: string): string {
+function stateOf(r: Pick<HereFacts, 'gone' | 'numeric' | 'latest' | 'part' | 'unit' | 'fetchedAt' | 'freshness' | 'ttlMinutes' | 'error' | 'errorAt'>, caps: SessionCaps, slug: string): string {
   if (r.gone) return 'no longer in Lab';
   if (r.error) {
     const failed = `last sync failed ${utcStamp(r.errorAt) || '(time unknown)'}`;
-    if (r.latest !== null && r.fetchedAt) return `${failed} · last value ${valueWithUnit(r.latest, r.unit)} from ${utcStamp(r.fetchedAt)}`;
+    if (r.latest !== null && r.fetchedAt) return `${failed} · last value ${valueWithUnit(r.latest, r.unit, r.part)} from ${utcStamp(r.fetchedAt)}`;
     if (r.fetchedAt) return `${failed} · no single number`;
     return `${failed} · never synced`;
   }
   if (!r.fetchedAt) return 'never synced';
   if (r.latest === null) return `no single number${caps.read ? ` (\`dreamcontext lab show ${slug}\`)` : ''} · synced ${utcStamp(r.fetchedAt)}`;
   const word = r.freshness === 'stale' ? `stale (refreshes every ${everyLabel(r.ttlMinutes)})` : r.freshness;
-  return `${valueWithUnit(r.latest, r.unit)} · synced ${utcStamp(r.fetchedAt)} · ${word}`;
+  return `${valueWithUnit(r.latest, r.unit, r.part)} · synced ${utcStamp(r.fetchedAt)} · ${word}`;
 }
 
 function goalLine(g: GoalRow, caps: SessionCaps): string {
@@ -158,7 +159,7 @@ function goalLine(g: GoalRow, caps: SessionCaps): string {
   if (!g.fetchedAt && !g.error) return `Main goal: ${name(g.title, g.insight)}: never synced, ${aim}.`;
   if (g.error || g.latest === null) return `Main goal: ${name(g.title, g.insight)}: ${stateOf(g, caps, g.insight)}, ${aim}.`;
   const word = g.freshness === 'stale' ? `stale (refreshes every ${everyLabel(g.ttlMinutes)})` : g.freshness;
-  return `Main goal: ${name(g.title, g.insight)}: ${valueWithUnit(g.latest, g.unit)}, ${aim} · synced ${utcStamp(g.fetchedAt)} · ${word}`;
+  return `Main goal: ${name(g.title, g.insight)}: ${valueWithUnit(g.latest, g.unit, g.part)}, ${aim} · synced ${utcStamp(g.fetchedAt)} · ${word}`;
 }
 
 export interface RenderOpts {

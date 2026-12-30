@@ -20,6 +20,7 @@ import { promises as fsp } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
+import { listInboxRows } from '../owner-inbox.js';
 import { VAULT_KINDS, GLOBAL_KINDS, type VaultKind, type GlobalKind } from './kinds.js';
 export { VAULT_KINDS, GLOBAL_KINDS, type VaultKind, type GlobalKind };
 
@@ -73,6 +74,8 @@ export const VAULT_KIND_FILES: Readonly<Record<VaultKind, readonly StampRoot[]>>
     file('context', 'state/.connections.json'), file('context', 'state/.roadmap-prefs.json'), file('context', 'state/.lab-prefs.json'),
   ],
   live: [file('context', 'state/.agent-sessions.json'), file('context', 'state/.agent-sessions.phone.json')],
+  // The owner inbox lives outside the vault, and reading it writes it again: its rows are the number, never a stamp.
+  inbox: [],
 };
 
 /** Global members (base `dc` = `~/.dreamcontext`). Per-vault members of `threads` and `supers` come from {@link globalPerVault}. */
@@ -225,6 +228,7 @@ export function vaultKindRev(contextRoot: string, kind: VaultKind, opts: { home?
     const lines: Line[] = [];
     await stampSet(VAULT_KIND_FILES[kind], vaultBases(contextRoot, opts.home), '', lines);
     const extra = kind === 'live' ? `live:${BOOT}:${counters.live()}` : kind === 'apps' ? `apps:${BOOT}:${counters.apps()}`
+      : kind === 'inbox' ? JSON.stringify(listInboxRows(dirname(contextRoot), opts.home))
       : kind === 'automations' && counters.lists?.() ? `lists:${BOOT}:${counters.lists()}` : '';
     return digest(lines, extra);
   });

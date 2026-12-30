@@ -6,17 +6,16 @@
  * fixtures pattern): "Orchard", "Lighthouse", agents "Quill" and "Ledger".
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   channelErrorKey, channelNameError, channelPurposeError, columnCounts, detailPath, EMPTY_FILTERS, feedPath,
-  filterOptions, handedLine, isHidden, kindLabel, mentionRows, mentionsIn, openedOn, openQuestions, questionStates, phoneBack, phoneChannelChips, postChannel,
+  filterOptions, handedLine, isHidden, nothingHere, mentionRows, mentionsIn, openedOn, phoneBack, phoneChannelChips, postChannel,
   replyFoot, rowsAsPeerMentions, sayMentions, streamItems, threadsLines, threadsReplyCount, threadsRowState,
   bindIntent, intentFor, PENDING_INTENT_MS, sayErrorKey, selectionGone, threadsCountLabel, withCreatedChannel,
   type ChannelSummary, type FeedHanded, type FeedPost, type ThreadDetail, type ThreadTarget,
 } from '../../dashboard/src/components/threads/threadsModel.js';
-import { threadsByAgent } from '../../dashboard/src/components/threads/phoneThreadsModel.js';
 import { mentionWords, postAsData, threadsBody, withMentionChips } from '../../dashboard/src/components/threads/threadsBody.js';
 import { marked } from 'marked';
 
@@ -32,6 +31,9 @@ const EN: Record<string, string> = {
   'threads.handed.onIt': 'on it',
   'threads.handed.answered': 'answered',
   'threads.handed.refused': 'refused',
+  'threads.handed.starting': 'starting',
+  'threads.handed.waits': 'waits behind “{what}”',
+  'threads.handed.waitsTurn': 'waits for what it is doing now',
   'threads.from.global': 'Global team',
   'threads.from.team': '{project} team',
   'threads.mention.superWhere': "{project}'s Super Agent · wakes even when {project} is closed",
@@ -279,17 +281,16 @@ describe('a post is data (C1)', () => {
     const block = msg.slice(msg.indexOf('export function ThreadContent'));
     expect(block).toMatch(/\{title && <div className="th-title"[^>]*>\{title\}<\/div>\}/);
     expect(block).toMatch(/useMemo\(\(\) => attachedIn\(body\), \[body\]\);/);
-    expect(block).toMatch(/const shown = useMemo\(\(\) => threadsBody\(text, mentions\), \[text, mentions\]\);/);
-    // Every word of a post reaches the preview through `words`, and only as `threadsBody` made it.
-    expect(block).toMatch(/<MarkdownPreview content=\{content\} \/>/);
-    expect(block.match(/words\((?!shown\)|threadsBody\()/g)).toBeNull();
+    expect(block).toMatch(/const parts = useMemo\(\(\) => threadsParts\(text, mentions\), \[text, mentions\]\);/);
+    // Every word of a post reaches the preview only as `threadsParts` made it.
+    expect(block.match(/<MarkdownPreview [^>]*>/g)).toEqual(['<MarkdownPreview content={p.text} />']);
     expect(block).not.toMatch(/dangerouslySetInnerHTML/);
     // Callers hand the body as written; no caller escapes on its own (one place, every surface).
     expect(src('components/threads/ThreadsFeed.tsx')).toMatch(/body=\{post\.body\}/);
     const panel = src('components/threads/ThreadPanel.tsx');
-    for (const b of ['body={asked ? asked.rest : post.body}', 'body={l.text}', 'body={r.text}']) expect(panel).toContain(b);
+    for (const b of ['body={post.body}', 'body={l.text}', 'body={r.text}']) expect(panel).toContain(b);
     for (const f of ['components/threads/ThreadsFeed.tsx', 'components/threads/ThreadPanel.tsx']) {
-      expect(src(f), f).not.toMatch(/threadsBody\(|postAsData\(|withMentionChips\(/);
+      expect(src(f), f).not.toMatch(/threads(?:Body|Parts)\(|postAsData\(|withMentionChips\(/);
     }
     // The regex split is gone from the model.
     expect(src('components/threads/threadsModel.ts')).not.toMatch(/noRawHtml|```\[\\s\\S\]/);
@@ -394,6 +395,11 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     expect(handedLine(h, t)).toBe('Handed to Super Agent · Lighthouse as a job · on it 14:02 · answered 14:20');
     expect(handedLine({ ...h, intent: 'fyi', events: [] }, t, [{ target: 'super:Lighthouse', kind: 'super', name: 'Super Agent', project: 'Lighthouse', group: 'super', available: true }]))
       .toBe('Sent to Super Agent · Lighthouse as FYI');
+    // Seen and not begun: he reads what it waits behind, before any model spoke.
+    const seen = { ...h, state: 'queued' as const, events: [h.events[0]] };
+    expect(handedLine(seen, t)).toBe('Handed to Super Agent · Lighthouse as a job · starting');
+    expect(handedLine({ ...seen, behind: 'Fix the $& bar' }, t)).toBe('Handed to Super Agent · Lighthouse as a job · waits behind “Fix the $& bar”');
+    expect(handedLine({ ...seen, behind: '' }, t)).toBe('Handed to Super Agent · Lighthouse as a job · waits for what it is doing now');
     expect(handedLine({ ...h, events: [{ event: 'refused', at: h.at, line: "Lighthouse's Super Agent is off", id: 'e4' }] }, t))
       .toBe("Handed to Super Agent · Lighthouse as a job · refused: Lighthouse's Super Agent is off");
   });
@@ -463,6 +469,15 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
 });
 
 describe('channels (criterion 3)', () => {
+  it('an empty channel with news elsewhere is a dead end; any other last place stands', () => {
+    const posts = [{ channel: 'phone' }, { channel: null }];
+    expect(nothingHere('insights', posts, { count: 2 })).toBe(true);
+    expect(nothingHere('insights', posts, { count: 0 })).toBe(false);
+    expect(nothingHere('phone', posts, { count: 2 })).toBe(false);
+    expect(nothingHere('all', [], { count: 2 })).toBe(false);
+    expect(nothingHere(null, [], { count: 2 })).toBe(false);
+  });
+
   it('the dialog checks C9 before the server: one line, ≤ 40 / ≤ 120, no control characters', () => {
     expect(channelNameError('')).toBe('threads.dialog.nameEmpty');
     expect(channelNameError('Design')).toBeNull();
@@ -515,54 +530,12 @@ describe('the phone (criterion 16)', () => {
     expect(win).toMatch(/<PhoneNavHeader/);
     expect(win).not.toMatch(/step === 'channels'/);
   });
-  it('every needs-yes an agent wrote that he has not answered waits, newest first; Yes / No are a reply', () => {
-    const base = post({ ref: 'a', at: '2026-12-07T10:00:00Z' });
-    const yes = (o: Record<string, unknown>) => ({ ...base, postKind: 'needs-yes' as const, ...o });
-    const refs = (...a: Parameters<typeof openQuestions>) => openQuestions(...a).map((p) => p.ref);
-    expect(refs([base])).toEqual([]);
-    const older = yes({ ref: 'y1', at: '2026-12-07T09:00:00Z' });
-    const newer = yes({ ref: 'y2', at: '2026-12-07T11:00:00Z' });
-    expect(refs([older, newer])).toEqual(['y2', 'y1']);
-    expect(refs([newer, older], questionStates([newer, older], new Set(['y2'])))).toEqual(['y1']);
-    expect(refs([yes({ said: [{ kind: 'owner', at: '2026-12-07T12:00:00Z' }] })])).toEqual([]);
-    expect(refs([yes({ said: [{ kind: 'agent', at: '2026-12-07T12:00:00Z' }] })])).toEqual(['a']);
-    expect(refs([yes({ channelArchived: true })])).toEqual([]);
-    expect(refs([yes({ author: { kind: 'owner', slug: 'me', name: 'Me' } })])).toEqual([]);
-    // Both chips go the way his typed answer goes (the outbox keeps one that did not go, with its
-    // reason), and only what the server took closes the question.
-    const box = src('components/threads/ThreadSendBox.tsx');
-    expect(box).toMatch(/onClick=\{\(\) => answer\(word\)\}/);
-    expect(box).toMatch(/send\(word, true\);/);
-    expect(box).toMatch(/sendLanded\(m\.id\); if \(r\.ref\) onSentRef\.current\?\.\(r\.ref\); if \('ref' in m\.place\) live\.current\.onAnswered\?\.\(m\.place\.ref\);/);
-    // Never on the Mac, whose Threads look stays as it was.
-    expect(src('components/threads/ThreadsInstance.tsx')).toMatch(/ask=\{phone && openPost && stillAsks\(openPost, questions\) \? openPost : null\}/);
-  });
-  it('two questions of one routine agent: his answer to the newer closes both, everywhere (owner 23 Dec)', () => {
-    const doc = (slug: string) => ({ kind: 'run' as const, slug, name: 'Doc', agent: 'doc' });
-    const ask = (o: Record<string, unknown>) => ({ ...post({}), source: 'run' as const, postKind: 'needs-yes' as const, said: [], replies: [], ...o }) as FeedPost;
-    const no = [{ kind: 'owner' as const, at: '2026-12-23T20:19:36Z', text: 'No' }];
-    const morning = ask({ ref: 'morning', author: doc('doc-morning'), at: '2026-12-20T08:12:00Z' });
-    const night = ask({ ref: 'night', author: doc('doc-night'), at: '2026-12-22T22:50:00Z', said: no });
-    const states = questionStates([night, morning]);
-    expect(Object.fromEntries(states)).toEqual({ night: 'answered', morning: 'passed' });
-    expect(openQuestions([night, morning])).toEqual([]);
-    expect(threadsByAgent([night, morning]).rows.map((r) => r.asking)).toEqual([false]);
-    // The mark on each post says how it closed; neither vanishes.
-    const say = (k: string) => k;
-    expect(kindLabel('needs-yes', say, states.get('night'))).toBe('threads.question.answered');
-    expect(kindLabel('needs-yes', say, states.get('morning'))).toBe('threads.question.passed');
-    // Closed the moment the answer is sent, before the feed brings it back.
-    const unsaid = { ...night, said: [] } as FeedPost;
-    expect(openQuestions([unsaid, morning], questionStates([unsaid, morning], new Set(['night'])))).toEqual([]);
-
-    // Truly separate questions stay open: a newer one he has not answered, an answer to the OLDER
-    // one, another agent's, the same agent in another project, and posts written from a session.
-    expect(openQuestions([unsaid, morning])[0]?.ref).toBe('night');
-    expect(openQuestions([unsaid, { ...morning, said: no } as FeedPost])[0]?.ref).toBe('night');
-    expect(openQuestions([night, { ...morning, author: { ...doc('x'), agent: 'muse' } } as FeedPost])[0]?.ref).toBe('morning');
-    expect(openQuestions([night, { ...morning, project: 'elsewhere' } as FeedPost])[0]?.ref).toBe('morning');
-    const sup = { kind: 'super' as const, slug: '_super', name: 'Super Agent' };
-    expect(openQuestions([{ ...night, source: 'post', author: sup } as FeedPost, { ...morning, source: 'post', author: sup } as FeedPost])[0]?.ref).toBe('morning');
+  it('no question asks for a yes here any more (owner 25 Dec): no label, no bar, no section, no buttons', () => {
+    const dir = join(here, '../../dashboard/src/components/threads');
+    for (const name of readdirSync(dir)) {
+      expect(readFileSync(join(dir, name), 'utf8'), name).not.toMatch(/needs-yes|th-ask|th-means|threads\.yes|threads\.question|threads\.kind/);
+    }
+    expect(src('context/I18nContext.tsx')).not.toMatch(/"threads\.(kind|question|yes)\./);
   });
   it('the phone home has a Threads tab in its bar (owner 8 Dec), and the window mounts on the phone', () => {
     expect(src('components/phone/PhoneHome.tsx')).not.toMatch(/pg-threads-entry/);

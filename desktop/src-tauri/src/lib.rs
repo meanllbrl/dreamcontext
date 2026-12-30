@@ -26,7 +26,8 @@
 
 mod app_link;
 mod browser_import;
-#[cfg(target_os = "macos")]
+// Compiled everywhere: one_app.rs asks it where an install lives, on every platform.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod app_manifest;
 #[cfg(target_os = "macos")]
 mod move_to_apps;

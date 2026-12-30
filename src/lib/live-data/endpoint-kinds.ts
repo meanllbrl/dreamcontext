@@ -54,6 +54,7 @@ export const ENDPOINT_KINDS: Readonly<Record<string, KindSet>> = {
   '/automations/threads': { vault: ['automations'], global: ['threads', 'agents'] },
   '/automations/threads/unread': { vault: ['automations'], global: ['threads'] },
   '/agents': { vault: ['automations'], global: ['agents'] },
+  '/agents/inbox': { vault: ['automations', 'inbox'], global: ['agents'] },
   '/threads': { global: ['threads', 'agents', 'vaults'] },
 
   // Apps: the vault's own, the machine's registry and the in-memory requests.

@@ -13,6 +13,7 @@
  * and times.
  */
 import { cutWidgetDoc, WIDGET_LIMITS, type WidgetDoc, type WidgetSize } from '../apps/widget/doc.js';
+import { pickHeadline, unitWithPart } from './headline.js';
 import type { Granularity, InsightCache, InsightManifest, Render } from './types.js';
 
 export interface InsightPart { label: string; value: number; share?: number }
@@ -22,9 +23,13 @@ export interface InsightHeadline {
   title: string;
   unit: string | null;
   value: number | null;
+  /** The part `value` belongs to when the parts have no total ("Autumn"), else null. */
+  part: string | null;
+  /** There is data, but no single number stands for it. */
+  noNumber?: true;
   prev: number | null;
   granularity: Granularity | null;
-  /** The default series' last points (≤ 24), oldest first. */
+  /** The last points behind the value (≤ 24), oldest first. */
   points: number[];
   /** Up to 5 series rows (chart renders) or 9 funnel steps; absent when there is nothing to split. */
   parts?: InsightPart[];
@@ -60,9 +65,9 @@ export function labWidgetSizes(render: Render): WidgetSize[] {
  */
 export function insightHeadline(manifest: InsightManifest, cache: InsightCache | null, confirmedMs: number, ttlMinutes: number, now: number): InsightHeadline {
   const series = Array.isArray(cache?.series) ? cache!.series : [];
-  const first = series[0]?.points ?? [];
-  const pts = first.map((p) => num(p?.v)).filter((v): v is number => v !== null);
-  let value = num(cache?.latest) ?? (pts.length ? pts[pts.length - 1] : null);
+  const picked = pickHeadline(manifest, cache);
+  const pts = picked.points.map((p) => p.v);
+  let value = picked.value;
   let prev = pts.length >= 2 ? pts[pts.length - 2] : null;
   let parts: InsightPart[] | undefined;
 
@@ -97,6 +102,8 @@ export function insightHeadline(manifest: InsightManifest, cache: InsightCache |
     title: label(manifest.title, 80),
     unit: cache?.unit ?? manifest.unit ?? null,
     value,
+    part: picked.part,
+    ...(value === null && picked.kind === 'none' ? { noNumber: true as const } : {}),
     prev,
     granularity: cache?.granularity ?? null,
     points: pts.slice(-HEADLINE_POINTS),
@@ -123,13 +130,18 @@ function plain(v: number): string {
 
 const SINCE: Readonly<Record<Granularity, string>> = { daily: 'dünden', weekly: 'geçen hafta', monthly: 'geçen ay' };
 
+/** What stands beside the figure: "$", "x · Autumn", or that there is no single number. */
+export function figureLabel(h: Pick<InsightHeadline, 'unit' | 'part' | 'noNumber'>): string {
+  return h.noNumber ? 'No single number' : unitWithPart(h.unit, h.part);
+}
+
 /** D11: a size-agnostic doc for a script that does not know `headline` (through the cutter). */
 export function insightFallbackDoc(h: InsightHeadline): WidgetDoc {
   const delta = h.value !== null && h.prev !== null ? h.value - h.prev : null;
   const sub = delta === null ? undefined : `${delta > 0 ? '▲' : delta < 0 ? '▼' : '='} ${plain(Math.abs(delta))}${h.granularity ? ` ${SINCE[h.granularity]}` : ''}`;
   const raw: Record<string, unknown> = {
     title: h.title,
-    big: { value: h.value === null ? '—' : plain(h.value), ...(h.unit ? { label: h.unit } : {}), ...(sub ? { sub } : {}) },
+    big: { value: h.value === null ? '—' : plain(h.value), ...(figureLabel(h) ? { label: figureLabel(h) } : {}), ...(sub ? { sub } : {}) },
   };
   if (h.points.length >= WIDGET_LIMITS.spark.min) raw.blocks = [{ type: 'spark', points: h.points, tone: 'accent' }];
   const cut = cutWidgetDoc(raw);

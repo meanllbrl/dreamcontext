@@ -1323,6 +1323,35 @@
       "args": []
     },
     {
+      "path": "brain held",
+      "desc": "Files two people changed at the same place: held on this Mac until the next sleep joins them",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "brain held list",
+      "desc": "Every held file: id, path, why, since when",
+      "args": []
+    },
+    {
+      "path": "brain held settle",
+      "desc": "Settle one held file: the edited draft, or one side as it is",
+      "args": [
+        "<id>"
+      ],
+      "valueFlags": [
+        "--take",
+        "--how"
+      ]
+    },
+    {
+      "path": "brain held show",
+      "desc": "Only the places in question of one held file's draft (written by `sleep start`)",
+      "args": [
+        "<id>"
+      ]
+    },
+    {
       "path": "brain scrub",
       "desc": "Dry-run the scrub gate against the current staged tree",
       "args": []
@@ -4473,7 +4502,8 @@
       "valueFlags": [
         "--title",
         "--titles",
-        "--layout"
+        "--layout",
+        "--at"
       ]
     },
     {
@@ -5269,7 +5299,7 @@
     },
     {
       "path": "super delegate",
-      "desc": "Start a child chat in THIS project and open its card; returns its session id. At the cap (15 live children, the only limit), the job is kept in the pool (`held`). With --worktree/--slug, refused (`worktree_busy`, naming the child) while a live child already works in that worktree",
+      "desc": "Start a child chat in THIS project and open its card; returns its session id. At the cap (15 live children in the project, every Super's together, the only limit), the job is kept in the pool (`held`). With --worktree/--slug, refused (`worktree_busy`, naming the child) while a live child already works in that worktree",
       "args": [],
       "valueFlags": [
         "--prompt",
@@ -5436,7 +5466,7 @@
     },
     {
       "path": "super open",
-      "desc": "Open floating cards: chat | insight | task | knowledge | whiteboard | board | web | image | pdf | video | studio | browser | team | agenda. Up to 12 refs of one kind at once.\nref per kind:\n  whiteboard  a slug from `dreamcontext whiteboard list` (a dreamcontext whiteboard: always this kind, never board)\n  board       a project .excalidraw.md file OUTSIDE _dream_context/whiteboards/, project-relative; it must exist\n  chat, browser  one of your children's session ids\n  team        an AI Team job id (`super state`)\n  task, knowledge, insight  its slug\n  web         an https URL or a dev server on localhost (opens as a tab of the owner's browser;\n              --card for a separate card), or a project file (a card)\n  image, pdf, video  a project-relative file path\n  studio      a Studio asset slug (`dreamcontext studio list`): its viewer (play, comment at a second,\n              versions) with \"Studio'da aç\" and \"Yan panelde aç\"; the way to show him a video or image he asked for\n  agenda      no ref: brings back the owner's agenda card (Waiting on you, Now, Done, Up next)",
+      "desc": "Open floating cards: chat | insight | task | knowledge | whiteboard | board | web | image | pdf | video | studio | browser | team | agenda. Up to 12 refs of one kind at once.\nref per kind:\n  whiteboard  a slug from `dreamcontext whiteboard list` (a dreamcontext whiteboard: always this kind, never board).\n              A design opens as its screens in Studio's viewer: name the ones you changed, <flow>/<screen>\n              <flow>/<screen>:<variant> …; unnamed, the new and changed ones. A plain board opens on what was\n              written last, or on --at <place>\n  board       a project .excalidraw.md file OUTSIDE _dream_context/whiteboards/, project-relative; it must exist\n  chat, browser  one of your children's session ids\n  team        an AI Team job id (`super state`)\n  task, knowledge, insight  its slug\n  web         an https URL or a dev server on localhost (opens as a tab of the owner's browser;\n              --card for a separate card), or a project file (a card)\n  image, pdf, video  a project-relative file path\n  studio      a design's screens (<flow>/<screen> …, the same card as whiteboard), or a Studio asset slug\n              (`dreamcontext studio list`): its viewer (play, comment at a second,\n              versions) with \"Studio'da aç\" and \"Yan panelde aç\"; the way to show him a video or image he asked for\n  agenda      no ref: brings back the owner's agenda card (Waiting on you, Now, Done, Up next)",
       "args": [
         "<kind>",
         "[refs...]"
@@ -5447,7 +5477,8 @@
         "--size",
         "--title",
         "--titles",
-        "--for"
+        "--for",
+        "--at"
       ]
     },
     {
@@ -5646,7 +5677,7 @@
     },
     {
       "path": "super room say",
-      "desc": "Post the result of a group request the owner approved (its id is in the turn that brought it) to that group; again later for a follow-up (3 days); the owner gets a copy. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said` (one is posting now), `group_gone`, `bad_file`",
+      "desc": "Post the result of a group or channel request (its id is in the turn that brought it) to that group; again later for a follow-up (3 days). Send it with its files, no question card first: the server checks what that person may get and holds the rest on the owner's draft card. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said` (one is posting now), `group_gone`, `bad_file`",
       "args": [
         "<request>",
         "[text]"
@@ -6588,13 +6619,38 @@
       "group": true
     },
     {
+      "path": "threads channel",
+      "desc": "Open a channel, or say which AI Team member it belongs to (the project's Super Agent, or your own terminal)",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "threads channel create",
+      "desc": "Open a channel",
+      "args": [
+        "<name>"
+      ],
+      "valueFlags": [
+        "--purpose",
+        "--member"
+      ]
+    },
+    {
+      "path": "threads channel member",
+      "desc": "Say which member an existing channel belongs to",
+      "args": [
+        "<channel>",
+        "[slug]"
+      ]
+    },
+    {
       "path": "threads channels",
       "desc": "The owner's active channels: post into the one whose purpose fits, else none (All)",
       "args": []
     },
     {
       "path": "threads post",
-      "desc": "Post a report, an announcement or a decision for the owner (Super sessions only)",
+      "desc": "Post a report or an announcement for the owner, never a question (Super sessions only)",
       "args": [
         "<title>"
       ],

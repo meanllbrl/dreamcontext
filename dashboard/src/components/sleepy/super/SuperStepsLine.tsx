@@ -4,7 +4,7 @@ import { ToolCard } from '../chat/ToolCard';
 import { Orb } from '../../core/Orb';
 import { BrowserSlot } from '../chat/browserHost';
 import { ThinkingBlock } from '../chat/TranscriptItem';
-import { liveLabel, stepChanges, stepFailed, stepPhrase, stepsDuration, turnClock } from './superSteps';
+import { liveLabel, sameLine, stepChanges, stepFailed, stepPhrase, stepsDuration, turnClock } from './superSteps';
 import { useI18n } from '../../../context/I18nContext';
 import { pollMs } from '../../../lib/windowActivity';
 import type { ChatThinkingItem, ChatToolItem } from '../chatSession';
@@ -92,14 +92,18 @@ function SuperStepsLineInner({
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  // Only the turn's own tail counts: a landed run with an orphaned "running" step never ticks.
+  const elapsed = useTurnClock(startedAt, stillAccruing && !hidden);
+  // Put away behind its answer: nothing of the line shows, a failed step included. A failure is
+  // never its own red row here (owner 2026-11-14); it lives in the fold, counted on the chip.
+  if (hidden) return null;
+
   const tools = items.filter((i): i is ChatToolItem => i.kind === 'tool');
   const live = stillAccruing || tools.some((i) => i.status === 'running');
   const steps = tools.filter((i) => !stepPhrase(i).quiet);
   const failed = tools.filter(stepFailed);
   const summary = summarizeToolRun(tools);
   const changes = live ? [] : stepChanges(tools);
-  // Only the turn's own tail counts: a landed run with an orphaned "running" step never ticks.
-  const elapsed = useTurnClock(startedAt, stillAccruing && !hidden);
 
   const count = t(steps.length === 1 ? 'super.steps.one' : 'super.steps.many').replace('{n}', String(steps.length));
   const parts = [count];
@@ -108,10 +112,6 @@ function SuperStepsLineInner({
   const failedText = failed.length
     ? t(failed.length === 1 ? 'super.steps.failedOne' : 'super.steps.failedMany').replace('{n}', String(failed.length))
     : '';
-
-  // Put away behind its answer: nothing of the line shows, a failed step included. A failure is
-  // never its own red row here (owner 2026-11-14); it lives in the fold, counted on the chip.
-  if (hidden) return null;
 
   return (
     <div
@@ -165,4 +165,4 @@ function SuperStepsLineInner({
   );
 }
 
-export const SuperStepsLine = memo(SuperStepsLineInner);
+export const SuperStepsLine = memo(SuperStepsLineInner, sameLine);

@@ -3,11 +3,11 @@
  * newest first; replies joined by replyTo; unread per post; the phone view. Invented projects.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { buildThreadsFeed, dropSameDayRepeats, PHONE_HIDDEN_LINE, readThreadDetail, unreadSummary } from '../../src/lib/threads/feed.js';
-import { appendPostEntry, appendThreadEntry, postsDir, threadDayPath } from '../../src/lib/automations/threads.js';
+import { appendPostEntry, appendThreadEntry, postsDir, readPostRecord, threadDayPath } from '../../src/lib/automations/threads.js';
 import { createAutomation } from '../../src/lib/automations/store.js';
 import { writeChannel } from '../../src/lib/threads/channels.js';
 import { markPostRead } from '../../src/lib/threads/read.js';
@@ -109,10 +109,27 @@ describe('what is a post (C2)', () => {
     const quiet = { post: { ...a, ref: 'q', at: at(3).toISOString(), replies: [] } };
     const out = dropSameDayRepeats([newer, answered, quiet] as never[]) as { post: { ref: string } }[];
     expect(out.map((b) => b.post.ref)).toEqual(['n', 'o']);
-    // A question is never folded: the older one still waits for his yes.
-    const ask = { post: { ...a, postKind: 'needs-yes', ref: 'y', at: at(4).toISOString(), replies: [] } };
-    const newerAsk = { post: { ...a, postKind: 'needs-yes', ref: 'y2', at: at(1).toISOString(), replies: [] } };
-    expect((dropSameDayRepeats([newerAsk, ask] as never[]) as { post: { ref: string } }[]).map((b) => b.post.ref)).toEqual(['y2', 'y']);
+  });
+
+  it('a post stored as a question (needs-yes, retired 25 Dec) reads as an ordinary post, whole and plain, even when it was marked Priority', () => {
+    const post = appendPostEntry(orbit, '_super', { title: 'Raise the price?', text: 'Held 14 days.\n\nYes: it goes live.\nNo: it goes back.', postKind: 'report', priority: 'priority', now: at(3), home });
+    const dir = postsDir(orbit);
+    for (const f of readdirSync(join(dir, '_super'))) {
+      const file = join(dir, '_super', f);
+      writeFileSync(file, readFileSync(file, 'utf-8').replace('"postKind": "report"', '"postKind": "needs-yes"').replace('"postKind":"report"', '"postKind":"needs-yes"'));
+      expect(readFileSync(file, 'utf-8')).toContain('needs-yes');
+    }
+    // The stored word stays on the entry: its content hash covers it.
+    expect(readPostRecord(orbit, '_super', post.runId, home)[0].postKind).toBe('needs-yes');
+    const shown = buildThreadsFeed({ home }).posts.find((p) => p.title === 'Raise the price?')!;
+    expect(shown).toMatchObject({ postKind: null, priority: 'normal', unread: false });
+    expect(shown.body).toContain('No: it goes back.');
+    expect(unreadSummary({ home })).toMatchObject({ count: 0, priority: false });
+    expect(readThreadDetail(refOf(ORBIT, '_super', post.runId), { home })!.post).toMatchObject({ postKind: null, priority: 'normal' });
+    // Any other Priority post stays one.
+    appendPostEntry(orbit, '_super', { title: 'Checkout is down', text: 'Since 10:05.', priority: 'priority', now: at(1), home });
+    expect(buildThreadsFeed({ home }).posts.find((p) => p.title === 'Checkout is down')).toMatchObject({ priority: 'priority', unread: true });
+    expect(unreadSummary({ home })).toMatchObject({ count: 1, priority: true });
   });
 
   it('a project whose folder is gone is skipped, never a load error (owner review, 16 Dec); the others still show', () => {

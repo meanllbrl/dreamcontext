@@ -3,6 +3,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { boardInstanceKey, extractExcalidrawScene } from '../../lib/excalidraw';
 import { useKnowledgeAssets } from '../../hooks/useKnowledge';
 import { lazyWithReload } from '../../lib/lazyWithReload';
+import type { BoardFocus } from '../../lib/designShown';
 import './ExcalidrawPreview.css';
 
 // The real Excalidraw editor (canvas) + its CSS are heavy — load them only when a
@@ -31,6 +32,8 @@ interface Props {
   boardKey?: string;
   /** The board is a whiteboard: draw its widgets the way the Whiteboards page does. */
   whiteboard?: boolean;
+  /** The place to open at, ringed (a plain whiteboard an agent shows). */
+  focus?: BoardFocus;
 }
 
 const Spinner = () => (
@@ -58,7 +61,7 @@ export function whiteboardSlugOfPath(path: string | null | undefined): string | 
   return m ? m[1] : null;
 }
 
-export function ExcalidrawPreview({ content, slug, assets, assetsLoading, boardKey, whiteboard }: Props) {
+export function ExcalidrawPreview({ content, slug, assets, assetsLoading, boardKey, whiteboard, focus }: Props) {
   const { resolved } = useTheme();
 
   const scene = useMemo(() => extractExcalidrawScene(content), [content]);
@@ -106,6 +109,7 @@ export function ExcalidrawPreview({ content, slug, assets, assetsLoading, boardK
               appState={scene.appState}
               theme={resolved === 'dark' ? 'dark' : 'light'}
               boardSlug={whiteboardSlugOfPath(boardKey)}
+              focus={focus}
               fileText={content}
             />
           ) : (

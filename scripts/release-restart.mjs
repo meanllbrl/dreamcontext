@@ -8,6 +8,9 @@
  * hosted"), and the release fails with nothing built. Only that case restarts: a build that
  * ran and failed, or a run a person cancelled, stays as it is. `rerun-failed-jobs` keeps the
  * run's id, tag and dispatch inputs, so the gates, signing and channel are the same release.
+ * The 15 minutes are GitHub's, and nothing here gives up sooner: of 40 Mac jobs up to 2026-12-25 four
+ * got their machine only after 5 to 13 minutes, and a new request after a drop was no faster (three
+ * dropped in a row on 2026-12-23), so an earlier restart would throw away a place that comes.
  * GitHub's own limits end the loop (50 re-runs, 30 days); cancelling the run ends it by hand.
  */
 import { pathToFileURL } from 'node:url';

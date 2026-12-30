@@ -36,6 +36,12 @@ export interface SlackPostPlace {
 }
 
 /**
+ * What a fixed line to the owner is about. A carrier with no private chat (Slack) shows its own
+ * banner by it: "somebody is waiting" only when a card waits, nothing for what needs nothing of him.
+ */
+export type NoticeAbout = 'waiting' | 'quiet' | 'part' | 'lost' | 'tamper';
+
+/**
  * The agent a room belongs to (slack-uye-botlari C2). Everything the runner asks of "the bot" for
  * the room side goes here; Telegram-only steps (a voice to hear, a media to save, the presser check)
  * keep using the Telegram binding the press or message came through.
@@ -55,8 +61,8 @@ export interface AgentLink {
   /** The owner's first name as a room hears it ("Mehmet onayladı"). */
   ownerName(): Promise<string>;
   /** A fixed line to the owner (Telegram private chat, or the Mac notice line). Fixed text only. */
-  notice(kind: NoticeKind, text: string): Promise<void>;
-  noticeOnce(kind: NoticeKind, text: string): Promise<boolean>;
+  notice(kind: NoticeKind, text: string, about: NoticeAbout): Promise<void>;
+  noticeOnce(kind: NoticeKind, text: string, about: NoticeAbout): Promise<boolean>;
   /** The Telegram binding a card's copy rides, or null (the Mac card only). */
   copyTarget(): ActiveBinding | null;
   /** A card for the owner was opened (Slack: the Mac banner; Telegram has its copy instead). */
@@ -68,9 +74,11 @@ export interface AgentLink {
   /**
    * THE one way a room turn reaches the agent's Super (`deliverRoomTurn`): `hold` = his own message,
    * which may wait for a closed Super. `own` = his own words (an own request only): they count as
-   * his word there, as in his private chat (the owner-words ledger). False = it did not reach it.
+   * his word there, as in his private chat (the owner-words ledger). `member` = a person's request:
+   * no window is opened and nothing is said here; `still` is asked right before the text goes, after
+   * any wait for a closed Super (izin-genis SG6). False = it did not reach it.
    */
-  deliver(session: string, text: string, requestId: string, hold: { arrivedAt: number } | null, own?: string): Promise<boolean>;
+  deliver(session: string, text: string, requestId: string, hold: { arrivedAt: number } | null, own?: string, member?: { still: () => boolean }): Promise<boolean>;
   /** Runs `fn` after every earlier link of this agent's chain (one order per agent). */
   enqueue(fn: () => Promise<void>): Promise<void>;
   /** The agent may still act (Telegram: not disabled). */
@@ -99,6 +107,11 @@ export interface RoomCarrier {
   live(): boolean;
   /** The owner's own identity on this carrier (Telegram: the bound user id; Slack: the paired user). */
   isOwner(personId: string): boolean;
+  /** The person belongs to the agent's own workspace (Slack). Absent: the carrier has none. */
+  ownTeam?(personId: string): boolean;
+  /** Slack's own word on a person: when it said they are a full member of the workspace their id
+   *  names, or false; undefined when it could not say. Absent: the carrier has no members. */
+  memberOf?(personId: string): Promise<number | false | undefined>;
   /** Plain text into the room (the carrier escapes it), in `thread` where the carrier has threads. */
   say(text: string, thread?: string): Promise<boolean>;
   /** A fixed line into the room. */

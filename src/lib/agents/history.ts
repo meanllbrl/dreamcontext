@@ -6,6 +6,7 @@ import { threadEntriesHere } from './agent-sync.js';
 import { listSharedAgentSlugs } from '../automations/sharing.js';
 import { getAutomation, listAutomations, readAutomationCache } from '../automations/store.js';
 import { readMachineIdentity } from '../machine-id.js';
+import { toldText } from '../threads/post-blocks.js';
 import { isThreadDayFile, parseDayFile, threadDateStamp, threadReadWatermark, threadSlugDir } from '../automations/threads.js';
 import {
   feedCutoffDay, openQuestionsByRun, readRunHead, runDocumentFile, runDocumentPath, runInUnreadWindow, runWindowUnread, toBrainRelative,
@@ -442,7 +443,7 @@ function threadDuration(entries: readonly ThreadEntry[]): number | null {
 
 function postText(e: ThreadEntry): string {
   const rows = e.summary?.map((r) => `- **${r.key}:** ${r.value}`).join('\n') ?? '';
-  return [e.text, rows].filter((s) => s && s.trim()).join('\n\n');
+  return [toldText(e), rows].filter((s) => s && s.trim()).join('\n\n');
 }
 
 interface Collected {

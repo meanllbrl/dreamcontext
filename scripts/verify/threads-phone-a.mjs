@@ -173,12 +173,14 @@ try {
     await page.keyboard.press('Escape');
     await page.locator('[data-testid="threads-composer"] .chat-cmp-input').fill('');
 
-    // 6 · Yes over the box is a reply under that post
-    await page.locator('[data-testid="threads-ask-yes"]').tap();
+    // 6 · his typed answer is a reply under that post; no post asks for a yes
+    await page.locator('[data-testid="threads-composer"] .chat-cmp-input').fill('One market first');
+    await sleep(150);
+    await page.locator('[data-testid="threads-composer"] .chat-cmp-send').tap();
     await sleep(800);
     const last = await page.evaluate(() => window.__said.at(-1));
-    check('Yes sends the reply "Yes" under that post, intent job', !!last && last.ref === 'orchard:p-price' && last.text === 'Yes' && last.intent === 'job', JSON.stringify(last));
-    check('…and is not asked again', await page.locator('[data-testid="threads-ask-bar"]').count() === 0);
+    check('his answer goes under that post, intent job', !!last && last.ref === 'orchard:p-price' && last.text === 'One market first' && last.intent === 'job', JSON.stringify(last));
+    check('…and no post asks for a yes', !/Needs your yes/i.test(await page.locator('body').innerText()));
     await shot(page, `a6-answered-${theme}`);
     await ctx.close();
   }

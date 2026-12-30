@@ -81,7 +81,7 @@ describe('the thread follows as the Super chat does', () => {
   it('the empty box names who a plain reply reaches, as the server said it', () => {
     expect(src('components/threads/ThreadPanel.tsx')).toContain("replyTo ? t('threads.panel.replyTo').replace('{name}', replyTo.name)");
     // The phone names the Super only when the server names no other agent of his under the post.
-    expect(src('components/threads/ThreadPanel.tsx')).toContain('superInstead(named, served)');
+    expect(src('components/threads/ThreadPanel.tsx')).toContain('replyRoute(post, targetsQ.data)');
     expect(src('components/threads/PhoneThreadsChat.tsx')).toContain('replyRoute(target, targetsQ.data)');
     const gone = { author: { kind: 'run', slug: 'daily', name: 'Daily', noAgent: true }, project: 'orchard' } as Parameters<typeof superInstead>[0];
     expect(superInstead(gone, null)).toBe('super:orchard');
@@ -104,7 +104,9 @@ describe('a send from the channel box', () => {
   });
 
   it('brings the feed to the bottom, wherever he was reading', () => {
-    expect(src('components/threads/ThreadsFeed.tsx')).toContain('const sent = justSentRef(sentRef, sentBefore.current, posts);');
+    expect(src('components/threads/ThreadsFeed.tsx')).toContain('const sentNow = justSentRef(sentRef, sentBefore.current, posts);');
+    // The row he saw as he pressed send brought it there; the server's copy of that message moves nothing.
+    expect(src('components/threads/ThreadsFeed.tsx')).toContain('const sent = goingLast ?? (sentId && drawnGoing.current.has(sentId) ? null : sentNow);');
     expect(src('components/threads/ThreadsInstance.tsx')).toContain('onSent={setSentRef}');
     const hook = src('hooks/useChatScroller.ts');
     expect(hook).toContain('const justSent = sent !== null && sent !== sentRef.current;');

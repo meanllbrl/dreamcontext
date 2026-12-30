@@ -20,7 +20,7 @@ import {
 import type { Rect } from './superLayout';
 import { SuperAgentIcon } from '../../layout/NavIcons';
 import { cssEsc } from './StageMotion';
-import { SUPER_QUESTION_EVENT, type SuperQuestionDetail } from './superUnread';
+import { MOUNT_ROWS_EVENT, SUPER_QUESTION_EVENT, type SuperQuestionDetail } from './superUnread';
 import { showApprovalRow, showMemberApproval } from './superApprovals';
 import './JobBar.css';
 import { MoreWaiting } from './MoreWaiting';
@@ -388,7 +388,12 @@ export function showOwnerCard(wait: { kind: string; id: string } | undefined): v
     const sel = `[data-super-slot="shown"] .chat-viewcard[data-view-kind="${cssEsc(wait.kind)}"][data-view-id="${cssEsc(wait.id)}"]`;
     const cards = document.querySelectorAll<HTMLElement>(sel);
     const card = cards[cards.length - 1];
-    if (!card) { if (++tries < 30) window.setTimeout(find, 50); return; }
+    if (!card) {
+      // Its message may be one of the rows the child's chat has not mounted.
+      document.querySelector('[data-super-slot="shown"] [data-rows-cut]')?.dispatchEvent(new CustomEvent(MOUNT_ROWS_EVENT, { bubbles: true }));
+      if (++tries < 30) window.setTimeout(find, 50);
+      return;
+    }
     const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     card.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
     if (document.activeElement === from || document.activeElement === document.body) {
@@ -801,8 +806,11 @@ function AlwaysMenu({ choices, memberName, busy, onPick }: {
 export function showMemberCard(itemId: string, root: ParentNode = document): boolean {
   const card = [...root.querySelectorAll<HTMLElement>('[data-testid="super-member-card"]')].find((el) => el.dataset.item === itemId);
   if (!card || !card.isConnected) return revealHiddenCard(itemId, () => { showMemberCard(itemId, root); });
+  // The Super pane takes the door, as for a question's card (`showQuestionCard`).
+  const detail: SuperQuestionDetail = { item: itemId };
+  const handled = !card.dispatchEvent(new CustomEvent(SUPER_QUESTION_EVENT, { bubbles: true, cancelable: true, detail }));
   const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  card.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+  if (!handled) card.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
   card.querySelector<HTMLElement>('textarea, button:not([disabled])')?.focus({ preventScroll: true });
   return true;
 }

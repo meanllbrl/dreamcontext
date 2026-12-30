@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { FakeSlack } from '../helpers/fake-slack.js';
+import { zipOf } from '../helpers/zip.js';
 import { FakeTelegram } from '../helpers/fake-telegram.js';
 import { TelegramHub, setTelegramHub } from '../../src/server/telegram/hub.js';
 import { wireTelegramRooms } from '../../src/server/telegram/room-agent.js';
@@ -18,12 +19,13 @@ import { handleSuperVerb } from '../../src/server/routes/super.js';
 import { mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
 import { SUPER_STATE_REL, resetSuperIndex } from '../../src/lib/super/store.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
-import { _resetSuperInbox, markSuperEventTurn, noteSuperOwnerMsg, superOthersWork, superOwnerMsgRef, superTurnWho } from '../../src/lib/super/inbox.js';
+import { _resetSuperInbox, markSuperEventTurn, noteSuperOwnerMsg, recallOthersTurn, superOthersTurn, superOthersWork, superOwnerMsgRef, superTurnWho } from '../../src/lib/super/inbox.js';
 import { telegramRefs } from '../../src/lib/assistant/chat-registry.js';
 import { deliverRoomTurn } from '../../src/server/rooms/deliver.js';
 import { slackLetters } from '../../src/lib/slack/web.js';
 import { scopeOfContextRoot } from '../../src/lib/telegram/config.js';
 import { forgetHeldSlackHashes, writeSlackApps } from '../../src/lib/slack/store.js';
+import { noteSlackAsOwner, othersJobAt } from '../../src/lib/slack/as-owner.js';
 import type { SlackAgentApp } from '../../src/lib/slack/contract.js';
 
 const SID = '11111111-2222-4333-8444-555555555555';
@@ -39,12 +41,12 @@ const agentApp = (over: Partial<SlackAgentApp> = {}): SlackAgentApp => ({
   name: 'acme Super', state: 'installed', botUserId: 'U0BOTA', botToken: TOKEN, muted: [], ...over,
 } as SlackAgentApp);
 
-async function post(body: Record<string, unknown>) {
+async function post(body: Record<string, unknown>, verb = 'room-post') {
   const r = new PassThrough() as unknown as IncomingMessage & PassThrough;
   Object.assign(r, { headers: { host: '127.0.0.1:4173', 'x-dreamcontext-window-token': token }, socket: { remoteAddress: '127.0.0.1' }, method: 'POST', url: '/' });
   setImmediate(() => { (r as unknown as PassThrough).end(JSON.stringify(body)); });
   const out = { status: 0, json: {} as Record<string, unknown> };
-  await handleSuperVerb(r, { writeHead: (s: number) => { out.status = s; }, end: (b?: string) => { out.json = b ? JSON.parse(b) : {}; }, setHeader: () => undefined } as unknown as ServerResponse, { verb: 'room-post' });
+  await handleSuperVerb(r, { writeHead: (s: number) => { out.status = s; }, end: (b?: string) => { out.json = b ? JSON.parse(b) : {}; }, setHeader: () => undefined } as unknown as ServerResponse, { verb });
   return { status: out.status, error: out.json.error as string | undefined, message: String(out.json.message ?? ''), result: out.json.result as Record<string, unknown> | undefined };
 }
 /** A turn of the super's chat, as agent-chat.ts notes it: `own` = the server proved the owner typed it. */
@@ -113,6 +115,19 @@ describe('where it goes and as whom', () => {
     const bad = await post({ channel: POD, text: 'dört', files: [join(project, '.env')] });
     expect(bad).toMatchObject({ status: 400, error: 'bad_file' });
     expect(texts()).toEqual([`${POD}: bir`, `${POD}: iki`, `${POD}: üç`]);
+  });
+
+  it('a zip the agent made under tmp/ reaches Slack byte for byte; one with a key file in it is refused by that name', async () => {
+    const zip = zipOf(['rapor/index.html', 'rapor/a.png']);
+    mkdirSync(join(root, 'tmp'), { recursive: true });
+    writeFileSync(join(root, 'tmp', 'rapor.zip'), zip);
+    writeFileSync(join(root, 'tmp', 'kod.zip'), zipOf(['kod/a.ts', 'kod/.env']));
+    turn(true);
+    expect((await post({ channel: POD, text: 'zip', files: [join(root, 'tmp', 'rapor.zip')] })).result).toMatchObject({ sent: ['text', 'rapor.zip'] });
+    expect(slack.uploadedFiles).toEqual([{ name: 'rapor.zip', type: 'application/zip', data: zip }]);
+    const bad = await post({ channel: POD, text: 'kod', files: [join(root, 'tmp', 'kod.zip')] });
+    expect(bad).toMatchObject({ status: 400, error: 'bad_file', message: expect.stringContaining('kod/.env') });
+    expect(texts()).toEqual([`${POD}: zip`]);
   });
 });
 
@@ -219,7 +234,7 @@ describe('whose turn it is', () => {
   });
 
   it('a tap on a question goes on with the turn that asked it', async () => {
-    const tap = () => noteSuperOwnerMsg(SID, `ref${String(++n).padStart(3, '0')}`, superTurnWho(SID, { proof: false, midTurn: false, cardAnswer: true }));
+    const tap = (was?: boolean) => noteSuperOwnerMsg(SID, `ref${String(++n).padStart(3, '0')}`, superTurnWho(SID, { proof: false, midTurn: false, cardAnswer: true, was }));
     // Somebody else's request asked it, also when an inbox turn ran in between.
     for (const between of [false, true]) {
       turn(false);
@@ -232,6 +247,13 @@ describe('whose turn it is', () => {
     tap();
     turn(true, true);
     expect((await post({ channel: '#dreamco-pod', text: 'x' })).status).toBe(200);
+    // The question's own record decides over what ran in between: his stays his, theirs theirs.
+    for (const theirs of [false, true]) {
+      turn(true);
+      markSuperEventTurn(SID, true, !theirs); markSuperEventTurn(SID, false);
+      tap(theirs);
+      expect(superOthersTurn(SID)).toBe(theirs);
+    }
   });
 
   it('the reset continue of the owner\'s own request stays theirs; one nobody remembers (a restart) is not', async () => {
@@ -242,6 +264,54 @@ describe('whose turn it is', () => {
     serverTurn(true);
     turn(true, true);
     expect(await post({ channel: '#dreamco-pod', text: 'y' })).toMatchObject({ status: 403 });
+  });
+
+  describe('a server that died in the middle of a turn (the mark on disk is all that is left)', () => {
+    /** The chat notes the turn as agent-chat.ts does, then the server is gone. */
+    const died = (others: boolean): void => {
+      turn(!others);
+      noteSlackAsOwner([SID], { own: others ? null : 'devam et', turn: !others, others: superOthersTurn(SID) });
+      _resetSuperInbox();
+      expect(superOthersTurn(SID)).toBe(false);
+    };
+    /** "Your session was cut, go on": the server's own text, in the new process. */
+    const cutNotice = (): void => {
+      recallOthersTurn(SID, ['a-fresh-id', SID]);
+      serverTurn(false);
+      noteSlackAsOwner([SID], { own: null, turn: false, others: superOthersTurn(SID) });
+    };
+
+    it('told to go on, somebody else\'s work stays theirs until the owner writes; the owner\'s own gets no gate', () => {
+      died(true);
+      cutNotice();
+      expect(superOthersTurn(SID)).toBe(true);
+      expect(othersJobAt([SID])).toEqual({ granted: null });
+      recallOthersTurn(SID, [SID]);
+      turn(true);
+      expect(superOthersTurn(SID)).toBe(false);
+      // Known now: the older mark on disk is not read again.
+      recallOthersTurn(SID, [SID]);
+      expect(superOthersTurn(SID)).toBe(false);
+
+      died(false);
+      cutNotice();
+      expect(superOthersTurn(SID)).toBe(false);
+      expect(othersJobAt([SID])).toBeNull();
+    });
+
+    it.each([[true], [undefined]] as const)('its old process hands a job on to the new server: whose it is goes with it (%s)', async (others) => {
+      died(others === true);
+      const r = await post({ model: 'sonnet', prompt: 'Eski yazıları ayır ve listeyi gönder.', title: 'Liste' }, 'pool-add');
+      expect(r.status).toBe(200);
+      const pool = (JSON.parse(readFileSync(join(root, SUPER_STATE_REL), 'utf-8')) as { pool: { others?: true }[] }).pool;
+      expect(pool.map((p) => p.others)).toEqual([others]);
+    });
+
+    it('the chat reads it before it says whose a turn is (agent-chat.ts)', () => {
+      const src = readFileSync(join(__dirname, '../../src/server/routes/agent-chat.ts'), 'utf-8');
+      expect(src.indexOf('recallOthersTurn(chatRegistryId, ledgerKeys());')).toBeGreaterThan(0);
+      expect(src.indexOf('recallOthersTurn(chatRegistryId, ledgerKeys());')).toBeLessThan(src.indexOf('const who = superTurnWho(chatRegistryId'));
+    });
   });
 
   it('late files are marked as the owner\'s request only when the request had their words', async () => {
@@ -259,10 +329,12 @@ describe('whose turn it is', () => {
     const src = readFileSync(join(__dirname, '../../src/server/routes/agent-chat.ts'), 'utf-8');
     expect(src).toMatch(/const ownerProof = serverWritten \? null : settleOwnerTurnSource\(source, /);
     expect(src).toMatch(/superTurnWho\(chatRegistryId, \{\s+proof: ownerProof\?\.writes === true, midTurn, roomRequest: tgSource === 'room-request', ownFiles: tg\.entry\?\.ownFiles === true, data: hisData,/);
-    expect(src).toMatch(/continues: serverContinue, serverWritten,/);
-    expect(src).toMatch(/noteSlackAsOwner\(ledgerKeys\(\), ownerProof\?\.writes \? ownerProof\.own : null\)/);
+    expect(src).toMatch(/continues: serverContinue, serverWritten,\s+was: \(answered \? superAskOthers\(chatRegistryId, text\) : undefined\) \?\? \(answered \|\| serverContinue \? lastTurnOthers\(ledgerKeys\(\)\) : undefined\),/);
+    // The Slack connector goes by the same proof, and by the same record of whose turn it is.
+    expect(src).toMatch(/noteSlackAsOwner\(ledgerKeys\(\), \{\s+own: ownerProof\?\.writes \? ownerProof\.own : null,\s+turn: isSuper \? superOwnerMsgEntry\(chatRegistryId\)\?\.own === true : ownerProof\?\.writes === true,/);
+    expect(src.indexOf('noteSuperOwnerMsg(chatRegistryId, own, own ?')).toBeLessThan(src.indexOf('own: ownerProof?.writes ? ownerProof.own : null,'));
     // A turn the server opens from the inbox takes the mark away before it is written.
-    expect(src).toMatch(/noteSlackAsOwner\(ledgerKeys\(\), null\);\n\s+const wrote = writeStdin\(/);
+    expect(src).toMatch(/noteSlackAsOwner\(ledgerKeys\(\), \{ own: null, turn: false, others \}\);\n\s+const wrote = writeStdin\(/);
   });
 });
 

@@ -53,6 +53,7 @@ import { SuperHeadMenu } from './SuperHeadMenu';
 import { SuperAddMenu } from './SuperAddMenu';
 import { MENU_WIDTH } from './superAddMenuModel';
 import type { SuperOpenBody } from './superApi';
+import { boardCardFields } from '../../../lib/designShown';
 import { MAX_KEPT_FRAMES, MAX_LIVE_BROWSERS, MAX_LIVE_IFRAMES, autoFrames, keptWebIds, liveWebIds, touchLru, dropFromLru } from './webBudget';
 import { LIGHT_POLL_FACTOR, pollMs, useWindowActivity } from '../../../lib/windowActivity';
 import { useStageCues, withGhosts } from './useStageCues';
@@ -80,7 +81,7 @@ import { cardFileOf, pageOf, panelActionsOf } from './panelActions';
 import { revealCardFile } from '../../../lib/reveal';
 import { useApi } from '../../../context/VaultContext';
 import { localDay } from './agendaGroups';
-import { TodayTerminals, terminalAsks, type TodayJob, type TodayMember } from './TodayJobs';
+import { runningJob, runningStep, TodayTerminals, terminalAsks, type TodayJob, type TodayMember } from './TodayJobs';
 import { useAccessCards } from '../../../api/access';
 import { usePageTabs } from './usePageTabs';
 import { presentName, slideLabels, stepIndex, type PageTab } from './presentTabs';
@@ -1657,6 +1658,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const othersItems: OthersItem[] = othersIds.map(pillItem);
   // The page's Today column: the running jobs (newest first), each with its live chat when the
   // window has it; a job waiting on the owner says so instead of a step.
+  const runningBy = new Map((state.runningNow ?? []).map((r) => [r.key, r]));
   const todayJobs: TodayJob[] = props.page ? Object.values(state.children)
     .filter((ch) => childIsLive(state, ch.sessionId, props.sessionFor(ch.sessionId) ? chatStatus(props.sessionFor(ch.sessionId)).kind : null))
     .map((ch) => ({
@@ -1669,7 +1671,12 @@ export function SuperSurface(props: SuperSurfaceProps) {
       // Only what is HIS to answer (needsOwner, the very items Waiting on you lists): a question
       // still with the Super is no "waiting on your answer" he could act on (field 2026-11-26).
       asking: asking.has(ch.sessionId),
+      // What its own chat cannot say: its check waits in line, or its turn ended and its work goes on.
+      ...(runningBy.has(ch.sessionId) ? { step: runningStep(runningBy.get(ch.sessionId)!, t) } : {}),
     })) : [];
+  // What no child stands for: a member's thread runs, his message under a post, his message in the
+  // chat. A later message in line says behind what it waits.
+  if (props.page) for (const r of state.runningNow ?? []) if (r.kind !== 'child') todayJobs.push(runningJob(r, t));
   // AI Team jobs the Super gave (C8, frame c1): a running one is a Working row with the member's
   // photo; one asking the Super says so in gray (his own questions are Waiting rows already).
   const teamCards = new Map<string, string>();
@@ -1800,7 +1807,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
       const title = c ? titleOf(c) : id;
       const label = labels[i];
       if (!c) return { id, title, label };
-      if (c.kind === 'whiteboard') { const path = whiteboardPathOf(c.ref); return path ? { id, title, label, path } : { id, title, label }; }
+      if (c.kind === 'whiteboard') { const path = whiteboardPathOf(c.ref); return path ? { id, title, label, path, ...boardCardFields(c) } : { id, title, label }; }
       if (/^https?:\/\//i.test(c.ref)) return { id, title, label, href: c.ref };
       return ['image', 'web', 'pdf', 'board', 'video'].includes(c.kind) ? { id, title, label, path: c.ref } : { id, title, label };
     });
@@ -1921,7 +1928,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const pageTerms = remote ? [] : props.terminals;
   const termsAsking = pageTerms.filter(terminalAsks);
   const termsWorking = pageTerms.filter((term) => !terminalAsks(term));
-  const todayWaiting = state.queue.filter((q) => q.state !== 'done').filter(waitingNow(state)).length + termsAsking.length + accessCards.length;
+  const todayWaiting = state.queue.filter((q) => q.state !== 'done').filter(waitingNow(state)).length + termsAsking.length + accessCards.length + syncRows.length;
   const toggleOthers = () => setOpenGroup((o) => (o === 'others' ? null : 'others'));
   // The live jobs with no room on the stage: beside a page or a presentation, or beside Others.
   const moreItems: OthersItem[] = (plan.more?.ids ?? []).filter((id) => byId.has(id)).map(pillItem);
@@ -1935,7 +1942,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const swipe = {
     onTouchStart: (e: ReactTouchEvent<HTMLDivElement>) => {
       const p = e.touches[0];
-      if (!swipeArea || !p || e.touches.length > 1) { swipeAt.current = null; return; }
+      if (!swipeArea || !p || e.touches.length > 1 || (e.target as Element).closest('[role="slider"]')) { swipeAt.current = null; return; }
       const y = p.clientY - e.currentTarget.getBoundingClientRect().top;
       swipeAt.current = y > swipeArea.top && y < swipeArea.bottom ? { x: p.clientX, y: p.clientY } : null;
     },
@@ -1991,7 +1998,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
               onProfile={member ? openMemberProfile : undefined}
               agenda={(
                 <>
-                  {!agendaOnStage && !props.page && <AgendaButton state={state} look={jobLook} onOpen={openAgenda} />}
+                  {!agendaOnStage && !props.page && <AgendaButton state={state} look={jobLook} rows={{ approvals: agendaApprovals, taskRows, syncRows }} onOpen={openAgenda} />}
                   {plan.othersInHead && othersItems.length > 0 && (
                     <OthersButton count={othersItems.length} asking={othersItems.some((i) => i.status === 'asking')} open={openGroup === 'others'} buttonRef={stackRef} onToggle={toggleOthers} />
                   )}
@@ -2046,13 +2053,13 @@ export function SuperSurface(props: SuperSurfaceProps) {
               />
             )}
             {member && (
-              <div className="super-member-top" ref={memberTopRef} data-testid="super-member-top" data-alone={props.page && !superSession ? 'true' : undefined}>
+              <div className="super-member-top" ref={memberTopRef} data-testid="super-member-top" data-alone={props.page && !superSession && !props.heldChat ? 'true' : undefined}>
                 {member.task && (
                   <TaskStrip key={member.task} task={member.task} member={member.slug} onOpenTask={member.onOpenTask} onClose={() => member.onTask(null)} />
                 )}
                 {(member.approval || member.refusal === 'unapproved') && <MemberApprovalBand slug={member.slug} />}
                 {member.refusal && <MemberRefusalLine slug={member.slug} refusal={member.refusal} onRetry={member.onRetry} />}
-                {props.page && !superSession && !member.refusal && !remote && <MemberOpeningLine slug={member.slug} />}
+                {props.page && !superSession && !member.refusal && !remote && !props.heldChat && <MemberOpeningLine slug={member.slug} />}
                 {/* Its routines' open questions, answered here (the Ekip row counts them). */}
                 {member.routineQuestions}
               </div>
@@ -2234,7 +2241,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
           aria-hidden
         />
       )}
-      {agendaPill && !plan.agendaInHead && <AgendaPill state={state} look={jobLook} rect={plan.agendaPill} onOpen={openAgenda} />}
+      {agendaPill && !plan.agendaInHead && <AgendaPill state={state} look={jobLook} rows={{ approvals: agendaApprovals, taskRows, syncRows }} rect={plan.agendaPill} onOpen={openAgenda} />}
       {!plan.othersInHead && <OthersStack items={othersItems} rect={plan.othersRect} open={openGroup === 'others'} onToggle={toggleOthers} stackRef={stackRef} />}
       {plan.more && <OthersStack more stackRef={moreRef} items={moreItems} rect={plan.more.rect} open={openGroup === 'more'} onToggle={() => setOpenGroup((o) => (o === 'more' ? null : 'more'))} />}
       {openGroup && (() => {
@@ -2274,7 +2281,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
         );
       })()}
       {plan.page && <PagePanelView panel={plan.page} jobs={todayJobs} waiting={todayWaiting}
-        tabs={ptabs} nameOf={tabName} glyphOf={(tab) => cardGlyph(byId.get(tab.cards[0])?.kind)}
+        tabs={ptabs} nameOf={tabName} countOf={(tab) => (tab.cards.length === 1 ? byId.get(tab.cards[0])?.design?.screens.length ?? 0 : 0)} glyphOf={(tab) => cardGlyph(byId.get(tab.cards[0])?.kind)}
         onDetach={plan.page.switch ? undefined : detachTab}
         detached={Object.entries(detached).map(([key, d]) => ({ key, name: d.name }))} onBringBack={bringBack}
         side={pageSide} onSide={setPageSide}

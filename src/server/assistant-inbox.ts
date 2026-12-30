@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { listVaults } from '../lib/vaults.js';
 import { listAutomations, resolveMemberPhoto } from '../lib/automations/store.js';
+import { photoVersion } from '../lib/agents/photo-version.js';
 import { buildFeed } from '../lib/automations/feed.js';
 import { superRunQuiet } from '../lib/automations/super-quiet.js';
 import { plainPostText } from '../lib/automations/threads.js';
@@ -47,6 +48,8 @@ export interface RunningAutomation {
   slug: string;
   title: string;
   hasPhoto: boolean;
+  /** The photo's version, for the address its face asks (`photoVersion`). */
+  photoVersion: string | null;
   /** When the turn holding the lock began, epoch ms. */
   since: number;
   runId: string | null;
@@ -61,6 +64,8 @@ export interface AutomationPost {
   slug: string;
   title: string;
   hasPhoto: boolean;
+  /** The photo's version, for the address its face asks (`photoVersion`). */
+  photoVersion: string | null;
   runId: string;
   at: string;
   status: string;
@@ -102,10 +107,11 @@ export function runningAutomations(now = Date.now()): RunningAutomation[] {
     for (const [slug, a] of Object.entries(acts)) {
       const m = manifests.find((x) => x.slug === slug);
       if (!m) continue;
+      const photo = resolveMemberPhoto(p.contextRoot, m.agent || m.slug, m.photo);
       out.push({
         // Who is working: the teammate's name, the one the AI Team page lists it under.
         vault: p.vault, slug, title: m.agentTitle || m.title, since: a.since, runId: a.runId,
-        hasPhoto: resolveMemberPhoto(p.contextRoot, m.agent || m.slug, m.photo) !== null,
+        hasPhoto: photo !== null, photoVersion: photoVersion(photo),
         ...(a.runId && superRunQuiet(p.contextRoot, slug, a.runId) ? { superJob: true as const } : {}),
       });
     }
@@ -144,7 +150,8 @@ export function unreadAutomationPosts(now = Date.now()): AutomationPost[] {
       if (!notchShowsNews(postNews(m))) continue;
       out.push({
         key: `${p.vault}::${m.slug}::${m.runId}`,
-        vault: p.vault, slug: m.slug, title: speakerTitle(m.agentTitle, m.title), hasPhoto: m.hasPhoto, runId: m.runId,
+        vault: p.vault, slug: m.slug, title: speakerTitle(m.agentTitle, m.title), hasPhoto: m.hasPhoto,
+        photoVersion: feed.agents.find((a) => a.slug === m.slug)?.photoVersion ?? null, runId: m.runId,
         at: m.at, status: m.status, textFrom: m.textFrom,
         text: clip(m.question?.text ? plainPostText(m.question.text) : plainPostText(m.text)),
         needsYou: m.needsYou, asked: m.ownerAsked, newestId: m.newestId,

@@ -604,14 +604,14 @@ const EVENT_STATES: Readonly<Record<string, EventJobState>> = {
 /** Server kinds with no line of a job's own; `automation` alone, and a session's own turns, have theirs. */
 export const SILENT_KINDS: ReadonlySet<string> = new Set([
   'recap', 'handover', 'fresh', 'automation', 'approval', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine',
-  'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job', 'project-result',
+  'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job', 'project-result', 'pool',
 ]);
 export function eventStateOf(kind: string): EventJobState | null {
   return Object.hasOwn(EVENT_STATES, kind) ? EVENT_STATES[kind] : null;
 }
 
 /** Turns whose own rule says there is nothing to tell him (a job the server resumes, a debt asked again, a member told to close its job). */
-const BOOKKEEPING_KINDS: ReadonlySet<string> = new Set(['owed', 'restarted', 'parked', 'nudge']);
+const BOOKKEEPING_KINDS: ReadonlySet<string> = new Set(['owed', 'restarted', 'parked', 'nudge', 'pool']);
 
 /**
  * May the short words written in this turn fold away? Under a line, yes: the line leads to them.
@@ -1213,12 +1213,11 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
 }
 
 /** What waits on the owner everywhere a count is drawn (the tile, the phone chip, the Agenda
- *  button and pill): Waiting on you plus what the Super left unanswered. One rule, so no surface
- *  reads "nothing" while a line is unanswered. */
+ *  button and pill): the rows of Waiting on you, nothing else. What the Super still owes him an
+ *  answer to is the Super's next work (Still open, SuperAgenda `upNext`): it asks nothing of him,
+ *  and a pink number over a closed "Still open" pointed at no row (owner 2026-12-26). */
 export function agendaWaitingCount(state: Pick<SuperState, 'queue' | 'pad' | 'owed'> & Partial<Pick<SuperState, 'later' | 'children'>>, look: JobLook, now = Date.now()): number {
-  return superNotepad(state, look, now).waiting.filter((r) => r.laterUntil === undefined).length
-    // A last step a job is on now, or one that rests, is not in Waiting on you (todayGroups).
-    + superUnanswered(state, now).filter((r) => !r.resting && (r.untold || !r.step?.runs.length)).length;
+  return superNotepad(state, look, now).waiting.filter((r) => r.laterUntil === undefined).length;
 }
 
 // ─── Writing about one agenda line (owner 2026-10-23) ────────────────────────────

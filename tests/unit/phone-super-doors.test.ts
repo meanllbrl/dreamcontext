@@ -92,6 +92,8 @@ describe('the Agenda on the phone', () => {
   it('the header button counts what waits on him', () => {
     expect(D.agendaWaiting(digest, 'Super Agent')).toBe(2);
     expect(D.agendaWaiting(null, 'Super Agent')).toBe(0);
+    // A stopped brain sync is in the list, so it is in the number.
+    expect(D.agendaWaiting(digest, 'Super Agent', [{ id: 'inb_1', kind: 'brain-sync-paused', title: 'x' }] as never)).toBe(3);
   });
 
   it('the digest keeps a line\'s stage, day and author (the five statuses)', () => {

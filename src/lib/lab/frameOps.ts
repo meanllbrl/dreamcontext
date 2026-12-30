@@ -436,6 +436,8 @@ export interface ValueFrame {
   /** The default series' values, oldest first (stat `spark`). */
   spark: number[];
   unit: string | null;
+  /** The part the value belongs to, when the insight's parts have no total. */
+  part?: string;
 }
 
 export interface EmptyFrame {

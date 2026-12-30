@@ -23,9 +23,12 @@ import {
   THREAD_POST_TITLE_MAX_CHARS,
   type ThreadEntry,
   type ThreadHandoffEvent,
+  postKindOf,
+  RETIRED_POST_KIND,
   type ThreadPostKind,
   type ThreadPostPriority,
 } from '../automations/types.js';
+import { shortWords } from './post-blocks.js';
 import {
   globalAgentHome,
   globalAgentsDir,
@@ -35,6 +38,7 @@ import {
   underGlobalAgents,
 } from '../agents/scope.js';
 import { getAgent } from '../agents/store.js';
+import { memberCallState } from '../agents/team-roster.js';
 import { SCHEDULE_SLUG_PREFIX } from '../super/schedule-limit.js';
 import { faceOf, type AgentFace } from '../agents/figure.js';
 import { memberPhotoStamp, projectLogoStamp } from '../super/phone-pictures.js';
@@ -43,7 +47,7 @@ import { vaultLogoCandidates } from '../vault-logo.js';
 import { resolveActivePerson } from '../people-resolve.js';
 import { readGitIdentity } from '../git-sync/git.js';
 import { formatRef, splitRef } from './ref.js';
-import { channelsPath, listChannels } from './channels.js';
+import { channelsPath, listChannels, type Channel, type ChannelMember } from './channels.js';
 import { allPostReadMarks, isPostUnread, threadsReadPath } from './read.js';
 import { matchesFeedFilters, type FeedFilters } from './filter.js';
 import { StampPass } from './stamps.js';
@@ -141,6 +145,8 @@ export interface FeedHanded {
   /** The newest state line, and when it was written. */
   line?: string;
   stateAt?: string;
+  /** Still `queued` and its agent was busy: what it waits behind ('' = not said here). */
+  behind?: string;
   /** The member or global agent it was handed to is gone. */
   noAgent?: true;
   /** Each state line, oldest first: "queued", "on it 14:02", "answered 14:20". */
@@ -150,12 +156,13 @@ export interface FeedHanded {
 export interface FeedSaid {
   kind: 'owner' | 'agent';
   at: string;
-  /** What was said, cut to {@link SAID_TEXT_MAX} (the phone's conversation draws it as a bubble). */
+  /** What was said, whole (the phone's conversation draws it as a bubble). */
   text?: string;
+  /** An older version cut it when it saved it (`ThreadEntry.cut`). */
+  cut?: true;
+  /** His message's own id (`ThreadEntry.sayId`). */
+  sayId?: string;
 }
-
-/** The longest `said` text the feed carries (the thread holds the rest). */
-export const SAID_TEXT_MAX = 2000;
 
 export interface FeedPost {
   ref: string;
@@ -164,12 +171,16 @@ export interface FeedPost {
   source: 'post' | 'run';
   title: string;
   body: string;
+  /** An older version cut the body when it saved it (`ThreadEntry.cut`). */
+  cut?: true;
   /** The title is only the body's own first line cut short (an untitled run post whose first
    *  line is too long): the row draws no separate title line. */
   titleInBody?: true;
   /** His message only: the project what he attached was saved in, when it is not `project` (the box
    *  saves under the project on screen, the post is kept with the agent he named). */
   attachedIn?: string;
+  /** His own channel message's own id (`ThreadEntry.sayId`). */
+  sayId?: string;
   files?: string[];
   priority: ThreadPostPriority;
   postKind: ThreadPostKind | null;
@@ -558,8 +569,10 @@ function handedOf(entries: readonly ThreadEntry[]): FeedHanded[] {
     const ev = e.event as ThreadHandoffEvent;
     if (ev !== 'queued' && ev !== 'on-it' && ev !== 'answered' && ev !== 'refused') continue;
     h.events.push({ event: ev, at: e.at, line: e.text, id: e.id });
-    // An answered or refused hand-off stays so: a late "on it" never walks it back.
-    if (h.state === 'answered' || h.state === 'refused') continue;
+    // An answered or refused hand-off stays so: a late "on it" never walks it back. One that
+    // stopped and was answered after all is answered.
+    if (h.state === 'answered' || (h.state === 'refused' && ev !== 'answered')) continue;
+    if (ev === 'queued' && e.behind !== undefined) h.behind = e.behind;
     h.state = ev;
     h.line = e.text;
     h.stateAt = e.at;
@@ -594,14 +607,31 @@ export function isNewsEntry(e: ThreadEntry): boolean {
   return !!e.event && RUN_NEWS_EVENTS.has(e.event);
 }
 
+/** Is this a Priority post? One stored as a question (`needs-yes`) never is: it asks for nothing now,
+ *  so it wears no Priority ground, mark or count (owner, 24 and 25 Dec). */
+function isPriority(first: ThreadEntry): boolean {
+  return first.priority === 'priority' && first.postKind !== RETIRED_POST_KIND;
+}
+
 /**
  * Is this post his at all (okunmadi-sayisi C9, owner 18 Dec: the count rises only for what comes
- * back to him)? A post he started or wrote in, a Priority post, or one that asks him (a needs-yes
- * post, a run that asked). Any other post stays in the feed, read or not, and adds nothing.
+ * back to him)? A post he started or wrote in, a Priority post, or a run that asked him. Any other
+ * post stays in the feed, read or not, and adds nothing.
  */
 export function postCountsForOwner(first: ThreadEntry, entries: readonly ThreadEntry[]): boolean {
-  if (first.kind === 'user' || first.priority === 'priority' || first.postKind === 'needs-yes') return true;
+  if (first.kind === 'user' || isPriority(first)) return true;
   return entries.some((e) => (e.kind === 'user' && e.text.trim() !== '') || (e.kind === 'system' && e.event === 'asked' && !e.handoff));
+}
+
+/**
+ * A real member's post in one of his channels is his news too (owner 26 Dec: two members posted
+ * their plans in channels he made for them and no number rose, because the channels were not SET as
+ * theirs). The channel is the sign he follows it, whoever it belongs to. Its unread count only: it
+ * takes no Priority mark and rings nothing. An archived channel is one he stopped following; a post
+ * filed in no channel, and a scheduled job with no agent behind it, stay as before.
+ */
+export function isMemberChannelPost(author: Pick<FeedAuthor, 'kind' | 'noAgent'>, channel: Pick<Channel, 'archived'> | undefined): boolean {
+  return !!channel && !channel.archived && !author.noAgent && author.kind !== 'owner' && author.kind !== 'super';
 }
 
 /** A news entry that counts for him: never a hand-off's `answered` line (C9), the answer itself is
@@ -638,7 +668,7 @@ export function titleOfUntitled(text: string): { title: string; body: string; ti
   const at = lines.findIndex((l) => l.trim() !== '');
   if (at < 0) return { title: '', body: text, titleInBody: true };
   const first = lines[at];
-  if (/^\s*(`{3,}|~{3,})/.test(first)) return { title: titleFromText(text), body: text, titleInBody: true };
+  if (/^\s*(?:(?:>|[-*+]\s|\d{1,9}[.)]\s)\s*)*(`{3,}|~{3,})/.test(first)) return { title: titleFromText(text), body: text, titleInBody: true };
   // A picture, video or voice note first: the row draws the thing itself, so its line is never a title.
   if (ATTACHED_LINE.test(first)) return { title: titleFromText(text), body: text, titleInBody: true };
   const plain = plainPostText(first);
@@ -672,8 +702,7 @@ function titleFromText(text: string): string {
   const lines = text.split('\n');
   const words = lines.filter((l) => !ATTACHED_LINE.test(l)).join('\n');
   const plain = plainPostText(words) || (ATTACHED_LINE.exec(lines.find((l) => ATTACHED_LINE.test(l)) ?? '')?.[1] ?? '');
-  if (plain.length <= THREAD_POST_TITLE_MAX_CHARS) return plain;
-  return `${plain.slice(0, THREAD_POST_TITLE_MAX_CHARS - 1).trimEnd()}…`;
+  return shortWords(plain, THREAD_POST_TITLE_MAX_CHARS);
 }
 
 function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: number): Built[] {
@@ -734,7 +763,9 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
     });
     const rawReplies = (repliesTo.get(b.ref) ?? []).sort((x, y) => byIdAsc(x, y));
     const replies: (FeedReply | FeedHidden)[] = rawReplies.map((r): FeedReply | FeedHidden => (visible(r.project) ? r : { hidden: true, line: PHONE_HIDDEN_LINE }));
-    const counted = postCountsForOwner(b.first, [...b.own, ...rawReplies.flatMap((r) => r.entries)]) ? [
+    const ch = b.first.channel ? channels.get(b.first.channel) : undefined;
+    const his = isMemberChannelPost(b.author, ch) || postCountsForOwner(b.first, [...b.own, ...rawReplies.flatMap((r) => r.entries)]);
+    const counted = his ? [
       ...b.counted.filter((e) => !(e.kind === 'system' && e.handoff && hiddenHandoffs.has(e.handoff))),
       ...rawReplies.filter((r) => visible(r.project)).flatMap((r) => r.entries),
     ].filter(isOwnerNewsEntry) : [];
@@ -743,7 +774,6 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
       ...b.own.filter((e) => !(e.kind === 'system' && e.handoff && hiddenHandoffs.has(e.handoff))),
       ...rawReplies.filter((r) => visible(r.project)).flatMap((r) => r.entries),
     ]) ?? b.first;
-    const ch = b.first.channel ? channels.get(b.first.channel) : undefined;
     const from = b.author.kind === 'owner' ? attachedVault(b.first.text, listVaults(home), home) : null;
     built.push({
       post: {
@@ -753,11 +783,13 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
         source: b.source,
         title: b.title,
         body: b.body ?? b.first.text,
+        ...(b.first.cut ? { cut: true as const } : {}),
         ...(b.titleInBody ? { titleInBody: true as const } : {}),
         ...(from && from !== b.project && visible(from) ? { attachedIn: from } : {}),
         ...(b.first.files ? { files: b.first.files } : {}),
-        priority: b.first.priority === 'priority' ? 'priority' : 'normal',
-        postKind: b.first.postKind ?? null,
+        ...(b.first.sayId ? { sayId: b.first.sayId } : {}),
+        priority: isPriority(b.first) ? 'priority' : 'normal',
+        postKind: postKindOf(b.first.postKind) ?? null,
         channel: ch ? ch.id : null,
         channelArchived: ch ? ch.archived : false,
         at: b.first.at,
@@ -766,7 +798,7 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
         handed,
         said: b.own
           .filter((e) => e !== b.first && ((e.kind === 'user' && e.text.trim() !== '') || (b.source === 'run' && e.kind === 'agent')))
-          .map((e): FeedSaid => ({ kind: e.kind === 'user' ? 'owner' : 'agent', at: e.at, text: e.text.slice(0, SAID_TEXT_MAX) })),
+          .map((e): FeedSaid => ({ kind: e.kind === 'user' ? 'owner' : 'agent', at: e.at, text: e.text, ...(e.cut ? { cut: true as const } : {}), ...(e.sayId ? { sayId: e.sayId } : {}) })),
         last: lastVisible.at,
         lastId: lastVisible.id,
         ...(b.run ? { run: b.run } : {}),
@@ -851,6 +883,24 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
 
 /** Each project as last read, per home (one home in the app; the tests make many). */
 const keptVaults = new Map<string, Map<string, KeptVault>>();
+/**
+ * Did this run say what it had to say in Threads: a post that raises the count, or a Priority one,
+ * which rang by itself when it was written? Then the end of the run rings nothing more.
+ */
+export function runToldInThreads(contextRoot: string, slug: string, run: readonly ThreadEntry[], home?: string): boolean {
+  const first = run.find((e) => e.kind === 'agent' && e.via === 'cli');
+  // A run he opened himself (a message to a member, a card) is in no Threads list: its end rings.
+  const opener = [...run].sort(byIdAsc)[0];
+  if (opener && ownerOpened(opener, opener.runId)) return false;
+  // A folder that is no registered project shows nowhere in Threads.
+  if (!first || !listVaults(home).some((v) => join(v.path, '_dream_context') === contextRoot)) return false;
+  if (isPriority(first)) return true;
+  const channel = first.channel ? listChannels(home).find((c) => c.id === first.channel) : undefined;
+  if (!channel) return false;
+  const agent = getAutomation(contextRoot, slug, home)?.agent || slug;
+  return isMemberChannelPost({ kind: 'run', ...(isRealAgent(contextRoot, agent, home) ? {} : { noAgent: true as const }) }, channel);
+}
+
 /** The last assembled list for the Mac and for a phone. The stamp carries the view, so one list is
  *  never answered to another view. */
 const keptLists = new Map<string, { stamp: string; at: number; built: Built[] }>();
@@ -940,8 +990,7 @@ export function dropSameDayRepeats<T extends { post: FeedPost }>(built: readonly
   for (const b of built) {
     const p = b.post;
     const title = p.title.trim().toLowerCase();
-    // A question (needs-yes) is never folded: each one waits for his own answer.
-    const repeatable = p.source === 'post' && p.author.kind !== 'owner' && p.postKind !== 'needs-yes' && title !== '' && !p.titleInBody;
+    const repeatable = p.source === 'post' && p.author.kind !== 'owner' && title !== '' && !p.titleInBody;
     if (!repeatable) { out.push(b); continue; }
     const key = `${p.project}\u0000${p.author.kind}:${p.author.slug}\u0000${p.channel ?? ''}\u0000${title}\u0000${localDayOf(p.at)}`;
     const quiet = p.replies.length === 0 && p.handed.length === 0 && p.said.length === 0;
@@ -966,7 +1015,48 @@ export interface UnreadSummary {
   /** A Priority post is unread (the drawer row turns warning-tinted). */
   priority: boolean;
   /** `createdAt`: when he opened the channel (ISO), for "You opened this channel on …". */
-  channels: { id: string; name: string; purpose: string; archived: boolean; createdAt: string; unread: number }[];
+  channels: { id: string; name: string; purpose: string; archived: boolean; createdAt: string; unread: number; member?: ChannelOwner }[];
+}
+
+/**
+ * The member a channel belongs to, as the app shows it. `state`: `ready` takes his message now;
+ * `off` is there but cannot (turned off, waiting for its approval card, a teammate's); `gone` was
+ * removed, so the channel has no owner; `away` is in a project not on this phone (no name leaves).
+ */
+export interface ChannelOwner extends AppFace {
+  state: 'ready' | 'off' | 'gone' | 'away';
+  /** Its target as the message box names it (`member:<project>/<slug>`, `global:<slug>`). */
+  target?: string;
+  project?: string;
+  slug?: string;
+  name?: string;
+}
+
+/** Who a channel's member is right now, or null for a channel with none. */
+export function channelOwnerOf(channel: Pick<Channel, 'member'>, opts: Pick<FeedOptions, 'phone' | 'home'> = {}): ChannelOwner | null {
+  const m = channel.member;
+  if (!m) return null;
+  if (opts.phone && !opts.phone.exposed.includes(m.project)) return { state: 'away' };
+  const target = channelTargetOf(m, opts.home);
+  const known = { target, project: m.project, slug: m.slug };
+  const vault = listVaults(opts.home).find((v) => v.name === m.project);
+  if (!vault) return { state: 'gone', ...known, name: m.slug };
+  const root = join(vault.path, '_dream_context');
+  try {
+    const call = memberCallState(root, m.slug, opts.home);
+    if (call.state === 'missing') return { state: 'gone', ...known, name: m.slug };
+    const said = call.manifest as { agentTitle?: string; title?: string } | null;
+    const name = (said?.agentTitle || said?.title || m.slug).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim() || m.slug;
+    return { state: call.state === 'ready' ? 'ready' : 'off', ...known, name, ...appFaceOf(root, m.slug, 'member', opts.home) };
+  } catch { return { state: 'off', ...known, name: m.slug }; }
+}
+
+/** The hand-off target of a channel's member: a global agent of that project is named as one. */
+export function channelTargetOf(m: ChannelMember, home?: string): string {
+  const vault = listVaults(home).find((v) => v.name === m.project);
+  let global = false;
+  try { global = !!vault && isGlobalAgentHere(join(vault.path, '_dream_context'), m.slug, home); } catch { global = false; }
+  return global ? `global:${m.slug}` : `member:${m.project}/${m.slug}`;
 }
 
 /** `GET /api/threads/unread`: the drawer count, the Priority tint and each channel's count, all
@@ -978,14 +1068,18 @@ export function unreadSummary(opts: Omit<FeedOptions, 'filters'> = {}): UnreadSu
   return {
     count: unread.length,
     priority: unread.some((p) => p.priority === 'priority'),
-    channels: listChannels(home).map((c) => ({
-      id: c.id,
-      name: c.name,
-      purpose: c.purpose,
-      archived: c.archived,
-      createdAt: c.createdAt,
-      unread: unread.filter((p) => p.channel === c.id).length,
-    })),
+    channels: listChannels(home).map((c) => {
+      const member = channelOwnerOf(c, opts);
+      return {
+        id: c.id,
+        name: c.name,
+        purpose: c.purpose,
+        archived: c.archived,
+        createdAt: c.createdAt,
+        unread: unread.filter((p) => p.channel === c.id).length,
+        ...(member ? { member } : {}),
+      };
+    }),
   };
 }
 

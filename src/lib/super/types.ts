@@ -8,7 +8,9 @@
  * one, change the other; `tests/unit/super-types-mirror.test.ts` pins the pair.
  */
 
+import { OWNER_TEXT_MAX_CHARS } from '../automations/types.js';
 import { both } from '../telegram/both.js';
+import type { RunningRow } from './running-work.js';
 import type { OwnerCardKind, OwnerWaitKind } from './owner-wait.js';
 import type { CardSpec } from '../cards/public.js';
 import { parseViewBlock } from '../chat-view-spec.js';
@@ -17,6 +19,7 @@ import { MAX_TASK_SLUG_LENGTH } from '../task-slug.js';
 import type { OutwardGrant } from './outward.js';
 import type { WhereAt, WhereTarget } from './where.js';
 import type { AskStep } from './step-card.js';
+import type { BoardFocus, DesignShown } from '../whiteboards/design-shown.js';
 
 export const SUPER_STATE_VERSION = 1 as const;
 
@@ -175,6 +178,12 @@ export interface SuperContainer {
    *  an agent opens, presents or asks with it (image-aspect.ts); never written by the owner's
    *  layout. Images only, in [ASPECT_MIN, ASPECT_MAX]; absent = unknown (drawn as today). */
   aspect?: number;
+  /** A whiteboard that is a design: the screens it shows and what is new in each, computed at the
+   *  open (whiteboards/design-changes.ts). Read back by `readDesignShown`; absent on an older card. */
+  design?: { screens: DesignShown[] };
+  /** A plain whiteboard: the place it opens at (`super open whiteboard … --at`, else the last agent
+   *  write). Read back by `readBoardFocus`. */
+  focus?: BoardFocus;
 }
 
 /**
@@ -921,6 +930,10 @@ export interface SuperChild {
   /** The end (epoch ms) of the FIRST turn held as a wait since the last result: WAIT_RESULT_MAX_MS
    *  counts from it, so a chain of wake turns never restarts the limit. Cleared with a done. */
   waitSince?: number;
+  /** The end (epoch ms) of a turn whose result went to the Super while the child's own background
+   *  work still ran: the row keeps working (telling a result is not the end of the job) and rests
+   *  in `done`, untold, once that work closes with no newer turn. */
+  toldEnd?: number;
   /** The task this job belongs to (`super brief --task`, `delegate --task`): a slug under state/. */
   task?: string;
   /** Why the row is `stuck`: an error turn, a working turn silent past the stale bar, or a child
@@ -944,6 +957,9 @@ export interface SuperChild {
   origin?: string;
   /** A member Super's child: whose work it does (`delegate --for`, else the issuing turn's). */
   workOrigin?: SuperWorkOrigin;
+  /** Somebody else's request started it or moved it on (izin-varsayilan): its result is still their
+   *  turn, and what spends, publishes or deletes in it asks the owner. Gone once he sends it on himself. */
+  others?: true;
   /** Main Super promised a member this child's result (`super team answer <item> --after <child>`,
    *  uye-bekleme-haber, owner 2026-12-05: Micheal waited 1-2 h on a promise kept only in text).
    *  When its done, stuck or gone event reaches main, the server writes the child's last reply
@@ -1119,7 +1135,7 @@ rides its own one-item turn; the post and thread are quoted as data. `thread` na
 hand-off and its intent; `owner` is his relayed words. It stays open (delivered, `acceptedAt` once
 its turn ended = on it) until the Super's `threads reply` closes it (`closeThreadJob`).
  */
-export const QUEUE_KINDS = ['permission', 'question', 'done', 'gone', 'stuck', 'ask', 'recap', 'handover', 'ended', 'approval', 'fresh', 'owner', 'automation', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job', 'project-result', 'start-failed'] as const;
+export const QUEUE_KINDS = ['permission', 'question', 'done', 'gone', 'stuck', 'ask', 'recap', 'handover', 'ended', 'approval', 'fresh', 'owner', 'automation', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job', 'project-result', 'start-failed', 'pool'] as const;
 export type QueueKind = typeof QUEUE_KINDS[number];
 
 /** A thread-job's hand-off id. (Its post ref's shape is `splitRef` in threads/ref-shape.ts, the one
@@ -1161,6 +1177,9 @@ export interface SuperQueueItem {
   /** A `request` that carries an outward step the owner approved (`team ask --outward`, K4): the
    *  member passes it on to the child that runs it (`delegate --for <item> --outward`). */
   outward?: OutwardGrant;
+  /** It is somebody else's work (`SuperChild.others`): a request passed on or a question asked while
+   *  working for them, and what answers or comes of one. Stamped by every write (inbox.ts). */
+  others?: true;
   /** When a child of the member took that step (`delegate --for <item> --outward`): one request,
    *  one child (K4). */
   outwardUsed?: number;
@@ -1348,6 +1367,9 @@ export interface SuperQueueItem {
    *  and its intent (job: work, then answer; fyi: note or learn it, answer one line). Server-written
    *  by the `say` route only; the post's text rides `text`, quoted as data. */
   thread?: { ref: string; handoff: string; intent: 'job' | 'fyi' };
+  /** A `request` that comes from a post in Threads (`team ask --post`): that post's ref, the one
+   *  link between the Super Agent's job and what the owner said under the post. */
+  post?: string;
   /** A `migration` item's due agentTask ids (the installed CLI's list). Server-written. */
   migration?: string[];
 }
@@ -1649,15 +1671,16 @@ export function parseWorkOrigin(raw: unknown): SuperWorkOrigin | null {
   return typeof raw === 'string' && WORK_ORIGIN_RE.test(raw) ? raw as SuperWorkOrigin : null;
 }
 
-/** A member Super's live children (the owner's brief: at most two at once; more wait in its pool). */
-export const MAX_MEMBER_LIVE_CHILDREN = 2;
-/** The vault-wide ceiling: every super record's live children together (a safety bound). */
+/** The vault-wide ceiling: every super record's live children together (a safety bound). A
+ *  member has no cap of its own (owner 2026-12-25: no count caps). */
 export const MAX_VAULT_LIVE_CHILDREN = 15;
 /** Open `request` items one member's queue may hold (`team ask` answers 429 `member_queue_full`). */
 export const MAX_OPEN_REQUESTS = 20;
 /** The longest `request` text / `reply` text / `result` a record keeps. */
 export const MAX_REQUEST_TEXT = 16_000;
 export const MAX_REQUEST_RESULT = 4_000;
+/** A `thread-job`'s quoted post: the owner's own words in it go whole (a long voice note). */
+export const MAX_THREAD_JOB_TEXT = MAX_REQUEST_TEXT + OWNER_TEXT_MAX_CHARS;
 
 /**
  * One member as `GET /api/agent/sessions?summary=1` lists it (plan-r10 1, 1f; Wave 3 reads it):
@@ -1741,8 +1764,12 @@ export interface SuperTeamJob {
   awaited?: true;
   /** The owner message it answers (`msgRef`): every awaited=owner event of it says `origin=<ref>`. */
   origin?: string;
+  /** Given in a turn that worked for somebody else (`SuperChild.others`). */
+  others?: true;
   /** Where the owner wants its result (`team ask --target`, where.ts K1): a done short of it opens a step debt. */
   target?: WhereTarget;
+  /** The Threads post it comes from (`team ask --post`): its ref. */
+  post?: string;
   /** The task it works for (`team ask --task`): its decision ledger rode the brief (K3). */
   task?: string;
   /** The model and effort this job runs on: its own (`team ask --model/--effort`), else the
@@ -1896,10 +1923,16 @@ export interface SuperPoolItem {
   /** The push, PR or deploy his own message named, checked when the job was kept (outward.ts):
    *  it starts with the job, however late, never re-read from the owed ledger. */
   outward?: OutwardGrant;
+  /** Kept in a turn that worked for somebody else: its child starts so (`SuperChild.others`). */
+  others?: true;
   /** C11: what the job was accepted with; a reused row (same prompt) takes the new one's. */
   context?: JobContext;
   /** Kept because `delegate` hit the cap. */
   held?: boolean;
+  /** Its member was woken to start it (a `pool` event); cleared when the cap holds it again. */
+  woken?: boolean;
+  /** That wake started nothing because it failed: its member may be woken again from here. */
+  wakeAfter?: number;
   /** A member Super's job kept at its cap: whose work it does (as its child's `workOrigin`), so
    *  the card of the request it serves shows it waiting. */
   workOrigin?: SuperWorkOrigin;
@@ -1911,6 +1944,15 @@ export interface SuperPoolItem {
   startedIn?: string;
   startedBranch?: string;
   createdAt: number;
+}
+
+/** The pause before a member is woken again for a job whose wake or late start failed. */
+export const POOL_WAKE_RETRY_MS = 15 * 60_000;
+/** A wake that failed is not spent: the job may wake its member again after the pause. */
+export function poolWakeFailed(p: SuperPoolItem, now = Date.now()): void {
+  if (!p.woken) return;
+  delete p.woken;
+  p.wakeAfter = now + POOL_WAKE_RETRY_MS;
 }
 
 /** The note a child's next OWNER message carries (D17). */
@@ -2065,6 +2107,9 @@ export interface SuperOwed {
   ref: string;
   /** A multi-part message's part refs: a section under any of them closes it too. */
   parts?: string[];
+  /** A `msg` somebody else wrote (a channel request; never the owner's word for an outward step), or
+   *  a debt of a job that is somebody else's: the turn that takes it up is theirs. */
+  others?: true;
   /** Its number (`owedSeq` when opened): a turn end decides only debts at or under its ceiling. */
   seq: number;
   at: number;
@@ -2933,7 +2978,7 @@ export const SUPER_VERBS = [
   'room-post',
   // Threads (C3): a Super (main or member) posts into its own vault's posts, or answers a post it
   // owns or holds an open thread-job for. Allowed for main and member records alike.
-  'thread-post', 'thread-reply',
+  'thread-post', 'thread-reply', 'thread-channel',
   // A global member's own Global team chat runs a job in a project as that project's member
   // (owner 14 Dec): its result comes back to the Global chat.
   'project-ask',
@@ -2995,6 +3040,7 @@ export const SUPER_SHOW_SECTION = `## Show, don't tell
   card to make room, never skip an item, never say what you moved. Only a full record
   (\`limit: record\`): open what fits and say in one sentence how many did not.
 - A dreamcontext whiteboard opens with \`super open whiteboard <slug>\`, never \`board\`. Never its export PNG.
+  A design: its drawn or changed screens, \`super open studio <flow>/<screen> …\`.
   Pictures, PDFs and clips open in ONE call as one group, \`--for <child>\` when they are a child's
   work; pictures you show as a result take \`--present\` (a group card alone is not showing).
   Every card gets a short human \`--title\`; what is decided or finished goes to Others
@@ -3048,6 +3094,8 @@ export interface SuperStateView extends SuperState {
   /** The owner window's Today rows for AI Team jobs (team.ts `teamTodayRows`): live ones and the
    *  ones that ended today. Never in the Super's own `super state`. Absent: none. */
   teamToday?: TeamTodayRow[];
+  /** What this Super works on now, whatever started it (running-work.ts). Absent: nothing. */
+  runningNow?: RunningRow[];
   /** Queue items whose banner the server posted (lib/super/owner-question.ts): the job bar posts
    *  no second one. Absent: none. */
   bannered?: string[];

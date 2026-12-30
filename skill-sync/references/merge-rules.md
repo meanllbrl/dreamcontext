@@ -36,6 +36,7 @@ own `.gitignore` must exclude the machine-local brain runtime + secrets (prefixe
 | `state/*.md` (tasks) | tracked (source of truth) | gitignored (local mirror; issues/ClickUp are source of truth) |
 | `state/.config.json`, `.active-version.json`, `.migrations.json` | tracked | tracked |
 | `state/.secrets.json`, `.sleep.json`, `.sleep-history.json`, `.agent-sessions.json` (and `.agent-sessions.*`), `.super-agent.json` (and `.super-agent.json.*`), `.super/`, `.session-digests/`, `.sleep-runs.jsonl`, `.handoff-log.jsonl`, `.session-titles.json`, `.agent-session-map/`, `.active-task`, `.tool-handoff/`, `.run-sessions/`, `.peer-mail/`, `.sleepy-chat.json`, `.conflicts/`, `.brain-merge/`, `.version-check.json`, `.auto-upgrade.json`, `.brain-local.json`, `.lab-prefs.json`, `.tasks-map.json`, `.tasks-sync.*`, `.tasks-queue.json`, `.obsidian/`, `tmp/`, `**/.env`, `**/.DS_Store` | gitignored | gitignored |
+| `_dream_context/tmp/` and the project's own `tmp/` (scratch; what was tracked before stays shared, and a `!/tmp/<folder>/` line in the project's `.gitignore` lets a folder through) | gitignored | gitignored |
 | `lab/**` (insights + cache) | tracked | tracked |
 | `lab/credentials.json` / `lab/credentials.*` (except the tracked `credentials.example.json`) | gitignored | gitignored |
 
@@ -47,8 +48,8 @@ peer mail) also leave the INDEX: in every sync's stage pass and on `dreamcontext
 line; the file stays on disk), matched in any letter case. A push whose commits still carry one
 is repaired when those commits touch only the brain folder and the top `.gitignore` (an old
 install's checkpoints): they become one commit on top of the remote without the files. A code
-commit is never squashed: the push waits (`session-files-held`). With no remote-tracking ref (a
-first push to an empty remote) only the tip is checked; older history is the owner's to clean. A
+commit is never squashed: the push waits (`session-files-held`). When the remote has no such
+branch (a first push) only the tip is checked; older history is the owner's to clean. A
 pull never stops for them, since an old install rewrites its tracked copy on every sync: under
 the sleep-state lock, the merge parks this Mac's copies, takes every session path out of the
 index (a modify/delete conflict on one included) and the other Mac's copy off the disk, then
@@ -111,12 +112,12 @@ Runs before EVERY commit: in-tree commits, the full-repo whole-project push, and
 |---|---|
 | `core/CHANGELOG.json` | Set-union by fingerprint = hash(`date`+`type`+`scope`+`description`). Dedupe, sort date desc (LIFO). No entry lost. |
 | `core/RELEASES.json` | Union by `version`/`id`. Same key both sides → field-merge: union `features[]`/`tasks[]`/`changelog[]`; scalars (`date`/`summary`/`status`/`breaking`) — non-empty side wins. |
-| `state/*.md` (tasks) | **Furthest status wins** (`todo < in_progress < in_review < completed`) + **changelog LIFO union** (dedup by normalized text) + everything else via `merge3Bodies`. |
+| `state/*.md` (tasks) | **Furthest status wins** (`todo < in_progress < in_review < completed`) + **changelog LIFO union** (dedup by normalized text) + sections and fields one side changed. Both changed one section or field, differently: held, the next sleep joins them. |
 | `state/.config.json` | `people[]`/`packs[]`/`platforms[]` union; `peopleIdentity` key-union; other scalars — "ours" (local) wins on conflict. |
 | `core/taxonomy.json` | Union tag entries per facet. |
-| `knowledge/**` (incl. `knowledge/features/**` — features are typed knowledge) | **Clean union via `merge3Bodies` ONLY when no section was touched differently by both sides.** Otherwise (see §8) the CLI discards its own remote-wins attempt and defers to an agent. |
+| `knowledge/**` (incl. `knowledge/features/**` — features are typed knowledge) | **Clean union via `merge3Bodies` ONLY when no section was touched differently by both sides.** Otherwise (§8) the note merge of §11 writes it; one it cannot write is held (§9). |
 | `apps/<slug>/**` (app data, the `app-data` lane) | **Never text-merged** (`-merge -diff` in `.git/info/attributes`), resolved before the prose lane, never deferred. Detail below. |
-| anything else | Same rule as knowledge/features: clean union or defer. |
+| anything else | Clean union, else held (§9). Code is never merged semantically: always held. |
 
 **The `app-data` lane.** An app's shared hand-made data (the paths its manifest declares shared
 and the owner approved, under `_dream_context/apps/<slug>/`) travels with the brain; git's general
@@ -124,20 +125,18 @@ staging and merging never touch `apps/`, so its files enter and leave git only t
 app-data exchange. Every merge writes and reads back the attribute line `/<prefix>apps/** -merge
 -diff` first (no line, no pull). The unit is a file. When both sides committed a change to the same
 file, the lane puts the TEAM's version into the index AND onto disk for the duration of the merge
-(so the merge result never pushes mine over theirs, and `git merge --abort` stays clean). Once the
+(so the merge result never pushes mine over theirs). Once the
 merge has ended, mine is put back on disk, theirs is stored aside, and the path is marked `conflict`:
 not sent, counted on the app card, until a person picks with `dreamcontext apps data resolve <slug>
 <path> --theirs --confirm` (or `--mine`). On a modify/delete conflict the side that did not delete goes
 into the index. Unsent local changes and colliding untracked files are set aside before a merge and
-put back however it ends (commit, abort, or the first sync after a crash). **`/dream-sync` never
-touches these files**: they are never in a prose report, and an agent resolving a merge leaves them
-as the CLI wrote them.
+put back however it ends (commit, abort, or the first sync after a crash). **These files are
+never held and never merged as text**, by a sync or by sleep.
 
-**CLI does:** every JSON class, task status/changelog, clean markdown unions — fully automatic,
-zero data loss by construction. **Agent (`/dream-sync`) does:** only prose where two people
-genuinely edited the same section.
+**The sync does** every JSON class above, task status/changelog, clean markdown unions and the note
+merge. **The next sleep does** whatever is left (§9). No sync waits for an agent or a person.
 
-## 8. The C1 discard contract (why some files defer to an agent)
+## 8. The C1 discard contract (why some files are not settled by a rule)
 
 `merge3Bodies` (`src/lib/task-backend/merge.ts`) is **remote-always-wins and never fails**: when
 both sides changed the SAME section differently, it silently returns the remote version and
@@ -149,106 +148,146 @@ throw away the local author's words. So the wrapper (`mergeMarkdownDoc`,
   the section-overlap is real disagreement, not something a heuristic should silently arbitrate.
 - `conflictSections.length === 0` → the union is safe and is written directly.
 
-## 9. The conflict report (the agent handoff contract)
+## 9. Held files (2026-12-23: what two people changed at the same place waits for sleep)
 
-When any file needs an agent, the CLI writes `_dream_context/state/.brain-merge/report.json`
-(gitignored) with `base`/`ours`/`theirs` snapshot files alongside it:
+A file no rule and no note merge can settle does not stop the sync. It becomes a **hold**. The records,
+the drafts' decisions and the landing record live in the checkout's own git folder
+(`.git/dreamcontext-sync/`): a commit cannot plant one, and they move with the folder.
 
-```jsonc
-{ "startedAt": 1720000000, "remoteRef": "origin/main",
-  "resolvedByCli": ["core/CHANGELOG.json", "state/task-foo.md"],
-  "deferred": [ { "path": "knowledge/architecture.md", "class": "knowledge-md",
-      "reason": "overlapping edits to same section",
-      "basePath": "state/.brain-merge/knowledge__architecture.md.base.md",
-      "oursPath": "state/.brain-merge/knowledge__architecture.md.ours.md",
-      "theirsPath": "state/.brain-merge/knowledge__architecture.md.theirs.md" } ],
-  "status": "awaiting-agent" }
-```
+- **Mine stays on this disk**, where it was. **The branch carries the team's version.** Everything
+  else syncs on.
+- **The held gate:** a commit that leaves this Mac carries, at every held path, exactly the team's
+  version the hold stands against (read from the remote at that sync). An agent's `git add -A && git commit` is put right with one more
+  commit; a push that would still break it is refused.
+- Reasons: `both-changed`; `kept-out` (this Mac's copy holds a secret; sleep leaves it until the
+  secret is gone); `busy` (somebody kept writing the file while the merge landed).
+- A hold ends in two ways: this disk equals the team's version at two syncs in a row, or sleep
+  settles it.
+- **Once it ended, nothing is guessed** from the file's name or from how alike two texts are. Only my old
+  text itself, byte for byte (each one this disk had while the file was held), is held when it comes
+  back (a stash, an open editor), under whatever name and on whatever branch, also as a copy made on
+  purpose. Once: when sleep was shown that text and decided, it is never asked about again. An empty file,
+  `[]` and `{}` are not asked. When the version that question ended with is deleted in the same commits (I
+  moved mine over it), that file is a question of its own. Known limits, the team's text is in git's history
+  in each: the old text with even one letter changed goes out as an ordinary edit; so does one sleep decided
+  on, and one whose file is spelled another way by then (`App` for `app`). It is asked after each checkpoint and at the one door every push goes through.
+- **One question, one name.** A merge looks for renames as git does, and one without a question lands with
+  them. With a file in question the whole merge is made once more without them: every path stands
+  for itself. The team moved `app.ts` to `z.ts` and I changed `app.ts`: `z.ts` simply arrives, `app.ts` is the
+  question. My change waits under the old name for one sleep; the draft says where the file seems to have gone
+  (a hint, no code acts on it), sleep puts the change into that file and ends the old name with `--take team`.
+  A held text of mine that turns up under another name while the question is open is a question there too.
+- **Sleep's answer is written only over a version sleep was shown.** The writer compares first: when the
+  team has a newer version by then, nothing is written and the file waits for the next sleep.
+- **While it is open, the question is about the text, not the branch** (`followQuestions`, the one place that decides it):
+  my held text on another branch that has the team's version (merged, renamed, a new branch) is held
+  there too, committed or not; the first branch keeps its own hold, which ends when that branch is
+  gone. An edit that already has the team's change in it is an ordinary edit and is sent. When the very
+  line in question was written anew and nobody can tell from which text, it is held until the next
+  sleep, unless a sync saw the team's text there since the last switch. A branch that never had the
+  team's version is not asked: an edit there is sent.
+- **What the hold stands against** is always the version this branch has on the remote; the gate never
+  writes another one there.
+- **When the branch got another version of a held file on this Mac** (feature merged, squashed or
+  cherry-picked into it here, not sent yet), nothing of that branch is written, merged or sent: `noop`,
+  the note says `<branch> waits` and names the file. The next sleep joins the file, then the sync goes
+  on: the versions of the team's the branch met (`met`) are in the draft; all of
+  them and mine are compared with the base at once, and a place where any two differ shows every one
+  under its own name (`mine`, `before`, `team, 1 of 2`, `team, 2 of 2`): join it like any other. A file
+  I deleted gets such a draft too, of the team's versions alone. Every file is
+  compared line by line here, a note's frontmatter and a JSON of ours too: a field two versions set
+  differently is marked, never picked (a JSON field two versions ADD at different lines is not seen: both lines stay). `--take team` is refused when there is more than one version: `--take team-2` takes that one as it is.
+  Where no place is in question code writes the join itself. A merge a teammate made counts like any
+  commit of theirs (it may hold a text written while resolving a clash), and takes the place of the
+  versions it grew from. A step back to the file's older text is a change too: where one version of the
+  team's went back and another still has the change, the place is marked. `sleep start` and the
+  writer of a settled file ask again what got into the branch since the team's commit the hold was last
+  compared with (`teamFrom`), so a branch merged, pulled or pushed by hand after the last sync, or while
+  the sleep works, is seen; a draft made without it is dropped and the next sleep
+  starts over. Where no such commit is known (a hold of an earlier version), what the remote's branch has
+  now counts as not met. A commit is mine only when this Mac's own
+  git log says it was committed here. A merge the log does not know whose text is the one on this disk
+  is mine or a teammate's (mine is in a stash): it counts as a version, and hides none. If the note speaks of a secret, that comes out of the file first. It is never guessed from the
+  text which version a branch should have: a guess could take a teammate's line off the remote.
+- A joined text is written only on top of the exact state it was computed from (branch, both originals,
+  the file on the disk, checked as it is written, under the lock); anything else keeps both and waits
+  for the next sleep. A record nobody can read stops the sync.
+- **A file where the other side has a folder** cannot be held: both stay whole, mine beside it as
+  `<name>~mine` (or the team's as `<name>~team` when sleep settles it, also where I made a file or a link of
+  the folder it is in: `src~team/app.ts`). What git ignores and is in the
+  way of a team file goes to `kept/`, never under a name that would be sent.
+- A submodule both sides moved is held by its commit; sleep takes the newer one. Where the team put a
+  submodule in place of a file I changed, the newer of the two stays; the file is in `kept/`. Text that is not
+  UTF-8 is never joined: the newer change stays, both originals are kept. Where the hold met several
+  versions of the team's and only some are such text, or mine is none (a submodule, a picture), none is
+  picked: the draft names every one, and `--take mine` or `--take team-<n>` ends it. What is taken is
+  what is written: a submodule's commit is checked out (refused at once when it is not on this Mac), a
+  text goes beside my submodule as `<name>~team`.
+- Both originals and the base are in `state/.brain-merge/kept/<day>/` for 30 days after it settles.
 
-`clearConflictReport` removes the report AND every snapshot file. It fires at exactly three
-points: **(a)** `--continue` success (after the agent-resolved files are re-scrubbed and pushed —
-this covers BOTH the classic-auto completion and the pull-only → `--resume` → `--continue`
-completion, since they share the same `--continue` code path), **(b)** `--resume`'s START (the OLD
-pull-only report is superseded by a fresh attempt, before that attempt runs), **(c)** a genuinely
-STALE report (`!MERGE_HEAD && !pendingAgentMerge` — a report left behind with no live handoff).
+**Sleep settles it.** `sleep start` settles what code can (a merge with no question left, a picture:
+the newer change, an edit against a delete: the edit) and writes a draft with both versions marked for
+the rest; the packet's "Held files" block lists them; the sleep agent (`sleep-coordinator`, on memory
+V1 `sleep-state`) edits each draft and runs `dreamcontext brain held settle`. A live edit made
+meanwhile wins and the file waits for the next sleep. The team's version never replaces a file I
+touched in the last hour. `sleep done` writes one changelog entry naming the files.
 
-**Staleness is NOT "no `MERGE_HEAD`" alone** — a legitimate pull-only defer, by design, has no
-`MERGE_HEAD` (pull-only aborts the merge before returning `awaiting-agent`). A report is stale only
-when BOTH `MERGE_HEAD` is absent AND `pendingAgentMerge` is false. A `pendingAgentMerge:true`
-report is a LIVE handoff — never auto-cleared, consumable only via `--resume`.
+## 10. What a sync does, in order
 
-## 10. The reentrancy guard — 5-clause precedence (v3.2)
+1. Takes the brain lock (`state/.brain-merge/.lock`: pid, run, step, time limit). A lock whose
+   process is dead, or that is far over its limit, is taken over; a living one inside its limit
+   answers `locked` and names who holds it.
+2. Finishes what a killed run left: a half landing goes forward (or back when the branch moved), its
+   side folder and git lock files go. Only bytes git itself wrote are ever replaced.
+3. Refuses, touching nothing: `user-merge-in-progress` (a merge the user opened: no report of ours),
+   `detached-head`. A merge an OLDER version left open: taken back when 12 hours old, and step 5 makes
+   it again. Every text a person wrote in it is copied to `kept/` and read back first, then put back
+   in its place; when that cannot be proven nothing is changed and the sync says so. Stopped half way and
+   nothing touched since: the next sync goes on. A file or a commit changed since: it does not go on; each
+   file that is not my own version is a question, and one note names them and the kept texts. Younger, it
+   answers `already-awaiting-agent`, or `code-conflict` when it holds code files.
+4. Fetches, applies what sleep decided, commits this Mac's own changes (the checkpoint).
+5. Makes the merge in a **side worktree** in the machine's local folder: the rules of §7, the note
+   merge, the holds, the scrub, the merge commit.
+6. **Lands it in one step**: files, index and branch move together. A file edited since the
+   checkpoint, or a new commit, starts it again; after three starts such a file is held.
+7. Pushes the checked commit by its id through **the one door** (`push-door.ts`: sync, `--push-only`,
+   `--continue`, the retry and the boards). The door asks the address it pushes to, at that moment,
+   which commits it has, never `refs/remotes/`; the scrub then reads EVERY version of every commit it
+   does not have, not only how the files look at the end. No answer: nothing is sent. A secret only in an earlier version (of a file no longer held): the unsent commits
+   become one without it, as long as the project's code is the team's in the end; with code still to
+   send the push waits and the note says how (`git reset --soft <remote>/<branch>`, one new commit).
+   Every git call has a time limit; the whole run has one.
 
-Every `runBrainSync` call (full-repo only — in-tree bypasses this entirely, see §1) checks, in
-order, BEFORE acquiring the lock:
+`state/.brain-merge/sync-run.log` has a line for every step, timeout, takeover and recovery.
 
-1. **Flag misuse** → `invalid-flag` + a guiding `note`: `--continue` without `MERGE_HEAD`;
-   `--resume` with `MERGE_HEAD` present; `--resume` without a pending handoff.
-2. **`MERGE_HEAD` present** → only `--continue` proceeds; everything else disambiguates by the
-   **conflict report** (a merge dreamcontext started ALWAYS leaves one; the user's own
-   `git merge`/`rebase` — common in `full-repo`, where the git repo IS the project root —
-   leaves none):
-   - **no report** → `user-merge-in-progress` ("Finish your in-progress git merge first"). Never
-     claims a team merge awaits `/dream-sync` (there's nothing for the agent to resolve).
-   - **report with `codeConflicts`** → generated ones (`derived`, §16) are settled first; any left
-     → `code-conflict` (a full-repo code file for the human's editor — see §16), never an agent job;
-     none left and nothing else unmerged → the merge is committed and the sync goes on.
-   - **report without `codeConflicts`** → `already-awaiting-agent` (a real prose handoff for `/dream-sync`).
-3. **`pendingAgentMerge && !MERGE_HEAD`** (a LIVE pull-only-deferred handoff) → only `--resume`
-   proceeds; everything else returns `already-awaiting-agent`.
-4. **Stale report** (`!MERGE_HEAD && !pendingAgentMerge`, and an existing report) → cleared, then
-   proceed normally in the requested mode.
-5. Otherwise → normal. Then `acquireBrainLock` — held by a LIVE holder → `locked`. A lock left by a
-   DEAD PID past the staleness window is reclaimed (PID-liveness probe via `process.kill(pid, 0)`);
-   a lock held by an ALIVE PID is never reclaimed regardless of age.
+## 11. The note merge, and the two old flags
 
-## 11. `--resume` vs `--continue`
+A markdown file (`knowledge-md`, `feature-md`, `other`) both sides changed in the same section: a
+tool-less model call writes the file that carries both sides; when it fails, is unavailable or the
+4-minute budget is spent, `git merge-file --union` does, with the frontmatter merged key by key
+(`updated*` takes the later stamp). The result must parse. `DREAMCONTEXT_BRAIN_AUTO_MERGE=0`: such a
+note is held instead. `DREAMCONTEXT_BRAIN_MERGE_MODEL=off`: the union only.
 
-- **`--continue`** — commit an IN-PROGRESS merge (requires a real `MERGE_HEAD`). The single
-  completion path for BOTH the classic-auto defer and a resumed-pull-only re-defer.
-- **`--resume`** — ATTENDED redo of a pull-only-deferred handoff (requires `pendingAgentMerge` with
-  no `MERGE_HEAD`). Pre-clears the OLD report, then runs a fresh FOREGROUND fetch+merge (WARN
-  non-blocking — a human/agent is present): if the remote moved on, this alone completes
-  (`pushed`/`pulled`, `pendingAgentMerge` flips false, no agent step). If it re-defers, a FRESH
-  report + a real `MERGE_HEAD` now exist for the classic `--continue`.
+- **`--continue`** commits an open merge an older version left (needs its `MERGE_HEAD`).
+- **`--resume`** is a normal sync that also clears an older version's pending flag.
+- `--headless` is accepted and changes nothing.
 
-**Nobody waits on a merge (2026-11-25, `autoResolve`).** The syncs nobody watches (`sleep done`'s
-background child and the daily desktop sync: `--headless`) do not stop at an agent-class conflict
-on a MARKDOWN prose file (`knowledge-md`, `feature-md`, `other`, `.md` only): each is merged on the
-spot (a tool-less Opus call writing the file that carries both sides; when it fails, is
-unavailable or the 4-minute budget is spent, `git merge-file --union` on the body with the
-frontmatter merged key by key, `updated*` taking the later stamp), every merge computed before
-any is written, and nothing written if a file changed on disk meanwhile; the result must parse
-(no markers, readable frontmatter). Then staged, re-scrubbed and committed (`... (auto-merged,
-nobody waiting)`), and the sync goes on. Before a merge they also finish what an older version
-left: an open merge whose report is over 12 hours old and lists only such files (a file without
-markers that differs from ours is a person's own resolution, kept as written) or a
-`pendingAgentMerge` (report cleared, the sync's own merge redoes it). JSON, scripts, binaries,
-whiteboards, agent manifests, code, app data, a scrub block, a merge opened less than 12 hours ago
-or a file neither merge wrote is never forced: backed out, pending, as below. They never pass
-`--resume`/`--continue`; those two flags stay `/dream-sync`'s and a human's. The session-start
-pull is unchanged. `DREAMCONTEXT_BRAIN_AUTO_MERGE=0` restores the old handoff.
+**What a rule of §7 cannot take.** A rule never answers with one side's text missing and nothing said. A
+file one side deleted or renamed (boards and agents excepted: the copy that is left stays), broken JSON and a
+task header nobody can read are held and asked about; so is a task where both changed one section or one
+field, each to something else, and a task or note whose joined text lacks a line both still have. Where another rule had to choose (both changed one card of a board), the side
+it did not take is in `state/.brain-merge/kept/`, whole, and the sync's note names the file.
 
-## 12. Pull-only — content delivery, safe headless (P2/C6)
+## 12. Pull-only
 
-The zero-git promise means a teammate's content must arrive even for someone who never sleeps,
-without ever leaving the working tree broken mid-session:
-
-1. Fetch. Remote not ahead → `noop`.
-2. Dirty tracked tree → auto-commit first (`chore(brain): auto-checkpoint local edits before team
-   merge`, M1 author tiering) under **effective-`--strict`** scrub (§6) — ANY hit refuses the
-   auto-commit and returns `blocked-scrub`, delivering nothing.
-3. Merge the remote ref:
-   - **Clean or all-deterministic** → commit → `pulled`, `pulledUpdates>0`. **Never pushes.**
-   - **Agent-class conflict** → write the report + snapshots, `git merge --abort` back to a CLEAN
-     COMMITTED tree (never left mid-merge), `pendingAgentMerge:true` → `awaiting-agent`. The redo
-     happens via `--resume` (§11), driven by `/dream-sync` or a human, or by the next unattended
-     sync's own merge (§11, `autoResolve`: the next sleep or daily sync).
+Fetch; checkpoint under effective-`--strict` scrub (§6: any hit returns `blocked-scrub`); the same
+side merge and landing; never a push. The dashboard's on-open pull can pass `noCheckpoint`: a dirty
+folder is left as it is and the pull is skipped (a held file does not make it dirty).
 
 ## 13. Non-fast-forward push race (C4)
 
-`push` rejected → `fetch` → `attemptMerge` (clean/all-deterministic → commit, push again;
-agent-class → write report, `awaiting-agent`, no infinite loop) → retry the push **at most once**.
+`push` rejected, or the remote's branch is not the one just fetched → `fetch` → the same side merge and landing → retry the push **at most once**.
 Still rejected → a loud `GitSyncError` (this is the one case that's allowed to surface as a thrown
 error rather than a typed `SyncResult`, since two failed pushes in a row means something
 operationally wrong, not a normal conflict).
@@ -267,8 +306,7 @@ Verify by hand: device-flow login (shows `user_code`, opens `verification_uri`) 
 fallback, both with the scope disclosure visible; the **Cloud sync toggle** turns whole-project
 sync on (400 `no_origin` if the project has no GitHub `origin`) and off (reverts to `in-tree`);
 the team-updates badge shows N after a teammate pushes, driven by a background fetch (the badge
-endpoint itself makes no network call in the request path); a deferred prose merge surfaces a
-one-click **"Resolve with AI"** banner.
+endpoint itself makes no network call in the request path).
 
 ## 16. full-repo hardening (2026-07-08) — refuse/defer/recover, never mangle
 
@@ -282,23 +320,16 @@ and the user's own git state. Five extra guarantees on top of the base merge con
 - **The user's own merge ≠ a team handoff.** The reentrancy guard (§10.2) distinguishes them by
   the conflict report's presence. A `MERGE_HEAD` with no report is the user's own `git
   merge`/`rebase` → **`user-merge-in-progress`**, never `already-awaiting-agent`.
-- **Code conflicts defer to the HUMAN, never to the agent.** A conflicted path OUTSIDE
-  `_dream_context/` is classified **`code`** (`resolveConflicts({fullRepo:true})` →
-  `deferredToHuman`). It is NEVER semantically merged (`merge3Bodies` is for markdown/frontmatter
-  and would mangle source) and NEVER sent to `/dream-sync`. Foreground: git's native 3-way markers
-  are left in the tree for the editor; the human resolves, `git commit`s the merge, and the next
-  sync pushes it (a locally-ahead HEAD now pushes — see below). Headless background pull: aborts to
-  a clean tree (never breaks a working tree with no one watching); the next foreground sync
-  re-surfaces it. The conflict report **separates `codeConflicts` (human) from `deferred` (agent)** so
-  the two never blur → **`code-conflict`** outcome.
+- **Code is never merged semantically.** A conflicted path OUTSIDE `_dream_context/` is classified
+  **`code`** and held (§9): my version stays on my disk without markers, the team's on the branch.
+  Sleep joins it only when the two changes plainly stand side by side, else it takes the team's.
 - **Generated files are never a code conflict (`derived`).** A conflicted path outside
   `_dream_context/` that dreamcontext GENERATES (a pattern's `.claude/commands/pattern-*.md` shim,
   every side carrying the shim marker) takes one side
-  (theirs, or the side not deleted), and every merge commit (`scrubAndCommitMerge`, `--continue`)
+  (theirs, or the side not deleted), and every merge commit (the side merge, `--continue`)
   first rewrites the pattern shims from the MERGED patterns and stages them, so the command always
-  matches its source. The pattern itself goes the prose path (auto-merged unattended, `/dream-sync`
-  attended). An open merge an older version left with only derived `codeConflicts` is settled and
-  committed by the next sync instead of stopping at the same place again. A hand-written command
+  matches its source. The pattern itself goes the prose path. An open merge an older version left with only derived `codeConflicts` is
+  taken back and made again by the next sync, without the 12 hours. A hand-written command
   (no marker) stays `code`.
 - **Locally-ahead HEAD pushes.** `autoSync` now proceeds (not `noop`) when HEAD is ahead of the
   remote even with a clean tree and remote-not-ahead — e.g. after the human finishes a code-conflict
@@ -317,9 +348,8 @@ token-shaped `no-remote`) maps to a SPECIFIC failure + recovery, never a generic
 that every failure is surfaced clearly and offers a concrete next step.
 
 **Scrub is MANDATORY over EVERYTHING pushed.** In addition to the staged-commit scrub, EVERY pushing
-path runs a pre-push **`scrubCommitRange`** over the commits about to leave: `autoSync` scrubs
-`origin/main..HEAD` when HEAD is locally ahead; `pushOnlySync` (the `--push-only` CLI path) scrubs
-`(revParse(origin/main) ?? EMPTY_TREE)..HEAD`. So commits made OUTSIDE our staged-commit path (a
+path goes through `sendCommit` (`push-door.ts`), which runs **`scrubCommitRange`** over exactly the
+commits the remote says it does not have (a new address or a branch deleted there: all of them). So commits made OUTSIDE our staged-commit path (a
 human-finished code-conflict merge, any locally-ahead work) can never reach the remote unscrubbed. A
 block there aborts the push, loudly.
 

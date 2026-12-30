@@ -7,7 +7,7 @@ import { codexThreadUnattended } from '../t3-bridge/codex-sessions.js';
 import { delegatedChildMcp } from '../super/store.js';
 import { instanceThreadUnattended } from '../t3-bridge/instance-threads.js';
 import type { ChatHistoryItem } from '../transcript-history.js';
-import { isAutomationBoundSession, readAutomationSession, sessionForRun } from './session-registry.js';
+import { automationBoundSessions, readAutomationSession, sessionForRun } from './session-registry.js';
 import { isNotedRunSession, runningSessionFor } from './run-session.js';
 import { isSafeAutomationSlug, readAutomationCache } from './store.js';
 
@@ -50,19 +50,47 @@ export function runChatSession(contextRoot: string, slug: string, runId: string,
  * matches either case on this Mac, so an uppercased id must not read as someone else's.
  */
 export function runSessionCheck(contextRoot: string | null, home: string = homedir()): (id: string) => boolean {
-  let cached: Set<string> | null = null;
-  return (raw) => {
-    if (!raw) return false;
-    const id = raw.toLowerCase();
-    if (isNotedRunSession(id, home) || isAutomationBoundSession(id, home)) return true;
-    if (!contextRoot) return false;
-    cached ??= cachedRunSessions(contextRoot);
-    return cached.has(id);
-  };
+  const checks = runChecks(home);
+  return (id) => checks.isRunSession(contextRoot, [id]);
 }
 
 export function isRunSession(contextRoot: string | null, ids: readonly string[], home: string = homedir()): boolean {
-  return ids.some(runSessionCheck(contextRoot, home));
+  return runChecks(home).isRunSession(contextRoot, ids);
+}
+
+export interface RunChecks {
+  isRunSession(contextRoot: string | null, ids: readonly string[]): boolean;
+  /** {@link phoneReadsAsRun}, for a request that asks about many conversations. */
+  phoneReadsAsRun(contextRoot: string | null, ids: readonly string[]): boolean;
+}
+
+/**
+ * The run checks of ONE request: the bindings are read once, and each project's run caches once,
+ * however many conversations are asked about. Read per conversation, the phone's list of 420 jobs
+ * held the server's only thread for seconds (2026-12-27). A run in flight is still seen the moment
+ * it is noted (that mark is looked up every time). Make it where the asking starts, after any
+ * wait, and never keep it past the request: a run recorded later is not in it.
+ */
+export function runChecks(home: string = homedir()): RunChecks {
+  let bound: Set<string> | null = null;
+  const cached = new Map<string, Set<string>>();
+  const isRun = (contextRoot: string | null, raw: string): boolean => {
+    if (!raw) return false;
+    const id = raw.toLowerCase();
+    if (isNotedRunSession(id, home)) return true;
+    bound ??= automationBoundSessions(home);
+    if (bound.has(id)) return true;
+    if (!contextRoot) return false;
+    let runs = cached.get(contextRoot);
+    if (!runs) cached.set(contextRoot, runs = cachedRunSessions(contextRoot));
+    return runs.has(id);
+  };
+  const isRunSession = (contextRoot: string | null, ids: readonly string[]): boolean => ids.some((id) => isRun(contextRoot, id));
+  return {
+    isRunSession,
+    // One at a time: a pane and its teammate are two conversations, and only one may be a run's.
+    phoneReadsAsRun: (contextRoot, ids) => isRunSession(contextRoot, ids) || ids.some((id) => openedAsRun(id, home)),
+  };
 }
 
 /** Read from the folder, not from the manifests: a cache can outlive its automation. */
@@ -94,16 +122,17 @@ function cachedRunSessions(contextRoot: string): Set<string> {
  * ever if it was killed: its first prompt, wherever that tool keeps it, speaks for it.
  */
 export function phoneReadsAsRun(contextRoot: string | null, ids: readonly string[], home: string = homedir()): boolean {
-  if (isRunSession(contextRoot, ids, home)) return true;
-  // One at a time: a pane and its teammate are two conversations, and only one may be a run's.
-  return ids.some((raw) => {
-    if (!raw) return false;
-    const id = raw.toLowerCase();
-    // A child the Super delegated is its own, whatever its brief opens with; an adopted one is not.
-    if (delegatedChildMcp(id) !== null) return false;
-    const path = findTranscriptBySessionId([id], home);
-    return (!!path && transcriptIsUnattendedRun(path)) || codexThreadUnattended(id, home) || instanceThreadUnattended(id, home);
-  });
+  return runChecks(home).phoneReadsAsRun(contextRoot, ids);
+}
+
+/** Does its own first prompt say nobody was at it? */
+function openedAsRun(raw: string, home: string): boolean {
+  if (!raw) return false;
+  const id = raw.toLowerCase();
+  // A child the Super delegated is its own, whatever its brief opens with; an adopted one is not.
+  if (delegatedChildMcp(id) !== null) return false;
+  const path = findTranscriptBySessionId([id], home);
+  return (!!path && transcriptIsUnattendedRun(path)) || codexThreadUnattended(id, home) || instanceThreadUnattended(id, home);
 }
 
 /**

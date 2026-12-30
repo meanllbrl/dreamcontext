@@ -18,6 +18,7 @@ import {
   NOTIFY_BODY_MAX_CHARS,
   THREAD_DAY_MAX_ENTRIES,
   THREAD_ENTRY_MARKER,
+  OWNER_TEXT_MAX_CHARS,
   THREAD_ENTRY_MAX_BYTES,
   THREAD_FILES_MAX,
   THREAD_RESULT_MAX_CHARS,
@@ -26,10 +27,12 @@ import {
   THREAD_SUMMARY_MAX_ROWS,
   THREAD_SUMMARY_VALUE_MAX_CHARS,
   THREAD_TEXT_MAX_CHARS,
+  THREAD_TEXT_OLD_MAX,
+  threadTextTooLong,
   THREAD_HANDOFF_EVENTS,
-  THREAD_POST_BODY_MAX_CHARS,
   THREAD_POST_KINDS,
-  THREAD_POST_LONG_REPORT,
+  RETIRED_POST_KIND,
+  postKindOf,
   THREAD_POST_TITLE_MAX_CHARS,
   type ThreadEntry,
   type ThreadHandoff,
@@ -45,6 +48,7 @@ import {
 import { realPath } from '../real-path.js';
 import { readFileCachedSync } from '../live-data/file-cache.js';
 import { ensurePostsIgnore } from './sharing.js';
+import { endsInsideBlock, plainWithBlocks, shortWords } from '../threads/post-blocks.js';
 import { OWNER_POST_AUTHOR, POST_ID_PATTERN, SUPER_POST_AUTHOR, isPostAuthor, isPostId } from '../threads/ref-shape.js';
 
 /**
@@ -188,6 +192,32 @@ export function newThreadEntryId(now: number = Date.now()): string {
 
 // ─── Read ────────────────────────────────────────────────────────────────────
 
+/**
+ * THE one door every text goes through on its way into a thread, both writers: kept whole, or refused
+ * with its size. Nothing is ever cut here (owner, 26 Dec: a drawing was cut in the middle of its HTML,
+ * so he saw half a word where it should have been).
+ */
+function wholeText(kind: ThreadEntryKind, raw: string): string {
+  const text = raw.replace(/\0/g, '');
+  const max = kind === 'user' ? OWNER_TEXT_MAX_CHARS : THREAD_TEXT_MAX_CHARS;
+  if (text.length > max) throw new AutomationError(threadTextTooLong(text.length, max));
+  return text;
+}
+/** A new text exactly as long as the old cut says it is whole. */
+const wholeField = (kind: ThreadEntryKind, text: string): { whole?: true } => (kind === 'agent' && text.length === THREAD_TEXT_OLD_MAX ? { whole: true } : {});
+
+/** A text that ends as one does: a full stop, a closing mark, a table's or a fence's edge. */
+const ENDS_WELL = /[.!?…:;)\]}>"'”’»*_`~|=-]\s*$/u;
+/**
+ * Did an older version cut this entry when it saved it? Only `automations post` and the mirrored answer
+ * were cut (a session post was refused instead), always at exactly the old limit, and only an end that
+ * is no end counts: a wrong mark on a whole message is worse than a missed one.
+ */
+function wasCut(e: Pick<ThreadEntry, 'kind' | 'via' | 'text' | 'whole'>): boolean {
+  return e.kind === 'agent' && !e.whole && (e.via === 'cli' || e.via === 'runner') && e.text.length === THREAD_TEXT_OLD_MAX
+    && (endsInsideBlock(e.text) || !ENDS_WELL.test(e.text));
+}
+
 /** Git's conflict hunk markers. A thread mid-conflict must stay READABLE. */
 const CONFLICT_MARKER = /^(<{7}|={7}|>{7}|\|{7})/;
 
@@ -221,13 +251,14 @@ function parseEntry(json: string): ThreadEntry | null {
       : undefined;
     // The same cap on the way in: a synced entry never passed through the writer here.
     const result = r.kind === 'system' && typeof r.result === 'string' ? r.result.replace(/\0/g, '').trim().slice(0, THREAD_RESULT_MAX_CHARS) : '';
-    return {
+    const entry: ThreadEntry = {
       id: r.id,
       runId: r.runId,
       kind: r.kind as ThreadEntryKind,
       ...(typeof r.event === 'string' ? { event: r.event as ThreadSystemEvent } : {}),
       at: r.at,
       text: typeof r.text === 'string' ? r.text : '',
+      ...(r.whole === true ? { whole: true as const } : {}),
       ...(files && files.length > 0 ? { files } : {}),
       ...(summary && summary.length > 0 ? { summary } : {}),
       ...(result ? { result } : {}),
@@ -238,6 +269,8 @@ function parseEntry(json: string): ThreadEntry | null {
       ...(typeof r.stamp === 'string' && /^[0-9a-f]{64}$/.test(r.stamp) ? { stamp: r.stamp } : {}),
       ...parsePostFields(r),
     };
+    if (wasCut(entry)) entry.cut = true;
+    return entry;
   } catch {
     return null;
   }
@@ -255,6 +288,10 @@ export function plainTitle(raw: string): string {
   return raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+/** A message's own id, as its window made it. */
+const SAY_ID_SHAPE = /^[A-Za-z0-9-]{16,64}$/;
+const sayIdField = (role: string, id: string | undefined): { sayId?: string } => (role === 'user' && id && SAY_ID_SHAPE.test(id) ? { sayId: id } : {});
+
 /** Threads (C1): the post fields, read back with the writer's caps. A teammate's or a hand-edited
  *  entry never passed the writer here, so every field is checked again and a bad one is dropped. */
 function parsePostFields(r: Record<string, unknown>): Partial<ThreadEntry> {
@@ -264,7 +301,7 @@ function parsePostFields(r: Record<string, unknown>): Partial<ThreadEntry> {
     if (t) out.title = t;
   }
   if (r.priority === 'priority' || r.priority === 'normal') out.priority = r.priority as ThreadPostPriority;
-  if (typeof r.postKind === 'string' && (THREAD_POST_KINDS as readonly string[]).includes(r.postKind)) out.postKind = r.postKind as ThreadPostKind;
+  if (r.postKind === RETIRED_POST_KIND || postKindOf(r.postKind)) out.postKind = r.postKind as ThreadEntry['postKind'];
   if (typeof r.channel === 'string' && POST_TOKEN.test(r.channel)) out.channel = r.channel;
   if (typeof r.replyTo === 'string' && POST_REF_SHAPE.test(r.replyTo)) out.replyTo = r.replyTo;
   if (typeof r.handoff === 'string' && POST_TOKEN.test(r.handoff)) out.handoff = r.handoff;
@@ -276,10 +313,13 @@ function parsePostFields(r: Record<string, unknown>): Partial<ThreadEntry> {
       if (typeof x.id !== 'string' || !POST_TOKEN.test(x.id)) continue;
       if (typeof x.target !== 'string' || !HANDOFF_TARGET.test(x.target)) continue;
       if (x.intent !== 'job' && x.intent !== 'fyi') continue;
-      list.push({ id: x.id, target: x.target, intent: x.intent });
+      const project = typeof x.project === 'string' && x.project.length > 0 && x.project.length <= 200 && !/[\u0000-\u001f\u007f]/.test(x.project) ? x.project : null;
+      list.push({ id: x.id, target: x.target, intent: x.intent, ...(project ? { project } : {}) });
     }
     if (list.length > 0) out.handoffs = list;
   }
+  if (r.kind === 'system' && typeof r.behind === 'string') out.behind = plainTitle(r.behind).slice(0, THREAD_POST_TITLE_MAX_CHARS);
+  if (r.kind === 'user' && typeof r.sayId === 'string' && POST_TOKEN.test(r.sayId)) out.sayId = r.sayId;
   return out;
 }
 
@@ -452,6 +492,8 @@ export interface AppendThreadEntryInput {
   /** A system entry only: the published document's opening line. Refused over the cap. */
   result?: string;
   via: ThreadVia;
+  /** A user entry from a Threads box: the message's own id. */
+  sayId?: string;
   /** `via: 'app'`: the app's slug. */
   app?: string;
   /** Injected for tests and for a catch-up write that answers for an earlier
@@ -481,6 +523,7 @@ export interface AppendThreadEntryInput {
   /** Threads (C1, C3): `automations post --title --kind --channel` on a run's FIRST agent entry,
    *  which the feed reads as the post. An agent entry only. */
   title?: string;
+  priority?: ThreadPostPriority;
   postKind?: ThreadPostKind;
   /** An ACTIVE channel id, already resolved by the caller (`resolvePostChannel`). */
   channel?: string;
@@ -503,6 +546,7 @@ export function threadEntryContentHash(entry: {
   title?: string;
   postKind?: string;
   channel?: string;
+  priority?: string;
 }): string {
   const canonical = JSON.stringify({
     text: entry.text,
@@ -511,6 +555,7 @@ export function threadEntryContentHash(entry: {
     ...(entry.title !== undefined ? { title: entry.title } : {}),
     ...(entry.postKind !== undefined ? { postKind: entry.postKind } : {}),
     ...(entry.channel !== undefined ? { channel: entry.channel } : {}),
+    ...(entry.priority !== undefined ? { priority: entry.priority } : {}),
   });
   return createHash('sha256').update(canonical).digest('hex');
 }
@@ -646,6 +691,7 @@ export function appendThreadEntry(contextRoot: string, slug: string, input: Appe
     throw new AutomationError(`Refusing a caller-supplied entry id: "${input.id}"`);
   }
   const runPost = checkRunPostFields(input);
+  const text = wholeText(input.kind, input.text);
 
   const now = input.now ?? new Date();
   const dayPath = threadDayPath(contextRoot, slug, now);
@@ -662,10 +708,6 @@ export function appendThreadEntry(contextRoot: string, slug: string, input: Appe
     }
   }
 
-  // NULs stripped and length capped, the same discipline `resumeWithMessage`
-  // applies: this text ends up in a synced file and in a rendered surface.
-  const text = input.text.replace(/\0/g, '').slice(0, THREAD_TEXT_MAX_CHARS);
-
   const entry: ThreadEntry = {
     id: input.id ?? newThreadEntryId(now.getTime()),
     runId: input.runId.trim(),
@@ -673,11 +715,13 @@ export function appendThreadEntry(contextRoot: string, slug: string, input: Appe
     ...(input.event ? { event: input.event } : {}),
     at: now.toISOString(),
     text,
+    ...wholeField(input.kind, text),
     ...(files.length > 0 ? { files } : {}),
     ...(summary.length > 0 ? { summary } : {}),
     ...(result ? { result } : {}),
     ...(input.app ? { app: input.app } : {}),
     via: input.via,
+    ...sayIdField(input.kind, input.sayId),
     ...runPost,
   };
   if (input.runStamp) {
@@ -713,12 +757,13 @@ export function appendThreadEntry(contextRoot: string, slug: string, input: Appe
 /** The run-post fields of an `appendThreadEntry` input, checked: refused loudly, never cut. */
 function checkRunPostFields(input: AppendThreadEntryInput): Partial<ThreadEntry> {
   const out: Partial<ThreadEntry> = {};
-  const wants = input.title !== undefined || input.postKind !== undefined || input.channel !== undefined;
+  const wants = input.title !== undefined || input.postKind !== undefined || input.channel !== undefined || input.priority !== undefined;
   if (!wants) return out;
   if (input.kind !== 'agent') throw new AutomationError('Only an agent entry carries a post title, kind or channel.');
   if (input.title !== undefined) out.title = checkTitle(input.title);
   if (input.postKind !== undefined) out.postKind = checkPostKind(input.postKind);
   if (input.channel !== undefined && input.channel !== '') out.channel = checkToken(input.channel, 'channel');
+  if (input.priority === 'priority') out.priority = input.priority;
   return out;
 }
 
@@ -809,8 +854,12 @@ export interface PostEntryInput {
   handoff?: string;
   /** `role: 'user'` only. */
   handoffs?: ThreadHandoff[];
+  /** `role: 'user'` only: the message's own id (`ThreadEntry.sayId`). */
+  sayId?: string;
   /** `role: 'system'` only. */
   event?: ThreadHandoffEvent;
+  /** A `queued` line only (`ThreadEntry.behind`). */
+  behind?: string;
   /** Default: `super` for an agent entry, `dashboard` for the owner's and the server's. */
   via?: ThreadVia;
   now?: Date;
@@ -838,6 +887,11 @@ export function readPostRecord(root: string, author: string, postId: string, hom
   return readPostsFolder(dir).filter((e) => e.runId === postId);
 }
 
+/** The owner's message with this id of its own (`ThreadEntry.sayId`) in one author's folder, or undefined. */
+export function findSaid(root: string, author: string, sayId: string, home?: string): ThreadEntry | undefined {
+  try { return readPostsFolder(postAuthorDir(root, author, home)).find((e) => e.kind === 'user' && e.sayId === sayId); } catch { return undefined; }
+}
+
 /**
  * Is this record a POST (or a reply post)? Its first entry is the author's own words. An overlay
  * record (the owner's text and hand-off lines under a legacy RUN post, first entry `user`) is not:
@@ -851,8 +905,8 @@ export function isPostRecord(entries: readonly ThreadEntry[]): boolean {
 /**
  * THE posts writer (C1). A new post (no `postId`): an `agent` entry with a title (or a `replyTo`),
  * its id the ISO stamp of now. A later entry (`postId`): the owner's `user` text or a `system`
- * hand-off line appended to that existing record. Refuses loudly: a body over 2000 characters
- * ("Long report: attach it with --file"), an unsafe author, a file outside the author's root, a
+ * hand-off line appended to that existing record. Refuses loudly: a text over the storage ceiling
+ * (`wholeText`), an unsafe author, a file outside the author's root, a
  * missing post. Writes the never-sync ignore entry before the first file.
  */
 export function appendPostEntry(root: string, author: string, input: PostEntryInput): ThreadEntry {
@@ -860,9 +914,7 @@ export function appendPostEntry(root: string, author: string, input: PostEntryIn
   const dir = postAuthorDir(root, author, home); // throws on an unsafe author
   const role = input.role ?? 'agent';
   if (role !== 'agent' && role !== 'user' && role !== 'system') throw new AutomationError(`Invalid post entry role "${String(role)}".`);
-  const rawText = String(input.text ?? '').replace(/\0/g, '');
-  if (rawText.trim().length > THREAD_POST_BODY_MAX_CHARS) throw new AutomationError(THREAD_POST_LONG_REPORT);
-  const text = rawText.trim();
+  const text = wholeText(role, String(input.text ?? '').replace(/\0/g, '').trim());
   const files = checkFiles(root, input.files);
   const now = input.now ?? new Date();
 
@@ -915,7 +967,7 @@ export function appendPostEntry(root: string, author: string, input: PostEntryIn
       const id = checkToken(h?.id, 'hand-off id');
       if (typeof h?.target !== 'string' || !HANDOFF_TARGET.test(h.target)) throw new AutomationError(`Invalid hand-off target "${String(h?.target)}".`);
       if (h.intent !== 'job' && h.intent !== 'fyi') throw new AutomationError(`Invalid hand-off intent "${String(h?.intent)}".`);
-      list.push({ id, target: h.target, intent: h.intent });
+      list.push({ id, target: h.target, intent: h.intent, ...(h.project ? { project: h.project } : {}) });
     }
     if (list.length > 0) fields.handoffs = list;
   }
@@ -923,9 +975,11 @@ export function appendPostEntry(root: string, author: string, input: PostEntryIn
     if (!input.event || !(THREAD_HANDOFF_EVENTS as readonly string[]).includes(input.event)) {
       throw new AutomationError(`A post's system entry is a hand-off event (${THREAD_HANDOFF_EVENTS.join(', ')}).`);
     }
+    if (input.behind !== undefined) fields.behind = plainTitle(input.behind).slice(0, THREAD_POST_TITLE_MAX_CHARS);
   } else if (input.event !== undefined) {
     throw new AutomationError('Only a system entry carries an event.');
   }
+  if (role === 'user' && input.sayId !== undefined) fields.sayId = checkToken(input.sayId, 'message id');
 
   const dayPath = join(dir, `${threadDateStamp(now)}-${readMachineIdentity(home).id}.md`);
   if (existsSync(dayPath)) {
@@ -941,7 +995,8 @@ export function appendPostEntry(root: string, author: string, input: PostEntryIn
     kind: role,
     ...(role === 'system' ? { event: input.event } : {}),
     at: now.toISOString(),
-    text: text.slice(0, THREAD_TEXT_MAX_CHARS),
+    text,
+    ...wholeField(role, text),
     ...(files.length > 0 ? { files } : {}),
     via: input.via ?? (role === 'agent' ? 'super' : 'dashboard'),
     ...fields,
@@ -1191,11 +1246,15 @@ export function allThreadUnread(
  * right in the channel and wrong in a banner: macOS draws `**` and `- ` literally and keeps
  * only the first line. So every line is kept, its list/quote/heading marker dropped, the
  * emphasis unwrapped, and the lines joined; a numbered item keeps its number, because
- * "1. bütçe 2. PIX" still reads as the list it was. A fenced block (a `dream-view` card, a
- * `dream-actions` row, code) is an object on the surface, not words: it is dropped whole, or a
- * preview opens on raw JSON. So are the `==highlight==` marks.
+ * "1. bütçe 2. PIX" still reads as the list it was. A chat block (a drawing, a card) is told in its
+ * words (`threads/post-blocks.ts`), so a post that is only a drawing is never an empty line; other
+ * code is dropped whole, and so are the `==highlight==` marks.
  */
 export function plainPostText(markdown: string): string {
+  return plainWithBlocks(markdown, plainMarkdown);
+}
+
+function plainMarkdown(markdown: string): string {
   return markdown
     .replace(/^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*$|(?![\s\S]))/gm, '')
     .split('\n')
@@ -1256,7 +1315,7 @@ export function announceTurn(
     const title = last?.kind === 'system' ? `${manifest.title} — needs your answer` : manifest.title;
     return notifyViaBundle(
       title,
-      body.length <= NOTIFY_BODY_MAX_CHARS ? body : `${body.slice(0, NOTIFY_BODY_MAX_CHARS - 1).trimEnd()}…`,
+      shortWords(body, NOTIFY_BODY_MAX_CHARS),
       home,
       // Lands on this agent's thread, where the reply it announces lives. No fallback
       // file: a resumed turn wrote no document of its own.

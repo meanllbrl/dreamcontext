@@ -443,6 +443,10 @@ export interface RemoteContainer {
   min?: true;
   heldAt?: number;
   blocked?: RemoteBlocked;
+  /** A design card's screens (whiteboards/design-shown.ts). */
+  design?: { screens: { key: string; mark: 'new' | 'changed' | null; from: number | null; size?: 'phone' | 'tablet' | 'desktop' }[] };
+  /** A plain whiteboard card's place. */
+  focus?: { ids: string[]; changed?: true };
 }
 
 export interface RemoteGroup { id: string; name: string; cards: string[]; place: 'float' | 'others'; pos?: { x: number; y: number } }

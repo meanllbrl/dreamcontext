@@ -183,6 +183,20 @@ describe('transcript index (C1)', () => {
     } finally { idx.stop(); rmSync(d, { recursive: true, force: true }); }
   });
 
+  it('the first project folder of a Mac that had none when the server started is found at once', async () => {
+    const fresh = mkdtempSync(join(tmpdir(), 'transcript-index-first-'));
+    const idx = startTranscriptIndex({ home: fresh, sweepMs: 3_600_000, listMs: 3_600_000 });
+    try {
+      await idx.ready; // no ~/.claude/projects yet
+      const d = join(fresh, '.claude', 'projects', '-private-var-folders-x-T-first');
+      mkdirSync(d, { recursive: true });
+      await idx.list(); // the folder is listed before its chat is written
+      const id = '99999999-9999-4999-8999-999999999999';
+      const p = writeFlat(id, d);
+      expect(findInProjectsBase(join(fresh, '.claude', 'projects'), id)).toBe(p);
+    } finally { idx.stop(); rmSync(fresh, { recursive: true, force: true }); }
+  });
+
   it('another account base keeps today\'s full probe', async () => {
     const other = mkdtempSync(join(tmpdir(), 'transcript-index-acct-'));
     const idx = startTranscriptIndex({ home, sweepMs: 3_600_000 });

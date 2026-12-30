@@ -6,6 +6,7 @@ import { closeSync, lstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isLayoutRender, layoutRenderWarning } from '../../lib/whiteboards/render-mark.js';
 import { request } from 'node:http';
+import { callFromChat, chatServer, type CallResult } from '../lib/window-call.js';
 import { execFile } from 'node:child_process';
 import { resolveLinkedRepos } from '../../lib/linked-repos.js';
 import type { InstalledEntry } from '../../lib/super/returns.js';
@@ -43,8 +44,6 @@ import { locateHandoffSession, writeHandoffArtifacts } from './handoff-artifacts
  */
 
 export const NOT_THE_SUPER_AGENT = '`dreamcontext super` works only from the project\'s Super Agent chat';
-
-interface CallResult { status: number; body: Record<string, unknown> }
 
 /**
  * May this process reach the Super verbs at all? The project's Super chat (no agent marker), or an AI
@@ -94,30 +93,7 @@ export function callSuper(verb: string, body: Record<string, unknown>, env: Node
   // A key inherited from the Super Agent's shell does not make a member's run the Super Agent.
   const e = mayCallSuper(env) ? windowEnv(env) : null;
   if (!e) return Promise.resolve({ status: 401, body: notTheSuperAgent(env) });
-  const url = new URL(`/api/super/v/${verb}`, e.url);
-  const payload = JSON.stringify(body);
-  return new Promise((resolve) => {
-    const req = request(url, {
-      method: 'POST',
-      headers: {
-        'x-dreamcontext-window-token': e.token,
-        'content-type': 'application/json',
-        'content-length': Buffer.byteLength(payload),
-      },
-    }, (res) => {
-      let data = '';
-      res.setEncoding('utf-8');
-      res.on('data', (c: string) => { data += c; });
-      res.on('end', () => {
-        let parsed: Record<string, unknown> = {};
-        try { parsed = JSON.parse(data) as Record<string, unknown>; } catch { parsed = { message: data }; }
-        resolve({ status: res.statusCode ?? 0, body: parsed });
-      });
-    });
-    req.on('error', (err) => resolve({ status: 0, body: droppedOrUnreachable(err) }));
-    req.write(payload);
-    req.end();
-  });
+  return callFromChat(e, `/api/super/v/${verb}`, body, droppedOrUnreachable, env);
 }
 
 /**
@@ -152,7 +128,7 @@ function print(r: CallResult, verb?: string): void {
   // `super end` that ended nothing, or not all: said on stderr, a refusal inside an ok answer is easy to miss.
   if (result && typeof result.warning === 'string' && result.notEnded === true) process.stderr.write(`END REFUSED: ${result.warning}\n`);
   // `room say` of a member's request whose result left their profile: held for the owner, not posted.
-  if (result && result.pendingReview === true) process.stderr.write('NOT POSTED: the result goes beyond what the owner lets this person see; it waits on his draft card (he sends or drops it). Never say it again.\n');
+  if (result && result.pendingReview === true) process.stderr.write('NOT POSTED: the result holds something the owner has not opened for this person, or could not be checked; it waits on his draft card, which he answers (a permission he gives sends it too). Never say it again, and open no question card about it.\n');
   // `room say` that left a part out: each part and why, on stderr too (never a bare notSent).
   if (result && Array.isArray(result.notSent) && result.notSent.length) {
     const why = (result.why ?? {}) as Record<string, unknown>;
@@ -207,11 +183,12 @@ function isLayoutCheckFile(ref: string): boolean {
 }
 
 /** The running server's version, asked of the server; null when it cannot say. */
-function serverVersion(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+async function serverVersion(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
   const e = windowEnv(env);
-  if (!e) return Promise.resolve(null);
+  const base = e && await chatServer(e, env);
+  if (!base) return null;
   return new Promise((resolve) => {
-    const req = request(new URL('/api/health', e.url), { timeout: 3_000 }, (res) => {
+    const req = request(new URL('/api/health', base), { timeout: 3_000 }, (res) => {
       let data = '';
       res.setEncoding('utf-8');
       res.on('data', (c: string) => { data += c; });
@@ -234,7 +211,10 @@ export function serverBehindLine(server: string | null, cli: string): string | n
 /** What each `super open` kind takes as its ref (2026-10-29: `board <whiteboard slug>` drew a dead card). */
 export const OPEN_REF_HELP = [
   'ref per kind:',
-  '  whiteboard  a slug from `dreamcontext whiteboard list` (a dreamcontext whiteboard: always this kind, never board)',
+  '  whiteboard  a slug from `dreamcontext whiteboard list` (a dreamcontext whiteboard: always this kind, never board).',
+  '              A design opens as its screens in Studio\'s viewer: name the ones you changed, <flow>/<screen>',
+  '              <flow>/<screen>:<variant> …; unnamed, the new and changed ones. A plain board opens on what was',
+  '              written last, or on --at <place>',
   '  board       a project .excalidraw.md file OUTSIDE _dream_context/whiteboards/, project-relative; it must exist',
   '  chat, browser  one of your children\'s session ids',
   '  team        an AI Team job id (`super state`)',
@@ -242,7 +222,8 @@ export const OPEN_REF_HELP = [
   '  web         an https URL or a dev server on localhost (opens as a tab of the owner\'s browser;',
   '              --card for a separate card), or a project file (a card)',
   '  image, pdf, video  a project-relative file path',
-  '  studio      a Studio asset slug (`dreamcontext studio list`): its viewer (play, comment at a second,',
+  '  studio      a design\'s screens (<flow>/<screen> …, the same card as whiteboard), or a Studio asset slug',
+  '              (`dreamcontext studio list`): its viewer (play, comment at a second,',
   '              versions) with "Studio\'da aç" and "Yan panelde aç"; the way to show him a video or image he asked for',
   '  agenda      no ref: brings back the owner\'s agenda card (Waiting on you, Now, Done, Up next)',
 ].join('\n');
@@ -306,7 +287,7 @@ export function registerSuperCommand(program: Command): void {
   const jobBody = (o: JobOpts) => { const lane = laneOf(o); return { prompt: o.prompt, brief: o.brief, mode: o.mode, model: o.model, effort: o.effort, ...(o.risk !== undefined ? { risk: o.risk } : {}), ...(o.ownerWords !== undefined ? { ownerWords: o.ownerWords } : {}), worktree: o.worktree, slug: o.slug, base: o.base, task: o.task, ...(o.target !== undefined ? { target: o.target } : {}), ...(o.step !== undefined ? { step: o.step } : {}), mcp: o.mcp, tool: o.tool ?? delegateJobTool(process.env, o.model), ...(o.job !== undefined ? { job: o.job } : {}), ...('laneIntent' in lane ? lane : {}) }; };
 
   job(s.command('delegate')
-    .description(`Start a child chat in THIS project and open its card; returns its session id. At the cap (${MAX_LIVE_CHILDREN} live children, the only limit), the job is kept in the pool (\`held\`). With --worktree/--slug, refused (\`worktree_busy\`, naming the child) while a live child already works in that worktree`)
+    .description(`Start a child chat in THIS project and open its card; returns its session id. At the cap (${MAX_LIVE_CHILDREN} live children in the project, every Super\'s together, the only limit), the job is kept in the pool (\`held\`). With --worktree/--slug, refused (\`worktree_busy\`, naming the child) while a live child already works in that worktree`)
     .option('--prompt <text>', 'The child\'s first message, complete and self-contained; a longer brief is a file you write with the Write tool, named here in one line')
     .option('--from <pool id>', 'Start a job the pool kept (`super pool list`), exactly as it was kept')
     .option('--force', 'Run the same job twice on purpose (a live child already runs it: `already_running`); with --from, also start a job whose earlier start went unconfirmed')
@@ -347,14 +328,15 @@ export function registerSuperCommand(program: Command): void {
     .option('--titles <a|b|c>', 'One label per ref, in order, separated by | (several refs)')
     .option('--for <child>', 'Images, PDFs and videos only: the child whose job these show; they go to Others once that job moves on (you send it new work, it is ended, or the owner saw a newer result)')
     .option('--card', 'web only: open an address as a separate web card instead of a tab of the owner\'s browser')
+    .option('--at <place>', 'whiteboard only, one plain board: open it on this element id, tag or section title, framed and ringed')
     .option('--as-is', 'web only: open a page file without the look the app takes first (`dreamcontext report check`); a refused open (report_not_ready) names what to fix')
     .option('--present', 'Images, PDFs and videos only: open AND present them at once (their group whole, else the cards; the layout the cards pick; the owner\'s own layout for the same cards is kept). Pictures you show as a result: always')
-    .action((kind: string, refs: string[], o: { shape?: string; size?: string; title?: string; titles?: string; group?: string | false; for?: string; present?: boolean; card?: boolean; asIs?: boolean }) => {
+    .action((kind: string, refs: string[], o: { shape?: string; size?: string; title?: string; titles?: string; group?: string | false; for?: string; present?: boolean; card?: boolean; asIs?: boolean; at?: string }) => {
       if (kind === 'image') for (const ref of refs) if (isLayoutCheckFile(ref)) process.stderr.write(`⚠ ${layoutRenderWarning(ref)}\n`);
-      const present = { ...(o.present ? { present: true } : {}), ...(o.card ? { card: true } : {}), ...(o.asIs ? { asIs: true } : {}) };
+      const present = { ...(o.present ? { present: true } : {}), ...(o.card ? { card: true } : {}), ...(o.asIs ? { asIs: true } : {}), ...(o.at !== undefined ? { at: o.at } : {}) };
       return kind !== 'agenda' && !refs.length ? usage('name at least one ref') : run('open', refs.length <= 1
         ? { kind, ref: refs[0] ?? '', shape: o.shape, size: o.size, title: o.title ?? o.titles?.split('|')[0], group: o.group, for: o.for, ...present }
-        : { kind, refs, shape: o.shape, size: o.size, group: o.group, for: o.for, ...present, ...(o.titles ? { titles: o.titles.split('|').map((t) => t.trim()) } : {}) });
+        : { kind, refs, shape: o.shape, size: o.size, ...(o.title ? { title: o.title } : {}), group: o.group, for: o.for, ...present, ...(o.titles ? { titles: o.titles.split('|').map((t) => t.trim()) } : {}) });
     });
 
   s.command('shape <card> <shape>')
@@ -494,10 +476,12 @@ export function registerSuperCommand(program: Command): void {
     .option('--origin <ref>', ORIGIN_HELP)
     .option('--target <place>', 'Where the owner wants the result: draft | test | live | device; a done short of it opens a last-step debt')
     .option('--task <slug>', 'The task this job works for: its "Constraints & Decisions" section (the owner\'s decision ledger) rides the job whole')
+    .option('--post <ref>', 'The Threads post this job comes from (a member\'s plan the owner said yes to): it joins what he said under that post, so one yes is one job. `none` when the member holds open jobs of his (`postJobs` in `super state`) and this is other work; left out then, it is refused `post_jobs_open` with the list')
     .option('--outward <step>', 'An outward step the owner approved that this job must run (his message: his turn or --origin; or --card): it rides the request, and the member passes exactly it to its child (`delegate --for <item> --outward`)')
     .option('--card <id>', CARD_HELP)
-    .action((member: string, job: string, o: { brief?: string; origin?: string; model?: string; effort?: string; light?: boolean; target?: string; task?: string; outward?: string; card?: string }) => run('team-ask', {
+    .action((member: string, job: string, o: { brief?: string; origin?: string; model?: string; effort?: string; light?: boolean; target?: string; task?: string; post?: string; outward?: string; card?: string }) => run('team-ask', {
       member, text: job, brief: o.brief,
+      ...(o.post !== undefined ? { post: o.post } : {}),
       ...(o.target !== undefined ? { target: o.target } : {}),
       ...(o.task !== undefined ? { task: o.task } : {}),
       ...(o.origin !== undefined ? { origin: o.origin } : {}),
@@ -614,12 +598,12 @@ export function registerSuperCommand(program: Command): void {
 
   const room = s.command('room').description('A Telegram group the owner bound to your bot');
   room.command('say <request> [text]')
-    .description('Post the result of a group request the owner approved (its id is in the turn that brought it) to that group; again later for a follow-up (3 days); the owner gets a copy. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said` (one is posting now), `group_gone`, `bad_file`')
-    .option('--file <path>', 'A picture or file to post with it (the files his private chat may get: inside the project, or a picture, clip or PDF from a worktree, a linked repo or the temp folder; repeat --file for more, up to 10)', (v: string, acc: string[] = []) => [...acc, v])
+    .description('Post the result of a group or channel request (its id is in the turn that brought it) to that group; again later for a follow-up (3 days). Send it with its files, no question card first: the server checks what that person may get and holds the rest on the owner\'s draft card. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said` (one is posting now), `group_gone`, `bad_file`')
+    .option('--file <path>', 'A picture or file to post with it (the files his private chat may get: inside the project, or a picture, clip, PDF or zip from a worktree, a linked repo or the temp folder; a zip with a key file, .git or a private brain folder in it is refused; repeat --file for more, up to 10)', (v: string, acc: string[] = []) => [...acc, v])
     .action((request: string, text: string | undefined, o: { file?: string[] }) => run('room-say', { request, text: text ?? '', ...(o.file?.length ? { files: o.file.map((f) => resolve(f)) } : {}) }));
   room.command('post <channel> [text]')
     .description('Post one message to another Slack channel (#name or id) with your OWN Slack app, when the owner asks for it in their own turn: naming the channel is the yes, no card. Prints where it landed and its link. `<@U…>` tags a person; a `![name](path)` picture and a `dream-voice` block work as in `room say`. Refused, nothing sent: `not_owner_turn` (somebody else\'s request, or no request of the owner\'s), `not_in_channel` (invite the app), `ambiguous_channel`, `channel_muted`, `missing_scope`, `no_slack_app`, `already_said`, `not_confirmed` (Slack did not answer: run it again, it never posts twice), `half_sent` (a long text stopped part way: run it again unchanged, it continues), `bad_file`')
-    .option('--file <path>', 'A picture or file to post with it, by the file rule of `room say` (repeat --file for more, up to 10)', (v: string, acc: string[] = []) => [...acc, v])
+    .option('--file <path>', 'A picture or file (a zip too) to post with it, by the file rule of `room say` (repeat --file for more, up to 10)', (v: string, acc: string[] = []) => [...acc, v])
     .action((channel: string, text: string | undefined, o: { file?: string[] }) => run('room-post', { channel, text: text ?? '', ...(o.file?.length ? { files: o.file.map((f) => resolve(f)) } : {}) }));
   room.command('file <request> <file>')
     .description('Download a Slack file of a group request to this Mac by its id (F…, named in the request\'s turn) and print its local path, with your own Slack app: never a token. The file must be one the request\'s message carried or one shared in its channel; for somebody else\'s request, in that request\'s thread. Refused: `not_your_request`, `not_approved`, `not_in_room`, `missing_scope`, `too_large`, `gone`, `no_access`, `not_ready` (try again shortly)')

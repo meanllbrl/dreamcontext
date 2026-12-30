@@ -15,12 +15,14 @@
  * before its ignore line committed it, `.gitignore` never untracks a tracked file, and every sync
  * pushed it on. The same holds for the sleep history, session titles and digests, the handoff
  * log, the tool handoff's conversation text and peer mail (letters between THIS Mac's projects).
- * They are {@link SESSION_LOCAL_PATHSPECS}: dropped from every sync commit, untracked on update,
- * and a pull that carries one stops ({@link incomingSessionFiles}).
+ * They are {@link SESSION_LOCAL_PATHSPECS}: dropped from every sync commit and every merge
+ * (`git-sync/side-merge.ts`), and untracked on update.
  */
 
 import { brainPrefix } from '../agents/agent-sync.js';
 import * as git from '../git-sync/git.js';
+import { commitTree } from '../git-sync/held-files.js';
+import { runGit } from '../git-sync/sync-run.js';
 import { setAsideForeignRecords } from './record-binding.js';
 import { setAsideForeignSleepLines } from './sleep-foreign.js';
 
@@ -43,37 +45,6 @@ export function incomingSuperRecords(gitCwd: string, contextRoot: string, remote
   }
 }
 
-/** One session path the team's update changes: `deleted` when the update removes it. */
-/** One session path the team's update changes: `deleted` when the update removes it, `incoming`
- *  the blob it writes there otherwise (the put-back tells the team's version from a newer write). */
-export interface SessionChange { path: string; deleted: boolean; incoming?: string | null }
-
-/**
- * Every session path ({@link SESSION_LOCAL_PATHSPECS}) that `HEAD...remoteRef` changes, deletions
- * included, or null when git cannot answer. Case-insensitive, like the record's guard: a case-only
- * twin is the same file on a Mac's disk. The pull does NOT stop for these (an old install's
- * ordinary sync rewrites its tracked sleep state every time, and stopping would lock every updated
- * teammate out for good): the merge parks this Mac's copies, takes the team's out of the index and
- * off the disk, and puts this Mac's back (`git-sync/session-merge.ts`).
- */
-export function sessionChanges(gitCwd: string, contextRoot: string, remoteRef: string): SessionChange[] | null {
-  const prefix = brainPrefix(gitCwd, contextRoot);
-  if (prefix === null) return [];
-  try {
-    const top = git.topLevel(gitCwd);
-    if (!top) return null;
-    return git.rawEntries(top, `HEAD...${remoteRef}`, sessionPathspecs(prefix)).map((e) => ({ path: e.path, deleted: e.newMode === '000000', incoming: e.newMode === '000000' ? null : (e.newSha ?? null) }));
-  } catch {
-    return null;
-  }
-}
-
-/** The non-deletion entries of {@link sessionChanges}: what the team's update would write here. */
-export function incomingSessionFiles(gitCwd: string, contextRoot: string, remoteRef: string): string[] | null {
-  const all = sessionChanges(gitCwd, contextRoot, remoteRef);
-  return all === null ? null : all.filter((c) => !c.deleted).map((c) => c.path);
-}
-
 /** {@link SESSION_LOCAL_PATHSPECS} under the brain prefix, case-insensitive. */
 export function sessionPathspecs(prefix: string): string[] {
   return SESSION_LOCAL_PATHSPECS.map((p) => `:(icase)${prefix}${p}`);
@@ -86,17 +57,16 @@ export function sessionPathspecs(prefix: string): string[] {
  * `!` line had un-ignored one would otherwise leave with it. THROWS when git cannot answer: the
  * caller holds the push.
  */
-export function machineLocalInPushRange(gitCwd: string, contextRoot: string, remoteRef: string | null): string | null {
+export function machineLocalInPushRange(gitCwd: string, contextRoot: string, what: git.Unsent): string | null {
   const at = superPathspecs(gitCwd, contextRoot);
   if (!at) return null;
-  const ref = remoteRef && git.revParse(gitCwd, remoteRef) ? remoteRef : null;
-  if (!ref) {
-    // No remote-tracking ref (a first push to an empty remote): every commit ever made would be
+  if (!what.team) {
+    // The remote has no such branch (a first push): every commit ever made would be
     // "to push", and an old install's history would hold the push for good (edge-case review r2).
     // That history is the owner's to clean (taking it out rewrites it); the tip sent is checked.
-    return git.treePathsMatching(at.top, 'HEAD', at.specs).length > 0 ? (git.revParse(gitCwd, 'HEAD') ?? 'HEAD') : null;
+    return git.treePathsMatching(at.top, what.tip, at.specs).length > 0 ? what.tip : null;
   }
-  for (const c of git.commitsToPush(gitCwd, ref)) {
+  for (const c of git.unsent(gitCwd, what)) {
     if (git.commitEntries(at.top, c, at.specs).some((e) => e.newMode !== '000000')) return c;
   }
   return null;
@@ -116,18 +86,41 @@ export function dropMachineLocalFromPushRange(gitCwd: string, contextRoot: strin
   const at = superPathspecs(gitCwd, contextRoot);
   if (!at || !remoteRef || !git.revParse(gitCwd, remoteRef)) return false;
   if (!git.isAncestor(at.top, remoteRef, 'HEAD') || git.hasMergeHead(at.top)) return false;
-  const prefix = brainPrefix(gitCwd, contextRoot) ?? '';
-  const touched = git.rawEntries(at.top, `${remoteRef}..HEAD`).map((e) => e.path);
-  if (touched.some((p) => !p.startsWith(prefix) && p !== '.gitignore')) return false;
+  if (!onlyBrainInRange(at.top, brainPrefix(gitCwd, contextRoot) ?? '', remoteRef, 'HEAD')) return false;
   git.softReset(at.top, remoteRef);
   git.removeFromIndexForce(at.top, at.specs);
   git.commit(at.top, "chore(brain): sync (this Mac's session files taken out)", author);
   return true;
 }
 
-export const SESSION_FILES_HELD_NOTE = "Brain sync: the push waits. A commit not yet pushed carries this Mac's Super Agent or session files (sleep state, session history, peer mail), which never sync. Take them out of that commit (for example `git reset --soft @{u}`, then sync again) and the push goes on its own.";
+/** Do the commits of `tip` on top of `remoteRef`, taken together, change nothing but the brain folder and the top `.gitignore`? */
+function onlyBrainInRange(top: string, prefix: string, remoteRef: string, tip: string): boolean {
+  return git.rawEntries(top, `${remoteRef}..${tip}`).every((e) => e.path.startsWith(prefix) || e.path === '.gitignore');
+}
 
-export const SESSION_FILES_PULL_NOTE = "Skipped the pull: this Mac's session files could not be set aside before the team's update. It is retried at the next sync.";
+/**
+ * A secret sits only in an EARLIER version inside the commits not yet pushed: they become ONE
+ * commit with the very same files, so the version with the secret is in nothing that is sent. By
+ * the same rule as {@link dropMachineLocalFromPushRange}: only while the project's code is, in the
+ * end, exactly the team's (code somebody still has to send is never squashed). The folder and the
+ * index are not touched. `head`: the commit whose range was read; a commit made since is never
+ * taken in. True: joined, or the branch moved meanwhile, so every gate looks again. False: these
+ * commits are not ours to join. THROWS when git fails (the branch then stays).
+ */
+export function joinPushRange(gitCwd: string, contextRoot: string, remoteRef: string | null, head: string, author?: { name: string; email: string }): boolean {
+  const top = git.topLevel(gitCwd);
+  const team = top && remoteRef ? git.revParse(top, remoteRef) : null;
+  const branch = top ? git.currentBranch(top) : null;
+  if (!top || !team || !branch || !git.isAncestor(top, team, head) || git.hasMergeHead(top)) return false;
+  if (!onlyBrainInRange(top, brainPrefix(gitCwd, contextRoot) ?? '', team, head)) return false;
+  if (git.revParse(top, 'HEAD') !== head) return true;
+  const same = git.revParse(top, `${head}^{tree}`) === git.revParse(top, `${team}^{tree}`);
+  const next = same ? team : commitTree(top, `${head}^{tree}`, [team], 'chore(brain): sync (an earlier version with a secret in it left out)', author);
+  runGit(top, ['update-ref', '-m', 'dreamcontext: a secret left out of what is sent', `refs/heads/${branch}`, next, head]);
+  return true;
+}
+
+export const SESSION_FILES_HELD_NOTE = "Brain sync: the push waits. A commit not yet pushed carries this Mac's Super Agent or session files (sleep state, session history, peer mail), which never sync. Take them out of that commit (for example `git reset --soft @{u}`, then sync again) and the push goes on its own.";
 
 export const SUPER_RECORD_PULL_NOTE = "Skipped the pull: the team's update carries a Super Agent record under _dream_context/state/ (.super-agent.json or .super/). Those stay on each Mac and never sync; ask whoever pushed it to remove it.";
 
@@ -163,8 +156,11 @@ export const SESSION_LOCAL_PATHSPECS = [
   'state/.sleepy-chat.json',
 ] as const;
 
-/** Every machine-local file that never rides a sync commit: the Super's and the sessions'. */
-export const MACHINE_LOCAL_PATHSPECS: readonly string[] = [...SUPER_LOCAL_PATHSPECS, ...SESSION_LOCAL_PATHSPECS];
+/** The sync's own lock, log and kept originals on this Mac (`git-sync/sync-run.ts`). */
+export const SYNC_LOCAL_PATHSPECS = ['state/.brain-merge'] as const;
+
+/** Every machine-local file that never rides a sync commit: the Super's, the sessions', the sync's own. */
+export const MACHINE_LOCAL_PATHSPECS: readonly string[] = [...SUPER_LOCAL_PATHSPECS, ...SESSION_LOCAL_PATHSPECS, ...SYNC_LOCAL_PATHSPECS];
 
 /** {@link MACHINE_LOCAL_PATHSPECS} rooted at the repo's top folder, with the top; null outside a repo. */
 export function superPathspecs(gitCwd: string, contextRoot: string): { top: string; specs: string[] } | null {

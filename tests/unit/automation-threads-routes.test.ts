@@ -15,6 +15,13 @@ vi.mock('../../src/lib/automations/verdict.js', async (importOriginal) => ({
   resumeWithMessage,
   resumeWithAnswer,
 }));
+/** A reply starts a Super record write nobody awaits. afterEach deletes the project under it, and
+ *  its late warning fails the whole run (vitest: closing rpc while onUserConsoleLog was pending).
+ *  Nothing here asserts that record. */
+vi.mock('../../src/lib/super/team.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/lib/super/team.js')>()),
+  noteTeamFollowUp: vi.fn(),
+}));
 /** The machine-local session binding — the authority a reply resolves through. Doubled so
  *  a test can say "this machine has run it" without running it. */
 const latestBoundSession = vi.hoisted(() => vi.fn<() => string | null>(() => null));
@@ -387,7 +394,7 @@ describe('POST /api/automations/:slug/thread/reply — the refusal ladder, in or
 
   it('400 bad_text on empty, whitespace-only and over-long', async () => {
     makeRepliable();
-    for (const text of ['', '   ', 'x'.repeat(2001)]) {
+    for (const text of ['', '   ', 'x'.repeat(65_537)]) {
       const { status, body } = await reply({ text, runId: NEWEST });
       expect(status()).toBe(400);
       expect(body().error).toBe('bad_text');

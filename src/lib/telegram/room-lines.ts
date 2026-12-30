@@ -21,14 +21,19 @@ const TR = {
   askedOwner: (owner: string) => `${dative(owner)} özelden sordum.`,
   heldBehind: 'Önceki istek hâlâ onay bekliyor; bu istek ondan sonra sorulacak.',
   approved: (owner: string) => `${owner} onayladı, iş başladı.`,
-  /** The work on a message started (the owner's own, or a person's he already allowed). Said only
-   *  when the ROOM_WORKING_EMOJI reaction on his message did not land (an old Slack install
-   *  without `reactions:write`, a group that turned reactions off). */
+  /** The message reached the agent (anyone's but a silenced person's). Said only when the
+   *  ROOM_WORKING_EMOJI reaction on it did not land (an old Slack install without
+   *  `reactions:write`, a group that turned reactions off). */
   started: 'Tamam, bakıyorum.',
+  /** It reached the agent more than ROOM_LATE_MS after it was written (the Mac or its connection
+   *  was away): a delay is never taken for work. */
+  arrivedLate: 'Mesajın bana geç ulaştı, şimdi gördüm.',
   /** Said once per group, with his first own message there: his answers here are public to it. */
   ownVisible: 'Not: bu grupta bana yazdıklarına verdiğim cevapları gruptaki herkes görür. Gizli bir şey için bana özelden yaz.',
   refused: (owner: string) => `${owner} onaylamadı.`,
   notDelivered: 'Şu an iletemedim, tekrar soracağım.',
+  /** An allowed person's request that never reached the Super (10 minutes): it is closed. */
+  notReached: 'Bunu iletemedim, iş başlamadı. Lütfen biraz sonra yeniden yaz.',
   ownerOnly: (owner: string) => `Bu komutu yalnız ${owner} kullanabilir.`,
   /** The toast a press by anyone but the owner gets (G3, ≤ 200 chars). */
   notYourButton: (owner: string) => `Bu düğmeye yalnız ${owner} basabilir.`,
@@ -74,9 +79,11 @@ const EN: typeof TR = {
   heldBehind: 'The previous request is still waiting for approval; I\'ll ask about this one after it.',
   approved: (owner) => `${who(owner, true)} approved it, work has started.`,
   started: 'OK, I\'m on it.',
+  arrivedLate: 'Your message reached me late; I\'ve only just seen it.',
   ownVisible: 'Note: everyone in this group sees my answers to what you write to me here. For anything private, message me directly.',
   refused: (owner) => `${who(owner, true)} didn't approve it.`,
   notDelivered: 'I couldn\'t pass this on just now, I\'ll ask again.',
+  notReached: 'I couldn\'t pass this on, so the work did not start. Please write it again in a while.',
   ownerOnly: (owner) => `Only ${who(owner)} can use this command.`,
   notYourButton: (owner) => `Only ${who(owner)} can press this button.`,
   bound: (bot) => `This group is connected. Mention ${bot} to ask something.`,

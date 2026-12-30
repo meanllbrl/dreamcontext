@@ -111,7 +111,7 @@ function AuthoredRow({
       </div>
       {entry.kind === 'user'
         ? <AgentProse text={entry.text} className="agent-thread-post-text" />
-        : <AgentProse text={entry.text} className="agent-thread-post-text" blocks report={report} />}
+        : <AgentProse text={entry.text} cut={entry.cut} className="agent-thread-post-text" blocks report={report} />}
       {entry.summary && entry.summary.length > 0 && <AgentSummaryBlock rows={entry.summary} />}
       {/* The SAME renderer the feed uses, on purpose: a board that draws itself
           in the message and turns into a dead filename in the thread would make

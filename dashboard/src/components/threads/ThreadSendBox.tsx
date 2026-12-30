@@ -13,7 +13,7 @@ import { useThreadSay } from '../../hooks/useThreads';
 import { usePhoneGlass } from '../../hooks/usePhoneLayout';
 import type { ThreadMentions } from './MentionPicker';
 import { boxReadyForQuotes, withoutQuotes } from './threadQuote';
-import { boxAtRest, dropMessage, keptAnswer, sendAgain, sendFailed, sendLanded, sendStarted, subscribeOutbox, useFailed, useSending, voiceLeftBehind, type SendPlace, type SentMessage } from './threadOutbox';
+import { boxAtRest, dropMessage, sendAgain, sendFailed, sendLanded, sendStarted, subscribeOutbox, useFailed, voiceLeftBehind, type SendPlace, type SentMessage } from './threadOutbox';
 import { SAY_TEXT_MAX, bindIntent, intentFor, rememberMentions, sayErrorKey, sayMentions, type HandoffIntent, type PendingIntent } from './threadsModel';
 
 /** The Composer's own send arrow (never Stop, never the phone recorder's send). */
@@ -29,7 +29,7 @@ const LONG_PRESS_MS = 450;
  * targets are not loaded, stops the send with a note and keeps the draft. What becomes of a send is
  * the outbox's (`threadOutbox`), never this box's: he may have gone back before the server answers.
  */
-export function ThreadSendBox({ place, about, project = null, scratchId, title, mentions, loaded, who, to, holds = false, placeholder, onRecent, onSent, next, onRest, ask = false, onAnswered, testId, children }: {
+export function ThreadSendBox({ place, about, project = null, scratchId, title, mentions, loaded, who, to, holds = false, placeholder, onRecent, onSent, next, onRest, testId, children }: {
   place: SendPlace;
   /** The post `place` names, for a box that can move: a message that did not go says it. */
   about?: string;
@@ -58,11 +58,6 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
   next?: string;
   /** The box holds nothing of his (`boxAtRest`): the ONLY moment `place` may change. */
   onRest?: () => void;
-  /** The post waits on his yes (the phone's thread): Yes and No stand over the box. Each is a reply
-   *  under the post, sent the way his typed one goes, so one that did not go waits with its reason. */
-  ask?: boolean;
-  /** The server took a message of his under this post (the post's ref), said even once he left the box. */
-  onAnswered?: (ref: string) => void;
   testId: string;
   /** Above the box (an error note about the targets). */
   children?: React.ReactNode;
@@ -78,8 +73,8 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
   useEffect(() => (boxVault == null ? undefined : boxReadyForQuotes(scratchId)), [scratchId, boxVault]);
   // The intent the Send ▾ menu chose, bound to the message it was chosen for (see bindIntent).
   const pendingRef = useRef<PendingIntent | null>(null);
-  const live = useRef({ rows: mentions.rows, loaded, place, about, to, holds, title, onAnswered });
-  live.current = { rows: mentions.rows, loaded, place, about, to, holds, title, onAnswered };
+  const live = useRef({ rows: mentions.rows, loaded, place, about, to, holds, title });
+  live.current = { rows: mentions.rows, loaded, place, about, to, holds, title };
   const hostRef = useRef<ReturnType<typeof useAgentThreadHost> | null>(null);
   // The Send ▾ menu: whatever sends (a tap on the arrow, Enter, a menu row) closes it.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -93,15 +88,17 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
     // The promise, never `mutate`'s own callbacks: those are dropped when the box unmounts, and for
     // every send but the last one.
     say.mutateAsync({ ...m.place, sayId: m.id, text: m.text, intent: m.intent, ...(m.mentions.length > 0 ? { mentions: [...m.mentions] } : {}) }).then(
-      (r) => { sendLanded(m.id); if (r.ref) onSentRef.current?.(r.ref); if ('ref' in m.place) live.current.onAnswered?.(m.place.ref); onLanded?.(); },
+      (r) => { sendLanded(m.id); if (r.ref) onSentRef.current?.(r.ref); onLanded?.(); },
       (err: unknown) => { sendFailed(m.id, sayErrorKey(err)); },
     );
   }, [say]);
+  /** Why the last voice note's words stayed here: its bubble says this, never "not reachable". */
+  const [keptWhy, setKeptWhy] = useState('');
   /** `apart`: a voice note's words or a message that waited for its voice chip, never the field's. */
   const send = useCallback((text: string, apart = false) => {
     setMenuOpen(false);
     // Too long is said while the words are still in the field, where he can shorten them.
-    if (text.length > SAY_TEXT_MAX) { hostRef.current?.setNote({ kind: 'error', text: t('threads.say.tooLong') }); return false; }
+    if (text.length > SAY_TEXT_MAX) { hostRef.current?.setNote({ kind: 'error', text: t('threads.say.tooLong') }); if (apart) setKeptWhy(t('threads.say.tooLong')); return false; }
     const intent: HandoffIntent = intentFor(text, pendingRef.current, Date.now());
     // A voice note that goes meanwhile does not use up what he chose for the message he is writing.
     if (!apart || intent !== 'job') pendingRef.current = null;
@@ -112,6 +109,7 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
         ? t(live.current.loaded ? 'threads.panel.noOne' : 'threads.panel.targetsNotReady').replace('{name}', unknown)
         : refused?.reason ?? t('threads.panel.unavailable').replace('{name}', refused?.name ?? '');
       hostRef.current?.setNote({ kind: 'error', text: note });
+      if (apart) setKeptWhy(note);
       // Not the field's, and the field is free: he can mend the words there.
       if (apart && threadBucketDraft(scratchId) === '') { hostRef.current?.restoreLastSent(); return undefined; }
       // Nothing left the box: the composer keeps the field (or the note's bubble) as it is.
@@ -136,16 +134,6 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
     retry: (id: string) => { const m = sendAgain(id); if (m) deliver(m); },
     remove: dropMessage,
   }), [deliver]);
-  const askedRef = ask && 'ref' in place ? place.ref : null;
-  const sending = useSending(askedRef);
-  const answers = [t('threads.yes.yes'), t('threads.yes.no')];
-  /** Yes or No. The same word pressed again is the message that waits, never a second one (the server
-   *  may have it already); the other word is a new message, and the first stays in sight. */
-  const answer = (word: string) => {
-    const kept = askedRef === null ? null : keptAnswer(askedRef, word);
-    if (kept) unsentActions.retry(kept);
-    else send(word, true);
-  };
   // What only this box knows of what he holds: a take in the microphone, a finger on the box.
   const handRef = useRef({ take: false, press: false });
   const askRest = useRef<() => void>(() => {});
@@ -332,19 +320,6 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
     <div className="th-cmpwrap chat-pane" ref={cmpRef} data-testid={testId} data-phone-cmp={glass ? 'true' : undefined}
       data-open={glass && (boxOpen || menuOpen) ? 'true' : undefined}>
       {children}
-      {ask && (
-        <div className="th-askbar" role="group" aria-label={t('threads.kind.needs-yes')} data-testid="threads-ask-bar">
-          <small>{t('threads.kind.needs-yes')}</small>
-          <div>
-            {answers.map((word, i) => (
-              <button key={i} type="button" className={`pg-filter-chip${i === 0 ? ' pg-filter-chip--on' : ''}`} disabled={sending}
-                onClick={() => answer(word)} data-testid={i === 0 ? 'threads-ask-yes' : 'threads-ask-no'}>
-                <span className="pg-filter-chip-l">{word}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
       {menuOpen && (
         <div className="th-popover th-sendmenu" role="menu" data-testid="threads-send-menu">
           <button type="button" role="menuitem" className="th-mi is-on" onClick={() => sendWith('job')} data-testid="threads-send-job">
@@ -365,7 +340,7 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
       {/* His voice notes sent first, while their words are written out (or kept with Try again
           when they could not be): the chat draws them at its end (ChatPane), so the box that
           sends them draws them here, right above itself, at the end of the thread or channel. */}
-      <div className="th-pending" ref={listRef} data-testid="threads-pending-voice"><PendingBubbles items={unsent} actions={unsentActions} reasonFirst /><PendingVoiceBubbles session={composer.host} reasonFirst /></div>
+      <div className="th-pending" ref={listRef} data-testid="threads-pending-voice"><PendingBubbles items={unsent} actions={unsentActions} reasonFirst /><PendingVoiceBubbles session={composer.host} reasonFirst unsent={keptWhy || t('threads.say.failed')} /></div>
       <AppApiScope vault={boxVault}>{composerEl}</AppApiScope>
       {!glass && <button type="button" className={`th-sendcar${menuOpen ? ' is-open' : ''}`} aria-haspopup="menu" aria-expanded={menuOpen}
         aria-label={t('threads.send.menu')} title={t('threads.send.menu')} onClick={() => setMenuOpen((o) => !o)} data-testid="threads-send-caret">▾</button>}
