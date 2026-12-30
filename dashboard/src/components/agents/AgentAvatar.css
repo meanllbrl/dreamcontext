@@ -29,6 +29,10 @@
   inset: 0;
   opacity: 0;
 }
+/* The member's last picture stays up while its new one loads. */
+.agent-av--loading img.agent-av__last {
+  opacity: 1;
+}
 
 /* No photo: the agent's figure, drawn on nothing (it carries its own shape and tone). */
 .agent-av--figure {

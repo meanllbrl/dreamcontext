@@ -95,7 +95,7 @@ const SPARK_FALLBACK = { width: 68, height: 18 };
 
 export function NumberCard({
   latest, unit, series, delta: deltaOverride, showDelta = true, showSpark = true, format,
-  size = 'md', goal = null, period = null, fit = false,
+  size = 'md', goal = null, period = null, fit = false, part = null,
 }: {
   latest: number | null;
   unit: string | null;
@@ -116,6 +116,8 @@ export function NumberCard({
   period?: string | null;
   /** Fill the host's box and scale the figure with it. */
   fit?: boolean;
+  /** Whose number it is, when the insight's parts have no total: its own line under the figure. */
+  part?: string | null;
 }) {
   const { t, locale } = useI18n();
   const box = useChartSize();
@@ -140,9 +142,12 @@ export function NumberCard({
   const deltaRowH = lineH + 4;
   const goalRowH = lineH + 20;
   const heroFloor = HERO[size].min * zoom * 1.1;
-  const showDeltaRow = delta !== null && (!fitted || heroFloor + deltaRowH <= box.height);
-  const showGoal = pct !== null && (!fitted || heroFloor + (showDeltaRow ? deltaRowH : 0) + goalRowH <= box.height);
-  const reserve = (showDeltaRow ? deltaRowH : 0) + (showGoal ? goalRowH : 0);
+  // The name goes first: a number whose owner is unsaid is the wrong number.
+  const showPart = !!part && (!fitted || heroFloor + lineH <= box.height);
+  const partH = showPart ? lineH : 0;
+  const showDeltaRow = delta !== null && (!fitted || heroFloor + partH + deltaRowH <= box.height);
+  const showGoal = pct !== null && (!fitted || heroFloor + partH + (showDeltaRow ? deltaRowH : 0) + goalRowH <= box.height);
+  const reserve = partH + (showDeltaRow ? deltaRowH : 0) + (showGoal ? goalRowH : 0);
   // With a sparkline beside it, the figure gets at most two thirds of the row.
   const rowWidth = box.width * (hasSpark ? 0.66 : 1) - (unit ? box.fontPx * (unit.length * 0.6 + 1) : 0);
   const heroPx = heroFontPx(size, fit && box.ready ? { width: rowWidth, height: box.height } : null, figure.length, reserve, zoom);
@@ -181,6 +186,7 @@ export function NumberCard({
             </span>
           )}
         </div>
+        {showPart && <div className="lab-stat-line" data-part="" title={part ?? undefined}><span className="lab-stat-period">{part}</span></div>}
         {/* One line of whole parts: a part that does not fit wraps onto the hidden second
             line (the period first, then the percent), so no word is ever cut. */}
         {delta !== null && showDeltaRow && (
@@ -222,6 +228,7 @@ export function NumberBody({ summary, series, height }: ChartBodyProps) {
     <NumberCard
       latest={summary.latest}
       unit={summary.unit}
+      part={summary.latestPart}
       series={series}
       period={t(periodKey(summary.granularity))}
       fit={height !== undefined}
@@ -235,7 +242,7 @@ export function NumberDetailBody({ summary, series }: ChartBodyProps) {
   const { t } = useI18n();
   return (
     <>
-      <NumberCard latest={summary.latest} unit={summary.unit} series={series} period={t(periodKey(summary.granularity))} />
+      <NumberCard latest={summary.latest} unit={summary.unit} part={summary.latestPart} series={series} period={t(periodKey(summary.granularity))} />
       {series.some((s) => s.points.length > 1) && (
         <div className="idp-chart-trend">
           <LineChart series={series} unit={summary.unit} height={280} />

@@ -10,10 +10,11 @@
  * that), and Host/Origin rewritten to the listener's own tunnel host so its checks still hold.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import dns from 'node:dns';
 import http from 'node:http';
 import net from 'node:net';
 import zlib from 'node:zlib';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -133,9 +134,10 @@ function decode(buf, enc) {
 /**
  * The measuring proxy. `upstream` = the phone listener's port on 127.0.0.1; `upstreamHost` =
  * the Host the listener expects (its own tunnel's hostname), or null to pass Host through.
- * Returns { port, eval(code, ms), close() }.
+ * `bareEdge` (SIM_BARE_EDGE=1): a way in that drops ETag and If-None-Match, as the owner's fixed
+ * address appears to (29 Dec). Returns { port, eval(code, ms), close() }.
  */
-export function startBridgeProxy({ upstream, upstreamHost = null }) {
+export function startBridgeProxy({ upstream, upstreamHost = null, bareEdge = process.env.SIM_BARE_EDGE === '1' }) {
   let queue = []; let seq = 0; let down = false;
   const hits = [];
   const waiters = new Map();
@@ -173,8 +175,10 @@ export function startBridgeProxy({ upstream, upstreamHost = null }) {
       return;
     }
     const headers = fixHeaders(req.headers);
+    if (bareEdge) delete headers['if-none-match'];
     const wantsHtml = /text\/html/.test(String(req.headers.accept || ''));
     const up = http.request({ host: '127.0.0.1', port: upstream, method: req.method, path: req.url, headers }, (ur) => {
+      if (bareEdge) delete ur.headers.etag;
       const type = String(ur.headers['content-type'] || '');
       // What really reached the Mac (a cache hit on the phone never shows up here).
       let bytes = 0; ur.on('data', (c) => { bytes += c.length; });
@@ -233,7 +237,7 @@ export function startQuickTunnel(bin, port, env) {
   const child = spawn(bin, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`], { stdio: ['ignore', 'pipe', 'pipe'], env });
   return new Promise((resolve, reject) => {
     let buf = ''; let done = false;
-    const t = setTimeout(() => { child.kill(); reject(new Error(`quick tunnel: not registered in 45 s: ${buf.slice(-300)}`)); }, 45_000);
+    const t = setTimeout(() => { child.kill(); reject(new Error(`quick tunnel: not registered in 45 s (its address was ${/trycloudflare\.com +\|/.test(buf) ? '' : 'never '}printed): ${buf.slice(-1500)}`)); }, 45_000);
     // Keep draining both pipes for the tunnel's whole life (a full pipe would stall cloudflared);
     // resolve once the URL is printed AND a connection to the edge is registered.
     const on = (c) => {
@@ -245,6 +249,39 @@ export function startQuickTunnel(bin, port, env) {
     child.stdout.on('data', on); child.stderr.on('data', on);
     child.on('exit', (c) => { clearTimeout(t); if (!done) reject(new Error(`quick tunnel exited ${c}: ${buf.slice(-300)}`)); });
   });
+}
+
+/** A fresh quick-tunnel name: wait before the first query (a public resolver that sees the name
+ *  before it exists caches the NXDOMAIN for a while), then ask several resolvers in turn. */
+async function publicDns(host) {
+  await sleep(10000);
+  const servers = ['1.1.1.1', '8.8.8.8', '1.0.0.1', '8.8.4.4', '9.9.9.9'];
+  let i = 0;
+  return until(() => new Promise((ok) => {
+    const r = new dns.Resolver({ timeout: 2000, tries: 1 });
+    r.setServers([servers[i++ % servers.length]]);
+    r.resolve4(host, (e, a) => ok(!e && a.length > 0));
+  }), 150000, 2500);
+}
+
+/** Our own tunnel to the measuring proxy on `port`, returned once the Simulator can load it. */
+export async function openOwnTunnel(bin, port, home) {
+  mkdirSync(home, { recursive: true });
+  const env = { ...process.env, HOME: home };
+  // A busy Mac or edge can miss the first one: once more, then it is a real failure.
+  const tunnel = await startQuickTunnel(bin, port, env).catch((e) => { console.log(`· ${e.message}\n· once more`); return startQuickTunnel(bin, port, env); });
+  console.log(`· own tunnel ${tunnel.url}`);
+  try {
+    const host = new URL(tunnel.url).hostname;
+    // Never ask this Mac's resolver before the name exists: macOS caches the NXDOMAIN and the
+    // Simulator (which shares it) would then fail. Public resolvers first, then the system one.
+    if (!(await publicDns(host))) throw new Error('the tunnel name never resolved on 1.1.1.1');
+    await sleep(3000);
+    if (!(await until(() => new Promise((r) => dns.lookup(host, (e) => r(!e))), 30000, 2000))) throw new Error(`this Mac cannot resolve ${tunnel.url} (cached NXDOMAIN?): sudo dscacheutil -flushcache, or run again`);
+    // The edge can answer 404 for a few seconds after the name resolves: wait for our proxy.
+    if (!(await until(async () => (await fetch(`${tunnel.url}/__sim/cmd`)).ok, 60000, 1500))) throw new Error(`${tunnel.url} never reached the proxy (edge 404)`);
+  } catch (e) { tunnel.child.kill(); throw e; }
+  return tunnel;
 }
 
 /** The Mac-mode tunnel's cloudflared (a child of the server): its binary and its target port. */

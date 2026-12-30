@@ -36,7 +36,7 @@ export class FakeSlack {
   /** The user who presses Allow. */
   installer = 'U0DENIZ';
   apps = new Map<string, FakeApp>();
-  users: Record<string, { name: string; team?: string }> = {};
+  users: Record<string, { name: string; team?: string; /** More of what Slack says about them (`is_restricted`, `is_bot`, …). */ is?: Record<string, unknown> }> = {};
   /** conversations.history per channel (any app reads the same channel). */
   history: Record<string, SlackMessageLike[]> = {};
   /** conversations.replies per `<channel>:<thread>`. */
@@ -69,7 +69,7 @@ export class FakeSlack {
   nextBotUsers = ['U0BOTA', 'U0BOTB', 'U0BOTC', 'U0BOTD'];
 
   private inWindow(m: SlackMessageLike, p: Record<string, string>): boolean {
-    return Number(m.ts) > Number(p.oldest) && (p.latest === undefined || Number(m.ts) <= Number(p.latest));
+    return Number(m.ts) > Number(p.oldest ?? 0) && (p.latest === undefined || Number(m.ts) <= Number(p.latest));
   }
 
   private page(p: Record<string, string>, all: SlackMessageLike[]): Record<string, unknown> {
@@ -96,12 +96,15 @@ export class FakeSlack {
   fileInfo: Record<string, Record<string, unknown>> = {};
   /** Bytes posted to an upload URL, by that URL. */
   uploaded: Record<string, number> = {};
+  /** The same uploads as their bytes, in order. */
+  uploadedFiles: { name: string; type: string; data: Buffer }[] = [];
 
   fetch: FetchLike = async (url, init) => {
     if (url.startsWith('https://files.slack.com/')) {
       if (init.method === 'POST') {
         const file = init.body instanceof FormData ? init.body.get('file') : null;
         this.uploaded[url] = file instanceof Blob ? file.size : 0;
+        if (file instanceof File) this.uploadedFiles.push({ name: file.name, type: file.type, data: Buffer.from(await file.arrayBuffer()) });
         this.calls.push({ method: 'upload', token: '', params: { url } });
         return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({}) };
       }
@@ -204,13 +207,13 @@ export class FakeSlack {
       }
       case 'users.info': {
         const u = this.users[p.user];
-        return u ? { ok: true, user: { name: u.name, team_id: u.team ?? this.team.id, profile: { display_name: u.name } } } : { ok: false, error: 'user_not_found' };
+        return u ? { ok: true, user: { name: u.name, team_id: u.team ?? this.team.id, profile: { display_name: u.name }, ...u.is } } : { ok: false, error: 'user_not_found' };
       }
       case 'users.conversations': {
         const a = this.appOfToken(token);
         return a ? { ok: true, channels: a.channels, response_metadata: { next_cursor: '' } } : { ok: false, error: 'invalid_auth' };
       }
-      case 'conversations.history': return this.page(p, (this.history[p.channel] ?? []).filter((m) => this.inWindow(m, p)));
+      case 'conversations.history': return this.page(p, (this.history[p.channel] ?? []).filter((m) => this.inWindow(m, p)).sort((x, y) => Number(y.ts) - Number(x.ts)));
       case 'conversations.replies': return this.page(p, (this.replies[`${p.channel}:${p.ts}`] ?? []).filter((m) => m.ts === p.ts || this.inWindow(m, p)));
       case 'reactions.add': return this.apps.size ? { ok: true } : { ok: false, error: 'invalid_auth' };
       case 'chat.postMessage': {

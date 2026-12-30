@@ -147,6 +147,7 @@ const UPGRADE_REJECT_TEXT: Record<number, string> = {
   401: 'Unauthorized',
   403: 'Forbidden',
   409: 'Conflict',
+  500: 'Internal Server Error',
   501: 'Not Implemented',
 };
 

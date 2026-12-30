@@ -55,21 +55,21 @@ conflicted map with a lossless union of both sides, then repairs any duplicates 
 corruption already caused. Do not resolve the markers by hand unless you know exactly
 which side owns each entry.
 
-## Brain sync stuck: `awaiting-agent` / `already-awaiting-agent`
+## Brain sync stuck: a lock, an old open merge, files that do not arrive
 
-**Symptom:** `brain sync` (or the sync inside `sleep done`) stops reporting a pending
-team merge awaiting resolution.
+**Look first:** `dreamcontext brain status` names the lock's holder and age, an old open merge, held
+files and a stalled auto sleep; `dreamcontext doctor` gives the command that fixes each.
 
-**Cause:** two people edited the same prose section of a knowledge/feature doc. The CLI
-auto-merges every deterministic file (JSON ledgers, task `.md`) and defers only the
-prose overlap to the agent.
+- **`locked`**: another sync is at work. A dead one's lock, or one over its time limit, is taken
+  over by the next `dreamcontext brain sync`; never delete the lock file by hand. Only a lock held
+  by an older version of the app asks for a restart of the app.
+- **`already-awaiting-agent` / `code-conflict`**: a version before 2026-12-23 left a merge open less
+  than 12 hours ago. Finish it with **`/dream-sync`**, or leave it: the next sync after 12 hours does.
+- **A file two people changed looks different on two Macs**: it is held until the next sleep joins
+  it (`dreamcontext brain held list`). Nothing is lost; never discard or stash it.
+- **A step that hangs** ends at its limit; `state/.brain-merge/sync-run.log` names the step and file.
 
-**Fix:** run the **`/dream-sync`** skill — it reads the base/ours/theirs snapshots under
-`state/.brain-merge/` and writes the real semantic merge — then `brain sync --continue`.
-Since 2026-11-25 the next sleep or daily background sync also finishes it by itself (a model
-merge, else git's line union; nothing dropped), once a merge you opened is 12 hours old. Still
-stuck after that: the note names a non-markdown file (JSON, script), code, app data or a scrub
-block, which only a person settles. Full model → [brain-sync.md](brain-sync.md).
+Full model → [brain-sync.md](brain-sync.md).
 
 ## Structure looks off / links broken — `dreamcontext doctor`
 

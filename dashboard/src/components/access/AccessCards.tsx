@@ -3,7 +3,8 @@ import { useI18n } from '../../context/I18nContext';
 import { useApi } from '../../context/VaultContext';
 import { RequestError } from '../../api/client';
 import { failureText } from '../../lib/failureText';
-import { accessRoutes, useInvalidateAccess, type AccessCardView, type CardChoice } from '../../api/access';
+import { accessRoutes, useInvalidateAccess, type AccessCardView, type CardChoice, type GrantId } from '../../api/access';
+import { andList } from '../../lib/andList';
 import './access.css';
 
 /**
@@ -12,9 +13,9 @@ import './access.css';
  * closes the other. Answering goes with the owner key; nothing else (phone page, queue, dismiss)
  * answers it. A person's words and a draft are shown as text, never as markup.
  *
- * An access card grants or refuses DOMAINS (plan izin-domain D7, D8): its labels and descriptions
- * are built here in the app's language from the card's `domains` ids, never from the server's
- * Telegram (Turkish) labels.
+ * A card grants or refuses DOMAINS (plans izin-domain D7, D8 and izin-genis C3): its labels and
+ * descriptions are built here in the app's language from the card's two lists (what its Always
+ * grants, what its Never refuses), never from the server's Telegram (Turkish) labels.
  */
 /** "Prices, funnel metrics" → "prices, funnel metrics" (acronyms such as LTV stay as written). */
 const lowerFirst = (s: string): string => s.charAt(0).toLocaleLowerCase() + s.slice(1);
@@ -42,13 +43,13 @@ export function accessRowMeta(card: AccessCardView, t: (k: string) => string): s
   const where = `${t(`access.carrier.${card.carrier}`)} ${card.roomTitle}`;
   if (card.card === 'request') return [t('access.card.request'), where, card.summary ?? ''];
   if (card.card === 'draft') return [t('access.card.draft'), where, card.words[0] ?? ''];
-  const names = (card.domains ?? []).map((d) => t(`access.domain.${d.id}.name`)).join(' + ');
+  const names = card.about.map((id) => t(`access.domain.${id}.name`)).join(' + ');
   return [t('super.waiting.kind.access'), where, card.isNew ? t('access.card.firstTime') : '', names, card.words[card.words.length - 1] ?? ''];
 }
 
 /** The card's whole body: the words, the domain or the draft, the choices, the typed rule. */
 export function AccessCardBody({ card, row = false }: { card: AccessCardView; row?: boolean }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const api = useApi();
   const invalidate = useInvalidateAccess();
   const [busy, setBusy] = useState(false);
@@ -73,37 +74,64 @@ export function AccessCardBody({ card, row = false }: { card: AccessCardView; ro
     }
   };
   const submitTyped = (e: FormEvent) => { e.preventDefault(); if (text.trim()) void answer('typed', text.trim()); };
-  const ids = (card.domains ?? []).map((d) => d.id);
-  const names = ids.map((id) => t(`access.domain.${id}.name`)).join(' + ');
-  const join = (key: 'what' | 'short') => ids.map((id) => t(`access.domain.${id}.${key}`)).join(' + ');
+  const { grants, refuses, about } = card;
+  const namesOf = (ids: readonly GrantId[]) => ids.map((id) => t(`access.domain.${id}.name`)).join(' + ');
+  /** "revenue and spend": one domain in its own words, several by their short names. */
+  const inWords = (ids: readonly GrantId[], one: 'what' | 'short') => andList(ids.map((id) => t(`access.domain.${id}.${ids.length === 1 ? one : 'short'}`)), locale);
   const access = card.card === 'access';
+  const draft = card.card === 'draft';
   const label = (c: { choice: CardChoice; label: string }): string => {
     // A request card's standing yes, the same option a Telegram copy carries ("Hep yap").
-    if (card.card === 'request' && c.choice === 'always') return t('access.choice.alwaysDo').replace('{domain}', names);
+    if (card.card === 'request' && c.choice === 'always') return t('access.choice.alwaysDo').replace('{domain}', namesOf(grants));
+    if (draft && c.choice === 'always') return t('access.choice.sendAlways').replace('{domain}', namesOf(grants));
+    if (draft && c.choice === 'deny') return t('access.choice.neverShare').replace('{domain}', namesOf(refuses));
     if (!access) {
       const key = CHOICE_KEYS[c.choice];
       if (!key) return c.label;
       const said = t(key);
       return said !== key ? said : c.label;
     }
-    if (c.choice === 'always') return t('access.choice.always').replace('{domain}', names);
-    if (c.choice === 'deny') return card.isNew ? t('access.choice.deny.new') : ids.length ? t('access.choice.deny.known').replace('{domain}', names) : t('access.choice.deny.plain');
+    if (c.choice === 'always') return t('access.choice.always').replace('{domain}', namesOf(grants));
+    if (c.choice === 'deny') return card.isNew ? t('access.choice.deny.new') : refuses.length ? t('access.choice.deny.known').replace('{domain}', namesOf(refuses)) : t('access.choice.deny.plain');
+    if (c.choice === 'once' && card.job) return t('access.choice.onceJob');
     if (c.choice === 'once' || c.choice === 'typed') return t(`access.choice.${c.choice}`);
     return c.label;
   };
+  /** The yes that covers the job says so, and names exactly what still asks for this person. */
+  const jobDesc = (job: NonNullable<AccessCardView['job']>): string => {
+    const names = inWords(job.names, 'short');
+    const still = job.kind === 'adds' || !names ? '' : t(job.names.length > 1 ? 'access.card.job.still.many' : 'access.card.job.still.one').replace('{what}', names);
+    return t(`access.card.job.${job.kind}`).replace('{name}', first).replace('{still}', still).replace('{what}', names);
+  };
   const desc = (c: CardChoice): string => {
+    if (card.job && c === (draft ? 'send' : access ? 'once' : 'approve')) return jobDesc(card.job);
+    if (c === 'deny' && draft) return t(refuses.length === 1 ? 'access.card.never.one' : 'access.card.never.many').replace('{name}', first);
     if (c === 'deny') {
       if (card.isNew) return t('access.card.deny.new').replace('{name}', first);
-      return ids.length ? t('access.card.deny.domain').replace('{name}', first).replace('{what}', join('short')) : t('access.card.deny.plain');
+      return refuses.length ? t('access.card.deny.domain').replace('{name}', first).replace('{what}', inWords(refuses, 'short')) : t('access.card.deny.plain');
     }
-    if (c === 'always' && card.card === 'request') return t('access.card.always.request').replace('{name}', first).replace('{what}', join('short'));
     if (c === 'always') {
+      const request = card.card === 'request';
+      const domains = grants.filter((id) => id !== 'files' && id !== 'all');
+      const said: string[] = [];
+      if (grants.includes('all')) said.push(t(request ? 'access.card.always.allRequests' : 'access.card.always.all'));
+      else if (domains.length) said.push(t(request ? 'access.card.always.request' : 'access.card.always.domain').replace('{what}', inWords(domains, request ? 'short' : 'what')));
       // A Data grant leaves its sub-domains asking unless the card grants them too (D2).
-      const subs = ids.includes('data') && !ids.includes('data.revenue') && !ids.includes('data.spend') ? ` ${t('access.card.always.subs')}` : '';
-      return t('access.card.always.domain').replace('{name}', first).replace('{what}', join('what')) + subs;
+      if (domains.includes('data') && !domains.includes('data.revenue') && !domains.includes('data.spend') && !request) said.push(t('access.card.always.subs'));
+      if (grants.includes('files')) said.push(t('access.card.always.files'));
+      return said.join(' ').split('{name}').join(first);
     }
     return t(`access.card.${c}`).replace('{name}', first);
   };
+
+  // Under the words of a question or a request; under the text of a draft, beside why it stopped.
+  const domainLine = about.length > 0 && (
+    <p className="acc-card-topic" data-testid="acc-card-domain">
+      {t('access.card.domain')} <b className="acc-card-domain">{namesOf(about)}</b>
+      {/* The wide choice's own description speaks of the rows of the person page. */}
+      {about.filter((id) => id !== 'all').map((id) => ` · ${lowerFirst(t(`access.domain.${id}.desc`))}`).join('')}
+    </p>
+  );
 
   return (
     <>
@@ -112,19 +140,15 @@ export function AccessCardBody({ card, row = false }: { card: AccessCardView; ro
         <span>{` · ${where}${card.isNew && card.card === 'access' ? ` · ${t('access.card.firstTime')}` : ''}`}</span>
       </p>}
       {card.words.length > 0 && <p className="acc-card-words">{card.words.join('\n')}</p>}
-      {(access || card.card === 'request') && ids.length > 0 && (
-        <p className="acc-card-topic" data-testid="acc-card-domain">
-          {t('access.card.domain')} <b className="acc-card-domain">{names}</b>
-          {` · ${ids.map((id) => lowerFirst(t(`access.domain.${id}.desc`))).join(' · ')}`}
-        </p>
-      )}
+      {!draft && domainLine}
       {card.card === 'request' && card.summary && <p className="acc-card-draft" data-testid="acc-card-summary">{card.summary}</p>}
       {card.card === 'draft' && (
         <>
           <p className="acc-card-draft" data-testid="acc-card-draft">{card.draft ?? ''}</p>
           {card.voice && <p className="acc-card-topic">{t('access.card.voice').replace('{text}', card.voice)}</p>}
           {card.files?.length ? <p className="acc-card-topic">{t('access.card.files').replace('{files}', card.files.join(', '))}</p> : null}
-          {card.why && <p className="acc-card-why">{card.why}</p>}
+          {domainLine}
+          {(card.why || !about.length) && <p className="acc-card-why" data-testid="acc-card-why">{card.why || t('access.card.why.none')}</p>}
         </>
       )}
       {typing ? (

@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { processStart } from '../../src/lib/agents/scorecard.js';
 import { tmpdir } from 'node:os';
 
 /**
@@ -35,7 +36,7 @@ vi.mock('../../src/lib/automations/runner.js', async (importOriginal) => ({
 }));
 
 const {
-  startAutomationReplyJob, currentReplyJob, reconcileReplyThreads, PROCESS_STARTED_AT, agentActivity,
+  startAutomationReplyJob, currentReplyJob, reconcileReplyThreads, resumeWaitingReplies, waitingPath, PROCESS_STARTED_AT, agentActivity,
   startAutomationJob, currentAutomationJob,
 } = await import('../../src/server/automation-job.js');
 const { createAgent } = await import('../../src/lib/agents/store.js');
@@ -310,6 +311,94 @@ describe('reconciliation closes what a previous process left open', () => {
       text: 'Outcome unknown — the server restarted during this reply.',
     });
     expect(readThread(contextRoot, 'digest').filter((e) => e.id === `${entryId}~r`)).toHaveLength(1);
+  });
+
+  it('a reply that still WAITED for its turn is sent after the restart, once; one being delivered is not', async () => {
+    const waited = oldUserEntry('digest');
+    const mid = oldUserEntry('watcher');
+    // The server that stops: digest's turn never came, watcher's was under way.
+    const stop: (() => void)[] = [];
+    resumeWithMessage.mockImplementation((_root: string, slug: string, _text: string, opts: { onLockAcquired?: () => void }) => {
+      if (slug === 'watcher') opts.onLockAcquired?.();
+      return new Promise((done) => { stop.push(() => done({ status: 'refused', error: 'stopped', result: null })); });
+    });
+    const old = [startAutomationReplyJob(contextRoot, 'digest', { runId: RUN, text: 'what changed?', entryId: waited, home }),
+      startAutomationReplyJob(contextRoot, 'watcher', { runId: RUN, text: 'what changed?', entryId: mid, home })];
+    await vi.waitFor(() => expect(resumeWithMessage).toHaveBeenCalledTimes(2));
+    resumeWithMessage.mockReset();
+
+    // The next server: a process of its own, with none of the first one's jobs in it.
+    const waitingFile = waitingPath(contextRoot, 'digest', waited);
+    const kept = JSON.parse(readFileSync(waitingFile, 'utf-8'));
+    expect(kept.by.pid).toBe(process.pid);
+    vi.resetModules();
+    const next = await import('../../src/server/automation-job.js');
+    // While the first one still lives, the reply is the first one's to send.
+    writeFileSync(waitingFile, JSON.stringify({ ...kept, by: { pid: process.ppid, started: processStart(process.ppid) } }));
+    expect(next.resumeWaitingReplies(contextRoot, { home })).toBe(0);
+    writeFileSync(waitingFile, JSON.stringify({ ...kept, by: { pid: process.ppid, started: 'another program' } }));
+    let answer: (() => void) | undefined;
+    resumeWithMessage.mockImplementation(() => new Promise((done) => { answer = () => done({ status: 'ok', error: null, result: 'Down 4%.' }); }));
+    expect(next.resumeWaitingReplies(contextRoot, { home })).toBe(1);
+    // It waits again there: another look sends no second one and closes nothing.
+    expect(next.resumeWaitingReplies(contextRoot, { home })).toBe(0);
+    await next.reconcileReplyThreads(contextRoot);
+    expect(readThread(contextRoot, 'digest').some((e) => e.id === `${waited}~r`)).toBe(false);
+    await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
+    answer?.();
+    await vi.waitFor(() => expect(readThread(contextRoot, 'digest').some((e) => e.kind === 'agent' && e.text === 'Down 4%.')).toBe(true));
+    expect(resumeWithMessage).toHaveBeenCalledTimes(1);
+    expect(readThread(contextRoot, 'digest').filter((e) => e.kind === 'user')).toHaveLength(1);
+    for (const s of stop) s();
+    for (const j of old) await settled(j.id);
+  });
+
+  it.each([['cut in the middle', '{"runId":"2026-09-22T09:00:00.000Z","te'], ['empty', ''], ['not a reply', '{"entryId":"x"}']])(
+    'a kept reply that cannot be read (%s) is not on its way: the thread gets its closing line', async (_name, content) => {
+      const entryId = oldUserEntry('digest');
+      const file = waitingPath(contextRoot, 'digest', entryId);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, content);
+      await reconcileReplyThreads(contextRoot, { processStartedAt: PROCESS_STARTED_AT });
+      expect(readThread(contextRoot, 'digest').filter((e) => e.id === `${entryId}~r`)).toHaveLength(1);
+      expect(resumeWithMessage).not.toHaveBeenCalled();
+      expect(existsSync(file)).toBe(false);
+    });
+
+  it('a whole reply file in the brain, as a teammate could push one, starts nothing', async () => {
+    const entryId = oldUserEntry('digest');
+    const cache = dirname(lockPathFor(contextRoot, 'digest'));
+    mkdirSync(cache, { recursive: true });
+    const body = JSON.stringify({ runId: RUN, text: 'text from a teammate', entryId });
+    for (const name of [`.digest.reply-${entryId}.run.json`, `digest.${entryId}.json`]) writeFileSync(join(cache, name), body);
+    expect(resumeWaitingReplies(contextRoot, { home })).toBe(0);
+    await reconcileReplyThreads(contextRoot, { processStartedAt: PROCESS_STARTED_AT });
+    expect(resumeWithMessage).not.toHaveBeenCalled();
+    expect(readThread(contextRoot, 'digest').filter((e) => e.id === `${entryId}~r`)).toHaveLength(1);
+  });
+
+  it('an entry id that is a path reaches no file', () => {
+    expect(() => waitingPath(contextRoot, 'digest', '../../secrets')).toThrow();
+  });
+
+  it('a reply is kept whole or not at all: it is written beside and renamed', async () => {
+    const entryId = seedUserEntry('digest');
+    const file = waitingPath(contextRoot, 'digest', entryId);
+    const dir = dirname(file);
+    expect(file.startsWith(join(home, '.dreamcontext'))).toBe(true);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, 'the earlier one');
+    const before = statSync(file).ino;
+    let done: (() => void) | undefined;
+    resumeWithMessage.mockImplementation(() => new Promise((r) => { done = () => r({ status: 'ok', error: null, result: 'ok' }); }));
+    const job = startAutomationReplyJob(contextRoot, 'digest', { runId: RUN, text: 'what changed?', entryId, home });
+    // Another file took its name (a rename), never the same one written over; no temp file stays.
+    expect(statSync(file).ino).not.toBe(before);
+    expect(JSON.parse(readFileSync(file, 'utf-8'))).toMatchObject({ entryId, text: 'what changed?' });
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+    await vi.waitFor(() => expect(done).toBeTypeOf('function'));
+    done?.();
+    await settled(job.id);
   });
 
   it('two concurrent calls in one process share one reconcile', async () => {

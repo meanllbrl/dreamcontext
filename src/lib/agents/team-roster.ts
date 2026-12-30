@@ -16,6 +16,7 @@ import { buildCorpusCached } from '../recall-corpus-cache.js';
 import { readVaultHeadSafe } from '../vault-read.js';
 import { SUPER_EVENT_PREFIXES, aboutHeads } from '../super/types.js';
 import { isCardFeedbackText } from '../chat-view-spec.js';
+import { APP_BLOCK_TAGS } from '../owner-turn-text.js';
 
 /**
  * THE PROJECT'S AI TEAM, AS THE SUPER AGENT AND THE CHATS SEE IT (task super-agent-isi-bolerken-
@@ -101,11 +102,12 @@ export function watchedInsights(prompt: string, slugs: readonly string[]): strin
 /**
  * The AI Team as the Super Agent can use it: every agent (`listAgentTargets`, the roster's source
  * and order) but the missing and the foreign-owned, ready first, then needs-approval, then off.
- * One unreadable member costs its line, never the list.
+ * One unreadable member costs its line, never the list; `onUnread` hears of it (a caller that keeps
+ * the list must not keep one with a line missing).
  */
-export function collectTeam(contextRoot: string, home?: string): TeamMember[] {
+export function collectTeam(contextRoot: string, home?: string, onUnread?: () => void): TeamMember[] {
   let targets: AutomationManifest[] = [];
-  try { targets = listAgentTargets(contextRoot, home); } catch { targets = []; }
+  try { targets = listAgentTargets(contextRoot, home); } catch { targets = []; onUnread?.(); }
   const slugs = insightSlugs(contextRoot);
   const out: TeamMember[] = [];
   for (const m of targets) {
@@ -117,7 +119,7 @@ export function collectTeam(contextRoot: string, home?: string): TeamMember[] {
       if (call.manifest && foreignOwner(call.manifest)) continue;
       const own = identityOnly(m);
       out.push({ slug: m.slug, title: nameOf(m), role: summaryOf(own), state: call.state, watches: watchedInsights(own.prompt, slugs) });
-    } catch { /* one unreadable member costs its line */ }
+    } catch { onUnread?.(); /* one unreadable member costs its line */ }
   }
   return out
     .map((member, i) => ({ member, i }))
@@ -152,6 +154,8 @@ const TEAM_RULES = [
   '  only; `--light` for a one-source read you cannot reach yourself (read-only tools, cheap model). Never a plain child for',
   '  a member\'s job. Its result comes back as an event (`team=<job> event=done`, with its Answer); `dreamcontext super read',
   '  <team-id>` gives it whole; relay it when the owner waits on it. A follow-up is another `super team ask` to that member.',
+  '- the job is a plan from a member\'s post in Threads: add `--post <ref>`. `postJobs` in `super state` is what he already',
+  '  told members to do under their posts: never delegate that again; the same work joins it with `--post <ref>`.',
   '- needs approval: still `super team ask` it (the owner gets the approval question); tell him in one line; a plain child',
   '  only if he says so.',
   '- off: tell him once, then the plain way.',
@@ -369,9 +373,19 @@ export const HANDOFF_TURN_PREFIX = 'Handoff: ';
  *  `REASK_TEXT`, `FIRST_PROMPT_LEAD`; a drift test pins it). Mirrored here so the prompt hook does
  *  not load the outbox's window and chat modules. */
 export const RELAUNCH_PREFIX = '[dreamcontext] The app was restarted';
+/** The opening of every note the server writes into a running session on its own (chat-registry's
+ *  refused-call turn, heredoc-write.ts, inbox.ts `ALLOW_TURN_HEAD` / `REWRITE_TURN_HEAD`,
+ *  review-gate.ts `REVIEW_RERUN_TEXT`; usage-readers.ts `SERVER_TURNS`; a drift test pins them).
+ *  Fixed server text with none of his words: searching on it ran a judged recall on the same
+ *  instructions every time (14 days: 24 turns, p50 13 s, 6 delivered; an Allow's turn hit the
+ *  hook's 120 s cutoff 4 times while the child waited to run what he had just allowed). */
+export const SERVER_NOTE_PREFIX = '[dreamcontext server] ';
 /** The line put before a lost first job after a relaunch (outbox.ts `FIRST_PROMPT_LEAD`): the job
  *  that follows it is the turn's text. */
 export const RELAUNCH_FIRST_LEAD = '[dreamcontext] The app was restarted just after this job was given to you, before it reached you, so nothing of it has run yet. Here it is now:\n\n';
+/** The line the server puts ahead of new work for a full session (super/send-rotation.ts `newWorkLead`,
+ *  MIRRORED, drift test in prompt-hook-diet.test.ts): the work after it is the turn's text. */
+const FULL_SESSION_LEAD_RE = /^\[dreamcontext\] This session is at ~\d+k context tokens\.[^\n]*? A short answer: just answer\.\s*/;
 /** A card answer's head (super/answer.ts `superAnswerText`, `superUnclearText`, `superAlreadyText`). */
 const CARD_ANSWER_HEAD_RE = /^\[super answer\] item=[A-Za-z0-9_-]{1,64}( unclear| already)?(?=\s|$)/;
 /** One `"<question>"="<pick>"` pair of a card answer, with the note he typed after it. */
@@ -429,12 +443,14 @@ export function cardAnswer(prompt: string): CardAnswer | null {
 
 /** The owner's part of a prompt (before the first server-written block), or null for a server-written turn. */
 function ownerPart(prompt: string): string | null {
+  prompt = prompt.replace(FULL_SESSION_LEAD_RE, '');
   if (SUPER_EVENT_PREFIXES.some((p) => prompt.startsWith(p)) || prompt.startsWith(HANDOFF_TURN_PREFIX)) return null;
   // A relaunch's continue or re-ask turn is the server's fixed text, the same on every restart:
   // searching on it ran a judged recall p50 ~18 s on each resumed child and picked on the wording.
   // A lost first job keeps its job text, without the lead.
   if (prompt.startsWith(RELAUNCH_FIRST_LEAD)) prompt = prompt.slice(RELAUNCH_FIRST_LEAD.length);
   else if (prompt.startsWith(RELAUNCH_PREFIX)) return null;
+  if (prompt.startsWith(SERVER_NOTE_PREFIX)) return null;
   // The server's hidden card-feedback turn (a skipped card, the owner-text gate's "say it again in his
   // language") holds none of his words. Its inner `<owner-text-gate>` line used to be cut as a server
   // block, leaving the bare `<dreamcontext-card-feedback>` tag as the recall query: a full judged
@@ -476,7 +492,7 @@ export function promptAbout(prompt: string): string | null {
   const part = ownerPart(prompt);
   if (part === null) return null;
   // A header inside a block a machine wrote (a task notification's result) is not one he pointed at.
-  const text = part.replace(MACHINE_BLOCK_RE, '');
+  const text = withoutMachineBlocks(part, '');
   const subjects: string[] = [];
   const heads = aboutHeads(text);
   heads.forEach((h, i) => {
@@ -553,6 +569,11 @@ const SERVER_LINE_RE = /If you start a dev server, pin its url \(a `dream-view` 
  * p50 5 s, p90 35 s, and some hit the hook's 120 s cutoff with nothing delivered.
  */
 const MACHINE_BLOCK_RE = /\[SYSTEM NOTIFICATION - NOT USER INPUT\][^\n]*(?:\n(?!\s*\n)(?!<task-notification>)[^\n]*)*|<task-notification>[\s\S]*?(?:<\/task-notification>|$)|<voice-take\b[^>\n]{0,300}>|<system-reminder>[\s\S]*?(?:<\/system-reminder>|$)|(?:Another Claude session sent a message:\s*)?<agent-message\b[\s\S]*?(?:<\/agent-message>|$)|That "other Claude session" is an agent[^\n]*|<dreamcontext-owner-rules>[\s\S]*?(?:<\/dreamcontext-owner-rules>|$)/g;
+/** A closed block of the app's own (the browser note, a mode note, …), wherever it stands in the message. Its body
+ *  never crosses another opening of the same tag: a tag he only names ahead of the real block keeps his words. */
+const APP_BLOCK_RE = new RegExp(`<(${APP_BLOCK_TAGS})(?:\\s[^<>]{0,300})?>(?:(?!<\\1[\\s>])[\\s\\S])*?<\\/\\1>`, 'g');
+/** Text minus every block a machine wrote. */
+const withoutMachineBlocks = (text: string, by: string): string => text.replace(APP_BLOCK_RE, by).replace(MACHINE_BLOCK_RE, by);
 /**
  * The labels Telegram's inbound text gives the message he replied to or quoted (telegram/inbound.ts
  * `inboundTurnText`, MIRRORED there, drift test in prompt-hook-diet.test.ts). That text is the
@@ -581,7 +602,7 @@ const ABS_PATH_RE = /(^|[\s(`'"[])~?\/(?:[^\s/`'")\]]+\/)*[^\s`'")\]]*/g;
 export function promptOwnerText(prompt: string): string | null {
   const words = ownerWords(prompt);
   if (words === null) return null;
-  const text = words.replace(MACHINE_BLOCK_RE, ' ').replace(SERVER_LINE_RE, '').replace(PAGE_HEADER_RE, ' ').replace(TELEGRAM_QUOTED_RE, '$1').trim();
+  const text = withoutMachineBlocks(words, ' ').replace(SERVER_LINE_RE, '').replace(PAGE_HEADER_RE, ' ').replace(TELEGRAM_QUOTED_RE, '$1').trim();
   return text.length > 0 ? text : null;
 }
 

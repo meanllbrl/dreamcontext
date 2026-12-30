@@ -31,7 +31,8 @@ import { SAFE_TO_GITIGNORE } from '../../lib/secret-files.js';
 import { listVaults } from '../../lib/vaults.js';
 
 /**
- * The KIND of an in-progress merge, so the dashboard renders the right banner:
+ * The KIND of an in-progress merge, so the dashboard renders the right banner (`agent` and `code`:
+ * only a merge a version before 2026-12-23 left open; no sync opens one in the folder any more):
  *  - `agent` — a dreamcontext team-merge deferred to /dream-sync (prose overlap).
  *  - `code`  — a full-repo code conflict for the human's editor (never an agent job).
  *  - `user`  — the user's OWN `git merge`/`rebase` (nothing for us to resolve).
@@ -163,7 +164,7 @@ interface SyncPayload {
   healedStaleProjectToken?: boolean;
   /** The boards travelled beside a team merge that waits (the board's Sync button reads it). */
   boards?: { sent: number; received: number; waiting: number; note?: string; error?: string; stopped?: 'secret' | 'no-session' | 'no-git' | 'too-large'; trashed?: number };
-  /** Brain files a waiting team merge left for sleep (/dream-sync). */
+  /** Brain files a waiting team merge of an older version left. */
   awaitingSleep?: number;
 }
 
@@ -688,8 +689,11 @@ export async function handleBrainTeamFetch(
   }
 }
 
-/** Ceiling for the whole cross-vault fetch; each vault's own network op is already capped. */
-const TEAM_FETCH_CHILD_TIMEOUT_MS = 5 * 60 * 1000;
+/** The answer comes after this at the latest. The child goes on: killed, it would leave a sync cut
+ *  in the middle, and it ends itself at its own limits. */
+const TEAM_FETCH_ANSWER_MS = 5 * 60 * 1000;
+/** The fetch at work, per vault asked for: a second one joins it. */
+const teamFetches = new Map<string, Promise<TeamFetchVaultResult[]>>();
 
 /**
  * Run the team fetch OFF the server's event loop. The git wrapper is synchronous
@@ -702,18 +706,32 @@ const TEAM_FETCH_CHILD_TIMEOUT_MS = 5 * 60 * 1000;
 export function teamFetchOffLoop(vault?: string): Promise<TeamFetchVaultResult[]> {
   const cliEntry = process.env.DREAMCONTEXT_CLI || process.argv[1];
   if (!cliEntry || process.env.DREAMCONTEXT_TEAM_FETCH_INPROC === '1') return runTeamFetch({ vault });
+  const key = vault ?? '';
+  let running = teamFetches.get(key);
+  if (!running) {
+    running = teamFetchChild(cliEntry, vault).finally(() => { teamFetches.delete(key); });
+    teamFetches.set(key, running);
+    running.catch(() => { /* answered below, or nobody waits any more */ });
+  }
+  const work = running;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('The team fetch is still running; its updates arrive when it ends.')), TEAM_FETCH_ANSWER_MS);
+    timer.unref();
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
+function teamFetchChild(cliEntry: string, vault?: string): Promise<TeamFetchVaultResult[]> {
   return new Promise((resolve, reject) => {
     const args = [cliEntry, 'brain', 'team-fetch', '--json'];
     if (vault) args.push('--vault', vault);
     let out = '';
     let errOut = '';
     const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'], env: process.env });
-    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } }, TEAM_FETCH_CHILD_TIMEOUT_MS);
     child.stdout.on('data', (c: Buffer) => { out += c.toString('utf-8'); });
     child.stderr.on('data', (c: Buffer) => { errOut += c.toString('utf-8'); });
-    child.on('error', (e) => { clearTimeout(timer); reject(e); });
+    child.on('error', (e) => { reject(e); });
     child.on('close', (code) => {
-      clearTimeout(timer);
       // The verb prints exactly one JSON line; anything else on stdout is noise from
       // a hook or a warning — take the last line that parses.
       const lines = out.split('\n').map((l) => l.trim()).filter(Boolean).reverse();

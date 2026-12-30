@@ -1,8 +1,9 @@
-import { accessSync, chmodSync, constants, existsSync, unlinkSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, constants, existsSync, lstatSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { RUN_LIMIT_MS } from './sync-run.js';
 
 /**
  * Credential supply for every networked git call (decision F, resolves S1).
@@ -62,6 +63,31 @@ export function withNodeDirOnPath(currentPath: string | undefined): string {
   return base ? `${nodeDir}${delimiter}${base}` : nodeDir;
 }
 
+const KEY_FILE = 'dreamcontext-askpass-';
+
+/**
+ * Take away the key files of syncs that were killed before their `finally` ran: the one that wrote it
+ * is gone, or it is older than any sync may run. Never opens one, never throws.
+ */
+export function sweepKeyFiles(dir: string = tmpdir(), now = Date.now()): void {
+  let names: string[] = [];
+  try { names = readdirSync(dir).filter((n) => n.startsWith(KEY_FILE)); } catch { return; }
+  for (const n of names) {
+    try {
+      const path = join(dir, n);
+      const st = lstatSync(path);
+      if (!st.isFile() || (process.getuid && st.uid !== process.getuid())) continue;
+      // `<pid>-p-<uuid>`; an older version wrote no pid, so only its age tells.
+      const pid = /^(\d+)-p-/.exec(n.slice(KEY_FILE.length))?.[1];
+      if ((pid && !isRunning(Number(pid))) || now - st.mtimeMs > 2 * RUN_LIMIT_MS) unlinkSync(path);
+    } catch { /* gone meanwhile, or the next sync */ }
+  }
+}
+
+function isRunning(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code !== 'ESRCH'; }
+}
+
 /**
  * Run `fn` with a child-process env that supplies `token` to git via the
  * askpass contract. The token itself never appears in env or argv — only the
@@ -71,7 +97,8 @@ export async function withGitCredentials<T>(
   token: string,
   fn: (env: NodeJS.ProcessEnv) => Promise<T> | T,
 ): Promise<T> {
-  const tmpPath = join(tmpdir(), `dreamcontext-askpass-${randomUUID()}`);
+  sweepKeyFiles();
+  const tmpPath = join(tmpdir(), `${KEY_FILE}${process.pid}-p-${randomUUID()}`);
   // Created 0600 ATOMICALLY at write (mode-on-create) — never write-then-chmod,
   // which leaves a world-readable window. Belt-and-suspenders chmod follows,
   // mirroring secrets.ts:86-88 (mode-on-create doesn't apply on every filesystem).

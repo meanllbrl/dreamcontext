@@ -39,7 +39,7 @@ describe('an unsent Studio comment', () => {
   });
   it('a written comment never blocks the Esc chain of the stage', () => {
     const src = readFileSync('dashboard/src/pages/design/ScreenStage.tsx', 'utf8');
-    expect(src).toContain('if (spot.dismiss()) return;');
+    expect(src).toContain('if (spot.dismiss()) return true;');
     expect(src).toContain('else if (commenting) setCommenting(false);');
   });
   it('the send button is hidden with no open comment', () => {

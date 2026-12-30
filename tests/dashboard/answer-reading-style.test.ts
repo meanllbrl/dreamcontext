@@ -90,7 +90,7 @@ describe('one reading style, one place', () => {
     expect(src('components/sleepy/chat/TranscriptItem.tsx')).toContain('<AnswerBody className="chat-msg-assistant-body"');
     expect(src('components/threads/ThreadMessage.tsx')).toContain('<AnswerBody reading');
     expect(src('components/threads/PhoneThreadsChat.tsx')).toContain('<ThreadPostMessage');
-    expect(src('components/aiteam/TeamConversation.tsx')).toContain('<AgentProse text={item.text} blocks reading />');
+    expect(src('components/aiteam/TeamConversation.tsx')).toContain('<AgentProse text={item.text} blocks reading ');
     expect(src('pages/AiTeamPage.css')).not.toMatch(/\.markdown-body/);
     // The one exception is the tablet window's two-line preview, small on purpose.
     const rules = src('components/threads/threads.css').split('\n').filter((l) => /\.markdown-body|--answer-/.test(l));

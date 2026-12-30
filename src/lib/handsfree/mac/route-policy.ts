@@ -113,6 +113,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'DELETE /api/handsfree/mac/tunnel/fixed': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/uninstall': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/notify': deny('laptop-only: `dreamcontext notify --owner` on this Mac pushes an agent\'s notice to the phones; a phone never sends one'),
+  'POST /api/handsfree/mac/thread-post': deny('laptop-only: a routine on this Mac says its Priority post is written; a phone never sends one'),
   'POST /api/admin/shutdown': deny(SERVER_ADMIN),
   // Live links: opening a public link is the owner's own click on the laptop; the list, the
   // reveal and the close stay there too (shares are this Mac's, never the phone's).
@@ -335,6 +336,9 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/assistant/app-do': deny(ASSISTANT),
   'POST /api/assistant/app-shot': deny(ASSISTANT),
   'POST /api/window/:verb': deny(WINDOW),
+  'GET /api/window/hello': deny(WINDOW),
+  'GET /api/agent/earlier-copy': deny(WINDOW),
+  'POST /api/agent/earlier-copy/close': deny(WINDOW),
   'POST /api/super/v/:verb': deny(SUPER),
   'GET /api/super/state': deny(SUPER),
   'POST /api/super/enable': deny(SUPER),
@@ -778,6 +782,8 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/design/cover/:slug/:card': allow(READ),
   'GET /api/design/specimen/:master': allow(READ),
   'GET /api/design/themes': allow(READ),
+  'GET /api/design/changes/:flow': allow(READ),
+  'POST /api/design/seen': allow(PROJECT_WRITE),
   'POST /api/design/system': allow(PROJECT_WRITE),
   'POST /api/design/flows': allow(PROJECT_WRITE),
   // Studio (plan studio-video decision 18): the phone browses, watches and comments; render,

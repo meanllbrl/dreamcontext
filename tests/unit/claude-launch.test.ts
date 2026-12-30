@@ -215,7 +215,7 @@ const CHAT_PARTS = {
 type Argvs = Partial<Record<SpawnGuard, (() => string[])[]>>;
 /** One row per registry key; each kind the entry declares has at least one real argv. */
 const CASES: Record<string, Argvs> = {
-  'src/server/routes/agent-chat.ts#startChatSession': { flag: [() => chatChildArgs(CHAT_PARTS), () => chatChildArgs({ ...CHAT_PARTS, permissionArgs: SCOPE() })] },
+  'src/server/routes/agent-chat.ts#openChatSession': { flag: [() => chatChildArgs(CHAT_PARTS), () => chatChildArgs({ ...CHAT_PARTS, permissionArgs: SCOPE() })] },
   'src/server/routes/agent-terminal.ts#agentExecCommand': { flag: [() => ' --model opus --effort high'.trim().split(/\s+/)] },
   'src/server/routes/agent-terminal.ts#openTerminalLine': { flag: [() => ['--model', 'opus']] },
   'src/lib/whiteboards/quick-edit-jobs.ts#run': {
@@ -238,7 +238,7 @@ const CASES: Record<string, Argvs> = {
       () => builderArgv('P', { kind: 'resume', sessionId: 'b1' }, { model: 'opus', effort: 'medium' }),
     ],
   },
-  'src/server/access/judge-run.ts#runJudge': { flag: [() => judgeArgs({ system: 'S', user: 'U', schema: {} })] },
+  'src/server/access/judge-run.ts#runOnce': { flag: [() => judgeArgs({ system: 'S', user: 'U', schema: {} })] },
   'src/server/rooms/runner.ts#spawn': {
     flag: [() => roomAgentArgs({ system: 'S', user: 'U', brainReal: join(home, 'brain'), resume: null, home }), () => roomAgentArgs({ system: 'S', user: 'U', brainReal: join(home, 'brain'), resume: 'r1', home })],
   },

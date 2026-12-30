@@ -283,7 +283,7 @@ export function buildRoutineForward(input: ForwardInput): (() => Promise<void>) 
       const abs = resolve(input.contextRoot, rel);
       if (!resolvesInsideBrain(input.contextRoot, abs)) { messages.push(escapeHtml(refusalLine(name, 'outside_root', lang))); continue; }
       const r = readOutbound(abs, { roots: [projectRoot], projectRoot, maxBytes: TG_UPLOAD_MAX_BYTES });
-      if (!r.ok) { messages.push(escapeHtml(refusalLine(name, r.reason, lang))); continue; }
+      if (!r.ok) { messages.push(escapeHtml(refusalLine(name, r.reason, lang, r.entry))); continue; }
       if (TEXT_DOC.test(name) && wouldRedact(r.file.data.toString('utf-8'))) { messages.push(escapeHtml(onMacLine(name, F.secretInside, lang))); continue; }
       files.push(r.file);
     }

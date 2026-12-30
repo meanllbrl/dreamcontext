@@ -86,6 +86,20 @@ describe('buildRoutinePosts', () => {
     expect(sentTo(OWNER)).toEqual([]);
   });
 
+  it('a long result goes as a short form that ends at a whole word and says so; a drawing goes as words', async () => {
+    const drawing = '```dream-html\n<div><b>Huni *2*</b><p>Adım [bir]</p></div>\n```';
+    await buildRoutinePosts(input({ summary: `Yol C:\\_is.\n\n${drawing}` }))!();
+    expect(sentTo(GROUP)[0]).toBe('<b>Günlük özet</b>\nYol C:\\_is.\n\nDrawing: Huni *2* Adım [bir]');
+
+    await buildRoutinePosts(input({ summary: `${drawing}\n\n${'şeftali ağacı '.repeat(600)}` }))!();
+    const long = sentTo(GROUP)[1];
+    expect(long.length).toBeLessThan(4096);
+    expect(long).toMatch(/(şeftali|ağacı)…\n\n\(Kısaltıldı, tamamı dreamcontext'te\.\)$/);
+    expect(long).not.toMatch(/dream-html|&lt;div/);
+    // Slack takes a long text in parts; its last one says it too.
+    expect(slack.posts().at(-1)!.text).toMatch(/\(Kısaltıldı, tamamı dreamcontext'te\.\)$/);
+  });
+
   it('a member routine posts through its member\'s own bot and its own Slack app', async () => {
     mkdirSync(join(root, 'agents'), { recursive: true });
     writeFileSync(join(root, 'agents', 'ege.md'), '---\nname: Ege\ntitle: Ege\n---\n');

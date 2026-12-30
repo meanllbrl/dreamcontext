@@ -17,6 +17,7 @@ import { GLYPH_IMAGE } from '../chat/composerRefs';
 import { useSuperStage } from './superJobsStore';
 import { CardFullscreenView } from './CardFullscreenView';
 import { fullscreenOf, type CardFullscreen } from './SuperContainer';
+import { boardCardFields } from '../../../lib/designShown';
 import { presentName } from './presentTabs';
 
 /**
@@ -170,7 +171,7 @@ export function TurnCardTiles({ turn, superSid, onOpenFile }: {
               lead={GLYPH_IMAGE}
               rest={asPresentation
                 ? ` ${name} · ${t('super.present.pictures').replace('{n}', String(count))} · ${t('super.present.open')}`
-                : ` ${name}${count > 1 ? ` · ${count}` : ''}`}
+                : ` ${name}${count > 1 ? ` · ${count}` : boardWord(first, t)}`}
               state={click ? 'ready' : 'gone'}
               title={`${name}. ${hint}`}
               onOpen={click ?? undefined}
@@ -229,7 +230,7 @@ export function phoneShowsOf(tiles: readonly TurnTile[], gone: ReadonlySet<strin
       if (gone.has(c.id)) continue;
       // The Stage tab's own rule (phoneOpenOf): a web address stays a chip, whose tap opens the page
       // in the phone's browser, as the Stage row does; a Mac-only card stays a chip that says so.
-      const opens = phoneOpenOf(c.kind, c.ref, cardName(c));
+      const opens = phoneOpenOf(c.kind, c.ref, cardName(c), c.design);
       const card = opens && 'card' in opens ? opens.card : null;
       if (!card) continue;
       // Shown already (the same file twice): still drawn, never left behind as a chip.
@@ -249,5 +250,12 @@ function thumbOfCards(cards: readonly KnownCard[], vault: string | null): string
 
 /** A card the turn knows, in the shape the stage's full-screen view reads (kind, ref, title). */
 function asContainer(card: KnownCard): Container {
-  return { id: card.id, kind: card.kind as Container['kind'], ref: card.ref, shape: 'square', place: 'float', ...(card.title ? { title: card.title } : {}) } as Container;
+  return { id: card.id, kind: card.kind as Container['kind'], ref: card.ref, shape: 'square', place: 'float', ...(card.title ? { title: card.title } : {}), ...boardCardFields(card) } as Container;
+}
+
+/** What a board's tile opens at: how many screens of a design, or the part that changed. */
+function boardWord(card: KnownCard, t: (k: string) => string): string {
+  const n = card.design?.screens.length ?? 0;
+  if (n) return ` · ${n === 1 ? t('studio.oneScreen') : t('studio.nScreens').replace('{n}', String(n))}`;
+  return card.focus?.changed ? ` · ${t('studio.changedPart')}` : '';
 }

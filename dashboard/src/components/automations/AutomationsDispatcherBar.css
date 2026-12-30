@@ -213,3 +213,6 @@
   background: var(--color-success);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-success) 22%, transparent);
 }
+
+.auto-dispatch-pill--warn { border-color: color-mix(in srgb, var(--color-warning) 40%, var(--color-border)); }
+.auto-dispatch-pill--warn .auto-dispatch-dot { background: var(--color-warning); }

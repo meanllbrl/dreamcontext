@@ -639,3 +639,18 @@ describe('Later and the order of Waiting on you (bekleyen-sonra C6, D1, D3, D4, 
     expect(G.laterOptions(mon).find((x) => x.id === 'week')?.until).toBe(new Date(2026, 11, 7, 9, 0).getTime());
   });
 });
+
+describe('one number for what waits on him (Mac button and pill, phone button and tab)', () => {
+  it('is the length of Waiting on you, with the rows that stand beside the record, less what he put off', () => {
+    const state = { queue: [], pad: [{ id: 'n1', section: 'waiting', text: 'Pick one', at: NOW }], owed: [], later: [{ key: 'agent:turing', until: NOW + 1000 }] } as never;
+    const rows = {
+      approvals: [{ key: 'agent:turing', kind: 'agent', slug: 'turing', title: 'Turing' }] as never,
+      taskRows: [{ id: 't1', kind: 'task-review', ref: 'a', agent: null, title: 'Review', actions: [], createdAt: new Date(NOW).toISOString() }] as never,
+      syncRows: [{ id: 's1', kind: 'brain-sync-paused', ref: 'kept-out', agent: null, title: 'Not shared', actions: [], createdAt: new Date(NOW).toISOString() }] as never,
+    };
+    const list = G.todayGroups({ notepad: superNotepad(state, look, NOW), unanswered: superUnanswered(state, NOW), pad: (state as { pad: never[] }).pad, now: NOW, later: new Map([['agent:turing', NOW + 1000]]), ...rows });
+    expect(keys(list.waiting).sort()).toEqual(['n:n1', 's1', 't1']);
+    expect(G.waitingOnYou(state, look, rows, NOW)).toBe(3);
+    expect(G.waitingOnYou(state, look, {}, NOW)).toBe(1);
+  });
+});

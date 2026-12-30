@@ -189,11 +189,22 @@ export function pushUrl(vault: string, conversationId: string | null): string {
   }
 }
 
+/** Where a Threads notice lands: that post, by the address a widget's tap uses too. */
+export function threadUrl(vault: string, ref: string): string {
+  return `${pushUrl(vault, null)}#threads/post/${encodeURIComponent(ref)}`;
+}
+
+/** A thread as the "is it on his screen" question names it. */
+const THREAD_SESSION = '\u0000thread:';
+export const threadSession = (ref: string): string => THREAD_SESSION + ref;
+/** The post a {@link threadSession} id names, or null for a chat's id. */
+export const threadOfSession = (id: string): string | null => (id.startsWith(THREAD_SESSION) ? id.slice(THREAD_SESSION.length) : null);
+
 /** The words of a notice in the owner's language (the notch speaks his language too). Unknown =
  *  English, as before. */
 const WORDS = {
-  English: { permission: 'Permission needed', wantsTool: (t: string) => `Claude wants to use ${t}`, asking: 'Claude is asking', question: 'Claude has a question for you.', finished: 'Turn finished', answered: 'Answered', onPhone: 'allow or deny it on your phone', several: (n: number) => `${n} things are waiting for you` },
-  Turkish: { permission: 'İzin gerekiyor', wantsTool: (t: string) => `Claude ${t} kullanmak istiyor`, asking: 'Claude soruyor', question: 'Claude sana bir şey soruyor.', finished: 'İşini bitirdi', answered: 'Cevap verdi', onPhone: 'telefondan izin ver ya da reddet', several: (n: number) => `${n} bildirim seni bekliyor` },
+  English: { permission: 'Permission needed', wantsTool: (t: string) => `Claude wants to use ${t}`, asking: 'Claude is asking', question: 'Claude has a question for you.', finished: 'Turn finished', answered: 'Answered', onPhone: 'allow or deny it on your phone', several: (n: number) => `${n} things are waiting for you`, needsYou: 'Needs you in Threads', answeredThere: 'Answered you in Threads' },
+  Turkish: { permission: 'İzin gerekiyor', wantsTool: (t: string) => `Claude ${t} kullanmak istiyor`, asking: 'Claude soruyor', question: 'Claude sana bir şey soruyor.', finished: 'İşini bitirdi', answered: 'Cevap verdi', onPhone: 'telefondan izin ver ya da reddet', several: (n: number) => `${n} bildirim seni bekliyor`, needsYou: 'Threads\'te seni bekliyor', answeredThere: 'Threads\'te sana cevap verdi' },
 } as const;
 export type NoticeLanguage = keyof typeof WORDS;
 
@@ -393,14 +404,28 @@ export class PushNotifier {
 
   /**
    * A Priority post in Threads (plan threads C8), written through this Mac's server: one push that
-   * names the author and says "Priority", never the post's title or body. Only an exposed project's
+   * names the author and says it waits for him, never the post's title or body. A tap opens the post. Only an exposed project's
    * post pushes; the same device filter as every push. `key` is the post's own ref when known,
    * `seen` whether he opened the post.
    */
   pushThreadPriority(p: { vault: string; author: string; who?: 'super' | 'member'; member?: string; key?: string; seen?: () => boolean }): { targeted: number; done: Promise<number> } {
     if (!this.reaches(p.vault)) return { targeted: 0, done: Promise.resolve(0) };
     const key = `thread:${p.key ?? `${p.vault}:${p.author}:${this.now()}`}`;
-    return this.deliver({ key, sessionId: THREAD_PRIORITY_SESSION, ...(p.seen ? { seen: p.seen } : {}) }, { kind: 'thread', vault: p.vault, conversationId: null, title: clip(p.author || 'Threads', 80), body: 'Priority', ...(p.who ? { who: p.who } : {}) }, p.member);
+    return this.deliver({ key, sessionId: THREAD_PRIORITY_SESSION, ...(p.seen ? { seen: p.seen } : {}) }, { kind: 'thread', vault: p.vault, conversationId: null, title: clip(p.author || 'Threads', 80), body: this.words(p.vault).needsYou, ...(p.key ? { url: threadUrl(p.vault, p.key) } : {}), ...(p.who ? { who: p.who } : {}) }, p.member);
+  }
+
+  /**
+   * An agent answered something he wrote in Threads (owner 26 Dec): one push per answer, opening
+   * that thread. Nothing on a phone that shows it now ({@link threadSession}).
+   */
+  pushThreadAnswer(p: { vault: string; author: string; who?: 'super' | 'member'; member?: string; ref: string; entryId: string; toPhone: boolean; seen: () => boolean }): { targeted: number; done: Promise<number> } {
+    if (!this.reaches(p.vault)) return { targeted: 0, done: Promise.resolve(0) };
+    return this.deliver({ key: `thread-answer:${p.ref}:${p.entryId}`, sessionId: threadSession(p.ref), toPhone: p.toPhone, seen: p.seen },
+      { kind: 'thread', vault: p.vault, conversationId: null, title: clip(p.author || 'Threads', 80), body: this.words(p.vault).answeredThere, url: threadUrl(p.vault, p.ref), ...(p.who ? { who: p.who } : {}) }, p.member);
+  }
+
+  private words(vault: string): (typeof WORDS)[NoticeLanguage] {
+    try { return WORDS[this.d.ownerLanguage?.(vault) ?? 'English']; } catch { return WORDS.English; }
   }
 
   /**
@@ -449,10 +474,10 @@ export class PushNotifier {
     return !!this.d.front?.frontDevices().length && !!this.d.inAppVaults?.().includes(vault);
   }
 
-  private deliver(w: Waits, base: Omit<PushPayload, 'url'>, member?: string): { targeted: number; done: Promise<number> } {
+  private deliver(w: Waits, base: Omit<PushPayload, 'url'> & { url?: string }, member?: string): { targeted: number; done: Promise<number> } {
     if (this.sent.has(w.key)) return { targeted: 0, done: Promise.resolve(0) };
     this.remember(w.key);
-    const payload: PushPayload = { ...base, url: pushUrl(base.vault, base.conversationId), ...this.face(base.vault, base.conversationId, member) };
+    const payload: PushPayload = { ...base, url: base.url ?? pushUrl(base.vault, base.conversationId), ...this.face(base.vault, base.conversationId, member) };
     const targets = this.targetsFor(w.sessionId, base.vault, !w.toPhone && this.atMac());
     // An app in front draws it now; its own miss brings it back here (`dispatch`).
     if (targets.held > 0 && targets.inApp.length === 0) this.hold(w, payload, this.now());

@@ -12,7 +12,7 @@
  *
  *   S1 seed       channels engineering/design/growth through POST /api/threads/channels (owner key);
  *                 posts in both vaults through the post store (scripts/verify/threads-faz1-seed.ts):
- *                 a Super release note with a file (Engineering), a Priority needs-yes (Growth), a
+ *                 a Super release note with a file (Engineering), a Priority post stored as the retired question kind (Growth), a
  *                 member's report (Design), lighthouse posts, older and newer (Today and New), a
  *                 routine run post through `automations post --title --kind --channel` (best effort)
  *   S2 all        drawer row → the Threads window, All, dark and light
@@ -227,7 +227,7 @@ async function main() {
         : mk;
       if (ps.status === 0) console.log('  · routine post written through `automations post --title --kind --channel`');
       else console.log(`  · WARN routine post not written (not counted): ${(ps.stderr || ps.stdout).slice(0, 300)}`);
-      // The two oldest are read already: the "New" line sits above today's posts.
+      // The two oldest are read, so S2 sees read and unread posts side by side.
       for (const ref of [refs.member, refs.lhReport]) {
         const r = await ownerFetch(page, 'POST', '/threads/read', { ref });
         check(`POST /api/threads/read marks ${ref.split(':')[0]}'s older post read`, r.status === 200, JSON.stringify(r));
@@ -248,8 +248,9 @@ async function main() {
       check('the drawer row opens the Threads window', await openThreadsWindow(page));
       check('All lists the Super\'s release note', await until(page, async () => (await postCard(page, SUPER_TITLE).count()) === 1, 15000));
       check('…and lighthouse\'s report (cross-project)', (await postCard(page, 'Search quality check').count()) === 1);
-      check('…and the Priority needs-yes post, marked Priority', (await page.locator('[data-testid="threads-post"][data-priority="true"]').filter({ hasText: 'Raise the trial price' }).count()) === 1);
-      check('the "New" line shows above the unread posts', (await page.locator('[data-testid="threads-new-line"]').count()) === 1);
+      check('…and the post once stored as a Priority question, plain, with no "Needs your yes"', (await page.locator('[data-testid="threads-post"]:not([data-priority])').filter({ hasText: 'Raise the trial price' }).count()) === 1 && !/Needs your yes/i.test(await page.locator('body').innerText()));
+      // None of the unread posts is one that counts for him (the old question is an ordinary post now).
+      check('no "New" line: nothing left unread counts for him', (await page.locator('[data-testid="threads-new-line"]').count()) === 0);
       check('the channel column lists engineering, design and growth', (await page.locator('[data-testid="threads-channel-engineering"]').count()) === 1
         && (await page.locator('[data-testid="threads-channel-design"]').count()) === 1 && (await page.locator('[data-testid="threads-channel-growth"]').count()) === 1);
       await applyTheme(page, 'dark');

@@ -1,13 +1,14 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { useApi } from '../../context/VaultContext';
 import { isDesktop } from '../../lib/desktop';
 import { DELETE_ARM_MS } from '../../lib/agentDraft';
 import { failureText } from '../../lib/failureText';
-import { DOMAIN_ROWS, tickedToolState } from '../../lib/accessRules';
+import { GRANT_ROWS, grantRow, rowFrom, teamState, tickedToolState } from '../../lib/accessRules';
+import { andList } from '../../lib/andList';
 import {
   accessRoutes, useAccessPeople, useAccessTools, useInvalidateAccess, widens,
-  type AccessChange, type AccessLine, type AccessPeople, type AccessPerson, type AccessScope, type DomainState, type ServerTools,
+  type AccessChange, type AccessLine, type AccessPeople, type AccessPerson, type AccessScope, type AccessTeam, type DomainState, type GrantId, type ServerTools,
 } from '../../api/access';
 import './access.css';
 
@@ -18,9 +19,15 @@ import './access.css';
  * Below, the data tools the room agent may read with when it answers a person. A change that
  * lets more be shared goes with the owner key; one that narrows needs only the page.
  *
- * Each person has a Domains list (plan izin-domain C7): Ask me / Always / Never per catalog
- * domain, Revenue and Spend under Data. Their older lines stay under "Your own words"; a line
+ * Each person has a Domains list (plans izin-domain C7, izin-genis C4): "Everything about the work"
+ * on top, then Ask me / Always / Never per catalog domain (Revenue and Spend under Data), then the
+ * files nobody can look into. Their older lines stay under "Your own words"; a line
  * saved from a card is by construction from before domains (cards no longer write lines).
+ *
+ * On top, when an agent of the list is in a Slack workspace, the START every full member of it gets
+ * (izin-varsayilan C11, approved drawing): the same rows, off until he sets one. A person's rows are
+ * drawn as the server resolved them; what he chose for one person wins, and "Use team setting"
+ * takes it back. Somebody with no choice of their own is one short row.
  */
 export function PeopleAccess() {
   const { t } = useI18n();
@@ -42,6 +49,7 @@ export function PeopleAccess() {
   return (
     <div className="acc-page" data-testid="acc-page">
       {project.data.tamper && <p className="acc-warn" role="alert" data-testid="acc-tamper">{t('access.tamper')}</p>}
+      {project.data.team && <TeamStart team={project.data.team} scope="project" data={project.data} />}
       {project.data.people.length === 0 ? (
         <p className="acc-empty" data-testid="acc-empty">{t('access.empty')}</p>
       ) : (
@@ -53,6 +61,7 @@ export function PeopleAccess() {
         <section className="acc-section" aria-labelledby="acc-global-h">
           <h3 id="acc-global-h" className="acc-section-title">{t('access.global.title')}</h3>
           <p className="acc-hint">{t('access.global.note')}</p>
+          {global.data.team && <TeamStart team={global.data.team} scope="global" data={global.data} />}
           <ul className="acc-people">
             {globalPeople.map((p) => <PersonCard key={p.id} person={p} scope="global" data={global.data!} />)}
           </ul>
@@ -72,9 +81,7 @@ function day(at: number, locale: string): string {
 function askedText(p: AccessPerson, t: (k: string) => string, locale: string): string {
   const names = (p.asked ?? []).map((a) => a.name ?? t('access.askedSuper'));
   if (!names.length) return '';
-  let list: string;
-  try { list = new Intl.ListFormat(locale === 'tr' ? 'tr' : 'en-GB', { type: 'conjunction' }).format(names); } catch { list = names.join(', '); }
-  return t('access.asked').replace('{agents}', list);
+  return t('access.asked').replace('{agents}', andList(names, locale));
 }
 
 function initials(label: string): string {
@@ -119,83 +126,139 @@ function PersonCard({ person: p, scope, data }: { person: AccessPerson; scope: A
   const { send, error, busy } = useChange(scope, data);
   const [adding, setAdding] = useState(false);
   const [armed, setArmed] = useState(false);
+  // With the team's start set, a row opens and closes; one that only follows it starts closed.
+  const team = teamState(data.team) !== 'off';
+  const follows = team && !!p.follows;
+  const [opened, setOpened] = useState<boolean | null>(null);
+  const open = !team || (opened ?? !follows);
+  /** A row he acts in stays as he sees it: "Use team setting" on the last own row never shuts it. */
+  const act = (c: AccessChange): Promise<boolean> => { if (team) setOpened(open); return send(c); };
   useEffect(() => {
     if (!armed) return;
     const timer = setTimeout(() => setArmed(false), DELETE_ARM_MS);
     return () => clearTimeout(timer);
   }, [armed]);
-  const chip = STATUS_CHIP[p.status] ?? STATUS_CHIP.asked;
+  const chip = follows ? { key: 'access.team.follows', tone: 'off' } : STATUS_CHIP[p.answers ?? p.status] ?? STATUS_CHIP.asked;
   const where = [p.seen[0], askedText(p, t, locale), p.otherTeam ? t('access.otherTeam') : '', t('access.since').replace('{day}', day(p.since, locale))].filter(Boolean).join(' · ');
   const forget = () => {
     if (!armed) { setArmed(true); return; }
     setArmed(false);
-    void send({ op: 'delete', person: p.id });
+    void act({ op: 'delete', person: p.id });
   };
   return (
     <li className="acc-person" data-testid={`acc-person-${p.id}`}>
-      <div className="acc-person-top">
-        <span className="acc-avatar" aria-hidden>{initials(p.label)}</span>
-        <div className="acc-person-text">
-          <p className="acc-name">{p.label}<span className="acc-chip acc-chip--off">{t(`access.carrier.${p.carrier}`)}</span></p>
-          <p className="acc-where">{where}</p>
-        </div>
-        <span className={`acc-chip acc-chip--${chip.tone}`}>{t(chip.key)}</span>
-      </div>
-      <DomainRows person={p} disabled={busy} onSet={(domain, state) => void send({ op: 'domain', person: p.id, domain, state })} />
+      <RowHead icon={initials(p.label)} name={p.label} tag={t(`access.carrier.${p.carrier}`)} sub={where} chip={{ text: t(chip.key), tone: chip.tone }}
+        {...(team ? { open, onToggle: () => setOpened(!open) } : {})} />
+      {open && <>
+      <DomainRows id={p.id} name={p.label} rows={p.now ?? p.domains} teamed={!!p.teammate && team} pins={!!p.teammate && !!data.team} disabled={busy}
+        onSet={(domain, state) => void act({ op: 'domain', person: p.id, domain, state })} />
       {p.lines.length > 0 && (
         <>
           <p className="acc-sub-h">{t('access.ownWords')}</p>
           <ul className="acc-lines">
-            {p.lines.map((l) => <LineRow key={l.id} line={l} disabled={busy} onRemove={() => void send({ op: 'remove-line', person: p.id, line: l.id })} />)}
+            {p.lines.map((l) => <LineRow key={l.id} line={l} disabled={busy} onRemove={() => void act({ op: 'remove-line', person: p.id, line: l.id })} />)}
           </ul>
         </>
       )}
       {adding ? (
-        <AddLine busy={busy} onCancel={() => setAdding(false)} onSave={async (kind, text) => { if (await send({ op: 'add-line', person: p.id, kind, text })) setAdding(false); }} />
+        <AddLine busy={busy} onCancel={() => setAdding(false)} onSave={async (kind, text) => { if (await act({ op: 'add-line', person: p.id, kind, text })) setAdding(false); }} />
       ) : (
         <div className="acc-actions">
           <button type="button" className="acc-link" onClick={() => setAdding(true)} data-testid="acc-add-line">{t('access.addLine')}</button>
           <span className="acc-actions-end">
             {p.status === 'silent'
-              ? <button type="button" className="acc-link" disabled={busy} onClick={() => void send({ op: 'status', person: p.id, status: 'asked' })}>{t('access.askAgain')}</button>
-              : <button type="button" className="acc-link" disabled={busy} onClick={() => void send({ op: 'status', person: p.id, status: 'silent' })}>{t('access.silence')}</button>}
+              ? <button type="button" className="acc-link" disabled={busy} onClick={() => void act({ op: 'status', person: p.id, status: 'asked' })}>{t(teamState(data.team) === 'on' && p.teammate ? 'access.answerAgain' : 'access.askAgain')}</button>
+              : <button type="button" className="acc-link" disabled={busy} onClick={() => void act({ op: 'status', person: p.id, status: 'silent' })}>{t('access.silence')}</button>}
             <button type="button" className={`acc-link acc-link--danger${armed ? ' is-armed' : ''}`} disabled={busy} onClick={forget} data-testid="acc-forget">
               {armed ? t('access.forget.confirm') : t('access.forget')}
             </button>
           </span>
         </div>
       )}
+      </>}
       {error && <p className="acc-error" role="alert">{error}</p>}
     </li>
   );
 }
 
-const DOMAIN_STATES: DomainState[] = ['ask', 'grant', 'refusal'];
+/** The head of a row of the page: who, in one line what matters, the state; a button when it opens. */
+function RowHead({ icon, name, tag, sub, chip, open, onToggle }: { icon: ReactNode; name: string; tag?: string; sub: string; chip: { text: string; tone: string }; open?: boolean; onToggle?: () => void }) {
+  const body = (
+    <>
+      <span className="acc-avatar" aria-hidden>{icon}</span>
+      <span className="acc-person-text">
+        <span className="acc-name">{name}{tag && <span className="acc-chip acc-chip--off">{tag}</span>}</span>
+        <span className="acc-where">{sub}</span>
+      </span>
+      <span className={`acc-chip acc-chip--${chip.tone}`}>{chip.text}</span>
+    </>
+  );
+  if (!onToggle) return <div className="acc-person-top">{body}</div>;
+  return (
+    <button type="button" className="acc-person-top acc-person-toggle" aria-expanded={!!open} onClick={onToggle}>
+      {body}
+      <svg className="acc-chevron" viewBox="0 0 16 16" width="16" height="16" aria-hidden><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+    </button>
+  );
+}
 
-/** The person's domains: one segmented Ask me / Always / Never per catalog row (sub-domains indented). */
-function DomainRows({ person: p, disabled, onSet }: { person: AccessPerson; disabled: boolean; onSet: (domain: (typeof DOMAIN_ROWS)[number]['id'], state: DomainState) => void }) {
+const FOLLOWERS_NAMED = 5;
+const TEAM_TONE = { on: 'good', never: 'wait', off: 'off' } as const;
+
+/** "Everyone in your Slack team": the start of the page's list, off until he sets a row. */
+function TeamStart({ team, scope, data }: { team: AccessTeam; scope: AccessScope; data: AccessPeople }) {
+  const { t, locale } = useI18n();
+  const { send, error, busy } = useChange(scope, data);
+  const state = teamState(team);
+  const [opened, setOpened] = useState<boolean | null>(null);
+  const open = opened ?? state !== 'off';
+  const names = data.people.filter((p) => p.follows).map((p) => p.label.split(/\s+/)[0] || p.label);
+  const named = names.length > FOLLOWERS_NAMED ? [...names.slice(0, FOLLOWERS_NAMED), t('access.team.more').replace('{n}', String(names.length - FOLLOWERS_NAMED))] : names;
+  return (
+    <div className="acc-person" data-testid={`acc-team-${scope}`}>
+      <RowHead name={t('access.team.name')} sub={t(`access.team.${state}.note`)} chip={{ text: t(`access.team.${state}`), tone: TEAM_TONE[state] }}
+        icon={<svg viewBox="0 0 20 20" width="18" height="18"><path d="M7.5 9.5a2.75 2.75 0 1 0 0-5.5 2.75 2.75 0 0 0 0 5.5ZM2.5 16c0-2.6 2-4.25 5-4.25s5 1.65 5 4.25M13 4.4a2.6 2.6 0 0 1 0 4.8M14.5 12c1.9.5 3 1.9 3 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>}
+        open={open} onToggle={() => setOpened(!open)} />
+      {open && (
+        <>
+          <DomainRows id={team.id} name={t('access.team.name')} rows={team.domains} disabled={busy} onSet={(domain, choice) => { setOpened(true); void send({ op: 'domain', person: team.id, domain, state: choice }); }} />
+          <p className="acc-where">{`${state !== 'off' && named.length ? `${t('access.team.followed').replace('{names}', andList(named, locale))} ` : ''}${t('access.team.wins')}`}</p>
+        </>
+      )}
+      {error && <p className="acc-error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
+/** One segmented choice per row (sub-domains indented), `grantRow` says which; under it where the
+ *  choice comes from. `teamed`: the team's start reaches this person, so an own choice can go back to it;
+ *  `pins`: a start can be set, so the choice a row shows already may be made this person's own. */
+function DomainRows({ id, name: whose, rows, teamed = false, pins = false, disabled, onSet }: { id: string; name: string; rows: AccessPerson['now']; teamed?: boolean; pins?: boolean; disabled: boolean; onSet: (domain: GrantId, state: DomainState | 'follow') => void }) {
   const { t, locale } = useI18n();
   return (
     <>
       <p className="acc-sub-h">{t('access.domains.title')}</p>
-      <ul className="acc-domains" data-testid={`acc-domains-${p.id}`}>
-        {DOMAIN_ROWS.map((d) => {
-          const entry = p.domains?.[d.id];
-          const state: DomainState = entry?.state ?? 'ask';
+      <ul className="acc-domains" data-testid={`acc-domains-${id}`}>
+        {GRANT_ROWS.map((d) => {
+          const entry = rows?.[d.id];
+          const from = rowFrom(d.id, rows);
+          const { options, state } = grantRow(d.id, rows);
           const name = t(`access.domain.${d.id}.name`);
           return (
-            <li key={d.id} className={`acc-domain${'parent' in d ? ' acc-domain--sub' : ''}`} data-testid={`acc-domain-${d.id}`}>
+            <li key={d.id} className={`acc-domain${d.parent ? ' acc-domain--sub' : ''}`} data-testid={`acc-domain-${d.id}`}>
               <span className="acc-domain-text">
                 <span className="acc-domain-name">{name}</span>
                 <span className="acc-domain-desc">{t(`access.domain.${d.id}.desc`)}</span>
-                {entry && <span className="acc-domain-meta">{t(`access.source.${entry.source}`).replace('{day}', day(entry.at, locale))}</span>}
+                {from === 'team' && <span className="acc-domain-meta">{t('access.team.from')}</span>}
+                {from === 'own' && entry && (entry.state !== 'ask' || pins) && <span className="acc-domain-meta">{t(`access.source.${entry.source}`).replace('{day}', day(entry.at, locale))}</span>}
+                {from === 'own' && teamed && <button type="button" className="acc-link acc-link--small" disabled={disabled} aria-label={`${t('access.team.use')}: ${name}`} onClick={() => onSet(d.id, 'follow')} data-testid={`acc-follow-${d.id}`}>{t('access.team.use')}</button>}
               </span>
-              <span className="acc-seg" role="radiogroup" aria-label={t('access.domains.choose').replace('{domain}', name).replace('{name}', p.label)}>
-                {DOMAIN_STATES.map((s) => (
+              <span className="acc-seg" role="radiogroup" aria-label={t('access.domains.choose').replace('{domain}', name).replace('{name}', whose)}>
+                {options.map((s) => (
                   <button key={s} type="button" role="radio" aria-checked={state === s} disabled={disabled}
                     className={`acc-seg-btn is-${s}`} data-testid={`acc-domain-${d.id}-${s}`}
-                    onClick={() => { if (state !== s) onSet(d.id, s); }}>
-                    {t(`access.domains.${s}`)}
+                    onClick={() => { if (state !== s || (pins && from !== 'own')) onSet(d.id, s); }}>
+                    {t(d.id === 'all' && s === 'ask' ? 'access.domains.byDomain' : `access.domains.${s}`)}
                   </button>
                 ))}
               </span>

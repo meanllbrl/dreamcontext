@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
- * The Mac drawer is flat window rows (no chat rows, 1 Kasim 2026); a phone keeps chats by name.
+ * The Mac drawer is flat, one row per chat (the rows are the tabs, 26 Aralik 2026); a phone keeps
+ * its own chat rows by name.
  *
  *   npm run build && node scripts/verify/drawer-flat.mjs
  *
  * Scratch HOME, fictional projects: acme with two chat windows and three chats. Mac window
- * (Tauri marker, 1440): window rows only, no chat row, no nesting. Phone context (390, touch):
+ * (Tauri marker, 1440): three rows by name, none of the phone's kind, no nesting. Phone context (390, touch):
  * chat rows by name still there. Screenshots: tmp/verify-drawer-flat/*.png
  */
 import { spawn, spawnSync } from 'node:child_process';
@@ -176,19 +177,22 @@ try {
 
   const { p } = await windowCtx(browser, base, 'acme', { watch: true });
   if (await p.locator('[data-testid="ns-rail-chat"]').first().isVisible().catch(() => false)) { await p.locator('[data-testid="ns-rail-chat"]').first().click(); await sleep(900); }
-  await until(async () => (await proj(p, 'acme').locator('[data-testid="drawer-window-row"]').count()) >= 2, 15_000);
+  await until(async () => (await proj(p, 'acme').locator('[data-testid="drawer-window-row"]').count()) >= 3, 15_000);
   await sleep(4000); // a live read, if any, would have landed
   const kids = await proj(p, 'acme').locator('.ns-dr-children > *').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid') || e.className));
   report.kids = kids;
-  check('Mac 1440: acme draws two window rows', (await proj(p, 'acme').locator('[data-testid="drawer-window-row"]').count()) === 2, JSON.stringify(kids));
-  check('Mac 1440: no chat row anywhere in the drawer', (await p.locator('[data-testid="drawer-chat-row"], .ns-dr-chat').count()) === 0);
+  const names = await proj(p, 'acme').locator('[data-testid="drawer-window-row"] .ns-dr-t').allTextContents();
+  check('Mac 1440: acme draws one row per chat, each once', names.length === 3 && new Set(names).size === 3, JSON.stringify({ names, kids }));
+  check('Mac 1440: no row of the phone\'s kind and no nesting anywhere in the drawer', (await p.locator('[data-testid="drawer-chat-row"], .ns-dr-chat.is-nested').count()) === 0);
   check('Mac 1440: no sideways overflow', (await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)) <= 1);
   await shot(p, 'mac-1440-drawer');
 
   const phone = await windowCtx(browser, base, 'acme', { w: 390, h: 844, phone: true });
-  await until(async () => (await phone.p.locator('[data-testid="drawer-chat-row"]').count()) > 0, 20_000);
-  const phoneRows = await phone.p.locator('[data-testid="drawer-chat-row"] .ns-dr-t').allTextContents();
-  check('Phone 390: the drawer still lists chats by name', phoneRows.length >= 3, JSON.stringify(phoneRows));
+  // The phone's own list (Chats): each chat once, by name. The pager holds a page per project beside
+  // it, off screen: only what is on screen counts.
+  const phoneRows = async () => Promise.all(['Pricing notes', 'Funnel check', 'Market research'].map((n) => phone.p.locator('[data-testid="pg-list"] > *:visible', { hasText: n }).evaluateAll((els) => els.filter((e) => { const r = e.getBoundingClientRect(); return r.right > 0 && r.left < innerWidth; }).length)));
+  check('Phone 390: its list has each chat by name, once', await until(async () => (await phoneRows()).every((n) => n === 1), 20_000), JSON.stringify(await phoneRows()));
+  check('Phone 390: no Mac row there', (await phone.p.locator('[data-testid="drawer-window-row"]:visible').count()) === 0);
   await shot(phone.p, 'phone-390-drawer');
 } catch (e) {
   report.fails.push(`threw: ${String(e?.stack ?? e).slice(0, 400)}`);
@@ -196,7 +200,8 @@ try {
 } finally {
   await browser?.close().catch(() => {});
   srv?.kill();
-  rmSync(SCRATCH, { recursive: true, force: true });
+  // The server may still be writing its last state file: a cleanup race is no verdict.
+  rmSync(SCRATCH, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 for (const c of report.console) console.log(`  console: ${c}`);
 if (report.console.length) report.fails.push(`${report.console.length} console error(s)`);

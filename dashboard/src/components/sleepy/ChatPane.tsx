@@ -32,16 +32,16 @@ import type { ToolPick } from './chat/ComposerMenus';
 import { isJudgeRole } from '../../lib/agentRoles';
 import type { QuestLineage, QuestView } from '../../lib/quest';
 import {
-  classifyReference, subAgentToolUseIds, isGuardedCommand, turnHasVisibleProgress, workingPillShown, answerStandsInForRun,
+  classifyReference, subAgentToolUseIds, turnHasVisibleProgress, workingPillShown, answerStandsInForRun,
   nextStickToBottom, nextComposerFolded, nextRestoreTop, isAtBottom, screenScaleOf, wheelIntent, keyIntent, touchIntent, isStreamGrowth,
-  nextFirstShown, splitWindow, anchorHoldCorrection, revealZonePx, shouldAutoReveal, revealPath, chainedRevealStep,
+  nextFirstShown, nextRowsEnd, rowsEndAfterHistory, rowsEndStep, splitWindow, anchorHoldCorrection, revealZonePx, shouldAutoReveal, revealPath, chainedRevealStep,
   remainingSettleMs, SCROLL_SETTLE_MS, segmentToolRuns, toolRunKeyItem,
-  countCards, headForCards, noticeCut, WINDOW_TAIL_CARDS, WINDOW_STEP, WINDOW_STEP_CARDS, WINDOW_MAX_ENTRIES,
+  countCards, headForCards, noticeCut, WINDOW_TAIL, WINDOW_TAIL_CARDS, WINDOW_STEP, WINDOW_STEP_CARDS, WINDOW_MAX_ENTRIES, WINDOW_HOLD,
   isHeadlessAgentShell, isTeammateRun, contentTopOf, settleShiftOf, movesWithContent,
   type SubAgentRun, type ScrollIntent, type RunSegment, type CardWindow,
 } from './chat/chatEntities';
-import { teamDoneRepeats, teamDoneText } from './chat/dreamCommand';
-import { isQuestOnlyCommand, stepStretches, type StretchProbe } from './chat/toolAction';
+import { teamDoneRepeats } from './chat/dreamCommand';
+import { stepStretches, type StretchProbe } from './chat/toolAction';
 import { chatLineage, deriveChatQuest, questTaskSlug, partyBatches, type Party } from './chat/questModel';
 import { ChatQuestBar } from './chat/ChatQuestBar';
 import { ItemView } from './chat/TranscriptItem';
@@ -60,7 +60,7 @@ import { QueuedMessages } from './chat/QueuedMessages';
 import { OutboxBubbles } from './chat/OutboxBubbles';
 import { BrowserHostProvider, BrowserSlot, lastBrowserToolId } from './chat/browserHost';
 import { PresentRow } from './chat/PresentRow';
-import { presentRowOf } from '../../lib/presentRow';
+import { drawnBoardOf, guardedCommandOf, isQuestStep, presentedBy, sameQuestItems, teamDoneOf } from './chat/itemFacts';
 import { PeerSessionHolder } from './chat/PeerSessionCard';
 import { usePeerMentions } from '../../hooks/usePeerMentions';
 import type { PeerMention } from '../../lib/agentComposer';
@@ -72,6 +72,8 @@ import { SlideOver } from './chat/SlideOver';
 import { Lightbox } from './chat/Lightbox';
 import { PdfViewer } from './chat/PdfViewer';
 import { BoardEmbed, BoardFullscreen } from './chat/BoardEmbed';
+import { whiteboardSlugOf } from '../../lib/boardFit';
+import { askBoardFace } from '../../hooks/useBoardFace';
 import { AutomationRunHeader } from './chat/AutomationRunHeader';
 import type { AutomationRunRef } from '../../lib/automationRunChat';
 import {
@@ -88,6 +90,7 @@ import {
 import { surveyDraftKey } from './chat/surveyDrafts';
 import { recordPhoneEvent } from '../../lib/phoneConnLog';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
+import { EarlierCopyNotice } from './chat/EarlierCopyNotice';
 import { Composer } from './chat/Composer';
 import { SelectionScope } from './chat/SelectionBar';
 import { chatReplyRef, insertRef, nextAttachmentId, readScratch, setQuote, subscribeScratch } from './chat/composerScratch';
@@ -108,7 +111,7 @@ import type { SuperId, SuperQueueItem } from '../../lib/superTypes';
 import { parseSuperAnswer, placeQuestionCards, type AskRef } from './super/superQuestions';
 import { MemberWaitCard, SuperAnswerReceipt, SuperQuestionCard, SuperQuestionTail } from './super/SuperQuestionCard';
 import { OwnerCardSlot } from './super/OwnerCardSlot';
-import { anchorOwnerCards, NOTHING_TIMED, ownerCardItemsOf, placedByTime, placeOwnerCards, tailHolds, unplacedWaitingCards } from './super/cardPlacement';
+import { anchorOwnerCards, cardsPastCut, NOTHING_TIMED, ownerCardItemsOf, placedByTime, placeOwnerCards, rowsCutAt, tailHolds, unplacedWaitingCards } from './super/cardPlacement';
 import { SuperEventLine } from './super/SuperEventLine';
 import { eventWords } from './super/superEventWords';
 import { SuperRecapCard } from './super/SuperRecapCard';
@@ -131,7 +134,7 @@ import { requestRowDetail } from './super/agendaRowDetail';
 import { earlierNeeded, lineThread, type ThreadCard } from './super/lineThread';
 import { SuperThreadChip, SuperThreadEmpty } from './super/SuperThreadChip';
 import { anchorIndex, findAnchorRow, readThreadAnchor } from './super/threadAnchor';
-import { injectedTurnOf, landingFor, SUPER_QUESTION_EVENT, type SuperQuestionDetail, type UnreadUnit } from './super/superUnread';
+import { injectedTurnOf, landingFor, MOUNT_ROWS_EVENT, SUPER_QUESTION_EVENT, type SuperQuestionDetail, type UnreadUnit } from './super/superUnread';
 import './super/SuperSurface.css';
 import './chat/cards.css';
 import './chat/overlays.css';
@@ -141,6 +144,7 @@ import type {
 import { historyRowKey } from './chatSession';
 import { CLICK_KEEPS_FOCUS, paintReplyLines } from './replyLines';
 import './ChatPane.css';
+import { useOwnerInbox } from '../../hooks/useAgents';
 import { PhoneSuperSheet, agendaWaiting, jobRuns, postPhoneLater, postPhonePadStatus, usePhoneAgendaRequest, type AgendaFocus, type SuperSheetTab } from '../phone/PhoneSuperDoors';
 import { fetchRemoteStage } from './super/remoteStage';
 import { agendaAboutBlock, agendaRefName, type AgendaRow } from './super/superHandover';
@@ -239,27 +243,6 @@ function safeStringify(v: unknown): string {
   try { return JSON.stringify(v, null, 2); } catch { return String(v); }
 }
 
-/** A Bash tool call's command — the text the bypass notice reports as having run. */
-function bashCommand(item: ChatToolItem): string | null {
-  if (item.name !== 'Bash' || !item.input || typeof item.input !== 'object') return null;
-  const cmd = (item.input as Record<string, unknown>).command;
-  return typeof cmd === 'string' && cmd ? cmd : null;
-}
-
-/** The tool's primary path/file argument, if it has one — mirrors `ToolCard.tsx`'s private
- *  `primaryPath` (not exported; that file is frozen T5 ownership) so this orchestrator can
- *  decide, WITHOUT duplicating ToolCard's own rendering, whether a tool item references an
- *  Excalidraw board and should render as a {@link BoardEmbed} instead. */
-function primaryToolPath(input: unknown): string | null {
-  if (!input || typeof input !== 'object') return null;
-  const obj = input as Record<string, unknown>;
-  for (const key of ['file_path', 'path', 'notebook_path']) {
-    const v = obj[key];
-    if (typeof v === 'string' && v) return v;
-  }
-  return null;
-}
-
 /** What a strip or a section head reads of one owner message: his own words (without an About
  *  block it opened with), or a question card's answer, clipped to `max` characters. */
 function ownerQuoteOf(it: ChatItem | undefined): ReplyQuote | null {
@@ -290,21 +273,6 @@ function ownerQuote(it: ChatItem | undefined, max: number): string {
 
 /** The first thing he attached to a message, for a reply quote's preview. */
 const ownerMedia = (it: ChatItem | undefined): QuoteMedia | null => ownerQuoteOf(it)?.media ?? null;
-
-/** What the quest model reads of the live items, as a memo key. A streamed token replaces the
- *  items array but changes only an unfinished block's text, which the quest never reads (it
- *  reads which items exist, a call's status, and whether a block is finished and non-empty;
- *  the reply links also read a Super block's `replyTo` and `replySections`, which change only
- *  when a mark closes or a section gets its first words).
- *  Keying on this keeps the whole-conversation quest pass off the per-token render path. */
-function questItemsKey(items: readonly ChatItem[]): string {
-  return items.map((it) => (
-    it.kind === 'tool' || it.kind === 'compact' ? `${it.id}:${it.status}`
-      : it.kind === 'user' ? it.id
-        : `${it.id}:${it.done ? 1 : 0}${it.text ? 1 : 0}${it.kind === 'text' && it.replyTo ? it.replyTo.join() : ''}${
-          it.kind === 'text' && it.replySections ? `/${it.replySections.map((s) => `${s.at}:${s.refs.join()}`).join(';')}` : ''}`
-  )).join('|');
-}
 
 // ─── Live rail — linked task chip + this conversation's live orchestration bars ─────
 //
@@ -694,7 +662,10 @@ function ReconnectingChipWhenDue({ lost, claudeId, onMacAnswers }: { lost: boole
     void ask();
     return () => { gone = true; clearTimeout(timer); };
   }, [shown]);
-  return shown ? <ReconnectingChip busy={busy} /> : null;
+  if (!shown) return null;
+  const chip = <ReconnectingChip busy={busy} />;
+  // Not on the phone: only the owner's own window may ask about, or close, an earlier process.
+  return isMacPhoneSurface() ? chip : <EarlierCopyNotice claudeId={claudeId} onGone={onMacAnswers} fallback={chip} />;
 }
 
 function SuperReadOnlyLine({ finished }: { finished: boolean }) {
@@ -1140,7 +1111,7 @@ export function ChatPane({
     if (!inner) return [];
     return Array.from(inner.children).filter((c): c is HTMLElement => c instanceof HTMLElement
       && !c.classList.contains('chat-reply-lines') && !c.classList.contains('chat-window-more')
-      && !c.hasAttribute('data-items-end'));
+      && !c.hasAttribute('data-items-end') && !c.hasAttribute('data-rows-cut'));
   }, []);
   /** The rows the follow may anchor on: messages, by a stable item id (`data-item-id`), above the
    *  `data-items-end` mark. Never a row the turn itself redraws or drops (the steps line, whose key
@@ -1336,12 +1307,24 @@ export function ChatPane({
     });
   }, [superStep]);
 
+  /** Rows are left out below the view (`nextRowsEnd`): the scroller's end is not the chat's end. */
+  const rowsCutRef = useRef(false);
+  /** A landing at the chat's end that waits for it to be mounted. */
+  const landWhenMountedRef = useRef<{ own: string | null; ownRow: HTMLElement | null } | null>(null);
+  const [, redrawWindow] = useReducer((n: number) => n + 1, 0);
   /** His own choice of the end (his send, Latest): straight to the bottom, the follow begins there.
    *  `own`: the item id of the message he just sent, the new answer's anchor. `ownRow`: his
    *  message's row when it has no item yet (a voice message still being written out). When what
    *  trails the list is taller than the view (a question card that waits), the view lands with his
    *  message on screen instead and rests there (`ownSendLanding`). */
   const placeAtBottom = useCallback((own: string | null, ownRow: HTMLElement | null = null) => {
+    // The chat's end is not mounted (`nextRowsEnd`): it is mounted first, and the landing runs in
+    // that same commit, before the paint.
+    if (rowsCutRef.current) {
+      landWhenMountedRef.current = { own, ownRow };
+      redrawWindow();
+      return;
+    }
     const el = scrollRef.current;
     stickRef.current = true;
     setPinned(true);
@@ -1556,10 +1539,12 @@ export function ChatPane({
   // judge's second visit all depend on what came before, and scrolling must not renumber them.
   // A party is one dispatch batch (see `partyBatches`), drawn as one card where its first call
   // sat. Only Plan and Develop chats are quests; the parties are drawn in every mode.
-  const questKey = questItemsKey(conv.items);
-  // Keyed on `questKey`, not the items array: see `questItemsKey`.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const questEntries = useMemo(() => [...conv.history, ...conv.items], [conv.history, questKey]);
+  // The live items as last read here: the same list until the quest would read a difference, so a
+  // streamed token rebuilds none of what is derived below (`sameQuestItems`).
+  const questLive = useRef(conv.items);
+  if (!sameQuestItems(questLive.current, conv.items)) questLive.current = conv.items;
+  const questItems = questLive.current;
+  const questEntries = useMemo(() => [...conv.history, ...questItems], [conv.history, questItems]);
   // Where a new Claude conversation opens (super-gecmis-kayip): each earlier conversation's first
   // row in the joined history, and the first row after a handoff that ran while this pane watched.
   // An event turn of the conversation before never runs past one.
@@ -1708,7 +1693,7 @@ export function ChatPane({
   );
   /** Quest-map bookkeeping on its own (`dreamcontext goal-live …`): nothing alone, a quiet line
    *  inside a work beat. A goal-live call chained onto real work is not this. */
-  const isQuestOnlyItem = (item: ChatItem): boolean => item.kind === 'tool' && isQuestOnlyCommand(bashCommand(item) ?? undefined);
+  const isQuestOnlyItem = (item: ChatItem): boolean => item.kind === 'tool' && isQuestStep(item);
 
   // ── What a slice RENDERS AS: the two predicates the window and the transcript share ──
   //
@@ -1740,12 +1725,8 @@ export function ChatPane({
     // A headless teammate's Bash call keeps its own row, and the first one of a batch is where
     // its party card goes (just after it). A card cannot sit inside a folded run.
     if (headlessToolUseIds.has(item.toolUseId) || partyByAnchor.has(item.id)) return false;
-    const path = primaryToolPath(item.input);
-    if (path && classifyReference(path).kind === 'board' && item.status !== 'running') return false;
-    if (inBypass) {
-      const command = bashCommand(item);
-      if (command && isGuardedCommand(command)) return false;
-    }
+    if (drawnBoardOf(item)) return false;
+    if (inBypass && guardedCommandOf(item)) return false;
     // Quest-map bookkeeping is a `dreamcontext` call too, but it is not news: it may ride
     // inside a run (as a quiet line) and must never break one. Checked before the rule below,
     // which would otherwise give it a row of its own. `segmentToolRuns` is told it weighs
@@ -1753,7 +1734,7 @@ export function ChatPane({
     if (isQuestOnlyItem(item)) return true;
     // A `dreamcontext present` call is its own row in the plain Chat: the files it put on the
     // right are what the owner looks at.
-    if (!superView && presentRowOf(item)) return false;
+    if (!superView && presentedBy(item)) return false;
     // Every other step folds into one quiet line (`SuperStepsLine`), in the Super view (owner
     // 2026-11-06, draft A) and in the plain Chat (owner 2026-11-28, "bu olabilir"), a
     // dreamcontext call included. The 08-01 rule that gave each dreamcontext call its own row
@@ -1761,7 +1742,7 @@ export function ChatPane({
     // every write by kind ("Task created · Task status → in_review", `stepChanges`). A failed
     // step folds in with the rest (owner 2026-11-14), counted on the chip. Only a member's
     // answer to Super (`super team done`, drawn as a quote) keeps its own place.
-    return teamDoneText(bashCommand(item) ?? undefined) === null;
+    return teamDoneOf(item) === null;
   };
   /** One step is already a line: the quiet line replaces every step card, in every view. */
   const minToolRun = 1;
@@ -1832,6 +1813,13 @@ export function ChatPane({
   // (Read at render time, not reactively: if no event arrives after the quiet elapses, the
   // snap simply waits for the next one — a delay in a memory optimization, not a leak.)
   const [firstShownState, setFirstShownState] = useState(0);
+  /** Find in chat: > 0 while its bar is open (the rule is with its keys, further down). */
+  const [findSignal, setFindSignal] = useState(0);
+  // …and where the mounted rows end (`nextRowsEnd`). Every shift of the index space below moves both.
+  const [rowsEndState, setRowsEndState] = useState(0);
+  /** This render's end: a shift found while rendering lands here, and is stored once below. Stored
+   *  where it was found, the store below would overwrite it with one computed from the old end. */
+  let rowsEndNow = rowsEndState;
   const allFeedItems: readonly FeedItem[] = feed?.items ?? NO_FEED;
   // An interleaved feed (a member's Super page): only runs older than the conversation take the
   // head of the window; the rest are drawn between its rows by time (`inlineFeed`, chatFeed.ts).
@@ -1856,6 +1844,7 @@ export function ChatPane({
     const shifted = feedShift(feedIds, nextIds, firstShownState);
     setFeedIds(nextIds);
     if (shifted !== firstShownState) setFirstShownState(shifted);
+    rowsEndNow = Math.max(0, rowsEndNow + nextIds.length - feedIds.length);
   }
   // The filter's way in and out (C4): entering lands on the thread's newest entry; leaving by ×,
   // Esc or the same row puts the full chat back where he was; leaving by the gate lets the jump
@@ -1870,6 +1859,7 @@ export function ChatPane({
     setShownThreadMode(threadMode);
     threadAnimRef.current = true;
     setFirstShownState(Number.MAX_SAFE_INTEGER);
+    rowsEndNow = Number.MAX_SAFE_INTEGER;
     threadRestoreRef.current = null;
     threadLandRef.current = false;
     if (threadMode !== null && threadSid) {
@@ -1886,6 +1876,7 @@ export function ChatPane({
           // mounted (the layout effect below then confirms it with setStick(false)).
           stickRef.current = false;
           setFirstShownState(feedLen + Math.max(0, at - 2));
+          rowsEndNow = 0;
         }
       } else if (c?.reason !== 'gate') threadLandRef.current = true;
     }
@@ -1899,6 +1890,16 @@ export function ChatPane({
     const k = shownHistHead ? viewHistory.findIndex((it) => it.id === shownHistHead) : -1;
     if (k > 0) setFirstShownState((s) => (s >= feedLen && s < Number.MAX_SAFE_INTEGER ? s + k : s));
   }
+  // The lower edge follows any change of the history's length, its first landing included: that
+  // one comes in above live rows he may be reading.
+  const convLen = viewHistory.length + viewItems.length;
+  const convLenRef = useRef(convLen);
+  const [shownHistLen, setShownHistLen] = useState(viewHistory.length);
+  if (viewHistory.length !== shownHistLen) {
+    setShownHistLen(viewHistory.length);
+    rowsEndNow = rowsEndAfterHistory(rowsEndNow, { feedLen, before: convLenRef.current, after: convLen });
+  }
+  useLayoutEffect(() => { convLenRef.current = convLen; }, [convLen]);
   // The thread filter reads its own earlier words (loadEarlier); the full chat pages the chain.
   const historyHasMore = !!conv.historyMore && !thread && !!session.loadOlderHistory;
   const windowTotal = feedLen + viewHistory.length + viewItems.length;
@@ -1919,13 +1920,30 @@ export function ChatPane({
   // ~20 entries and the entry tail (40) is wider, so it changes nothing at all; it only bites
   // when a window's worth of entries has folded into a card or two and left nothing to scroll.
   const tailHead = headForCards(WINDOW_TAIL_CARDS, WINDOW_MAX_ENTRIES, cardWindow);
-  const firstShown = nextFirstShown(firstShownState, {
-    total: windowTotal, pinned: stickRef.current && settledNow, tailHead,
-  });
+  // Going to the end over rows that were left out: the window moves there whole, at once. Waiting
+  // for the scroller to settle, or keeping the head, would mount everything in between.
+  const toEnd = stickRef.current || landWhenMountedRef.current !== null;
+  const firstShown = toEnd && rowsCutRef.current
+    ? Math.min(Math.max(0, windowTotal - WINDOW_TAIL), tailHead)
+    : nextFirstShown(firstShownState, { total: windowTotal, pinned: stickRef.current && settledNow, tailHead });
   if (firstShown !== firstShownState) setFirstShownState(firstShown);
   const { hiddenCount, historyFrom, itemsFrom, showsHistory, feedFrom } = splitWindow(
     viewHistory.length, viewItems.length, firstShown, feedLen,
   );
+  // Find in chat reads the mounted rows, so an open find bar has them all below the head.
+  const rowsEnd = nextRowsEnd(rowsEndNow, { total: windowTotal, firstShown, following: toEnd || findSignal > 0 });
+  if (rowsEnd !== rowsEndState) setRowsEndState(rowsEnd);
+  const rowsCut = rowsEnd < windowTotal;
+  rowsCutRef.current = rowsCut;
+  /** The feed is drawn whole: only the conversation's own rows are left out. */
+  const historyTo = Math.max(0, rowsEnd - feedLen);
+  const itemsTo = Math.max(0, rowsEnd - feedLen - viewHistory.length);
+  const notMountedYet = useCallback((itemId: string): boolean => {
+    if (!rowsCut) return false;
+    for (let i = viewItems.length - 1; i >= itemsTo; i -= 1) if (viewItems[i].id === itemId) return true;
+    for (let i = viewHistory.length - 1; i >= historyTo; i -= 1) if (viewHistory[i].id === itemId) return true;
+    return false;
+  }, [rowsCut, viewItems, viewHistory, itemsTo, historyTo]);
   const feedHasMore = !!feed && feed.hasMore && !feed.loading && !feed.failed;
 
   // ── The hold: what keeps an unpinned reader exactly where they are ──────────────────
@@ -1948,6 +1966,8 @@ export function ChatPane({
   // why the anchor below is HELD for as long as the reader is unpinned rather than armed per
   // reveal.
   //
+  /** The key the accruing steps line is drawn under, by step (`runKeyFor`). */
+  const liveRunKeysRef = useRef(new Map<string, string>());
   /** The rows the view is held against, nearest the fold first, plus a last-resort total
    *  height. `null` whenever the view is pinned (the bottom is its own anchor) or there is
    *  nothing measurable to hold. `prepend` marks a hold armed by a reveal — the one case where
@@ -2021,6 +2041,8 @@ export function ChatPane({
   }, []);
 
   captureAnchorRef.current = captureAnchor;
+  /** `extendRows` (the lower edge) is defined further down; the size observer reads it here. */
+  const extendRowsRef = useRef<(fromScroll?: boolean) => void>(() => {});
 
   /**
    * Put the reader back on their row if the content above them changed height. Called from
@@ -2163,6 +2185,47 @@ export function ChatPane({
     armSettledReveal();
   };
 
+  // THE LOWER EDGE: more rows are mounted when the view comes near the last one. They land below
+  // the reader, so nothing is written to the scroller and it runs in mid-scroll too.
+  const edgeTriesRef = useRef(0);
+  /** His fling went past the last row: no hold until the rows he reads on in are there. */
+  const holdReleasedRef = useRef(false);
+  const rehold = useCallback(() => {
+    if (!holdReleasedRef.current) return;
+    holdReleasedRef.current = false;
+    if (!stickRef.current) captureAnchor();
+  }, [captureAnchor]);
+  /** `readerMoving`: his own scroll; false for an arrival, a resize or the pane's own write. */
+  const extendRows = useCallback((fromScroll = false, readerMoving = false) => {
+    if (!rowsCutRef.current) return;
+    const el = scrollRef.current;
+    if (!el || el.clientHeight === 0) return;
+    if (fromScroll) edgeTriesRef.current = 0;
+    const last = contentRef.current?.querySelector(':scope > [data-rows-cut]')?.previousElementSibling;
+    const end = last ? contentTopOf(last, el) + last.getBoundingClientRect().height / (screenScaleOf(el) || 1) : 0;
+    const gap = end - el.scrollTop - el.clientHeight;
+    const step = rowsEndStep(gap, el.clientHeight, edgeTriesRef.current);
+    if (!step) { edgeTriesRef.current = 0; rehold(); return; }
+    edgeTriesRef.current += 1;
+    // A fast fling went past the last row onto what trails the chat: the view stays at its offset
+    // and reads on in the rows that land there, instead of being held to the trailing cards. Only
+    // for his own scroll: a view at rest on such a card is held while rows land above it.
+    if (gap < 0 && readerMoving) { heldAnchorRef.current = null; holdReleasedRef.current = true; }
+    setRowsEndState((n) => n + step);
+  }, [rehold]);
+  extendRowsRef.current = extendRows;
+  useLayoutEffect(() => {
+    holdAnchorSteady();
+    if (rowsCut) extendRows(); else { edgeTriesRef.current = 0; rehold(); }
+  }, [rowsCut, rowsEnd, extendRows, holdAnchorSteady, rehold]);
+  useLayoutEffect(() => {
+    const land = landWhenMountedRef.current;
+    if (!land || rowsCut) return;
+    landWhenMountedRef.current = null;
+    placeAtBottom(land.own, land.ownRow);
+    if (land.own) riseFromComposer(scrollRef.current, land.own);
+  });
+
   // The reveal's own commit: React has just prepended the entries, so the hold is settled here,
   // synchronously, before the browser paints a single frame of the un-corrected position.
   useLayoutEffect(() => { holdAnchorSteady(); }, [firstShown, holdAnchorSteady]);
@@ -2207,10 +2270,19 @@ export function ChatPane({
     }
     if (idx < 0) return null;
     setStick(false);
+    if (idx >= rowsEnd) {
+      // Below the mounted rows: the window moves to it, the rows he leaves are a scroll up away.
+      heldAnchorRef.current = null;
+      setFirstShownState(Math.max(feedLen, idx - WINDOW_TAIL));
+      setRowsEndState(idx + WINDOW_HOLD);
+      return true;
+    }
     const reveal = idx < firstShown;
     if (reveal) {
       captureAnchor(true);
       setFirstShownState(nextFirstShown(firstShown, { total: windowTotal, pinned: false, reveal: true, tailHead, revealHead: idx }));
+      // He leaves the rows he was on: what is mounted runs on from the target only so far.
+      setRowsEndState(idx + WINDOW_HOLD);
     }
     return reveal;
   };
@@ -2454,7 +2526,8 @@ export function ChatPane({
       // Content growing below a resting view moves no offset and fires no scroll event. A view
       // that follows counts as at the end: on a phone the follow glides a few frames behind the
       // newest line (`easeFollowTo`), and ↓ must not blink in and out under every line.
-      if (el.clientHeight > 0) setAtBottom(stickRef.current || isAtBottom(el));
+      if (el.clientHeight > 0) setAtBottom(stickRef.current || (!rowsCutRef.current && isAtBottom(el)));
+      extendRowsRef.current();
       drawReplyLinesRef.current();
       // Content growing ABOVE an unpinned view moves the card without a scroll event of
       // its own — the rail would otherwise still be showing a card that is back in view.
@@ -2545,7 +2618,6 @@ export function ChatPane({
   // Bound on the pane root for the same reason as ⌃C above: in a split, only the pane that
   // holds focus opens its bar. `findSignal` doubles as "open" (> 0) and as the re-focus
   // nudge a second ⌘F sends to an already-open bar.
-  const [findSignal, setFindSignal] = useState(0);
   useEffect(() => {
     const root = paneRef.current;
     if (!root) return;
@@ -2607,11 +2679,16 @@ export function ChatPane({
   const openPhoneJob = useCallback((conversationId: string) => {
     setPhonePage(null);
     const job = phoneJobs.find((j) => j.conversationId === conversationId);
-    if (!job || !jobRuns(job)) return;
-    const title = job.title;
+    const row = phoneDigest?.running?.find((r) => r.kind === 'child' && r.key === conversationId);
+    if (!row && (!job || !jobRuns(job))) return;
+    const title = row?.title || job?.title;
     emitInstance<OpenSessionDetail>(projectBus, OPEN_SESSION_EVENT, { claudeId: conversationId, ...(title ? { title } : {}) });
-  }, [projectBus, phoneJobs]);
-  const phoneWaiting = useMemo(() => agendaWaiting(phoneDigest, t('super.centre.name')), [phoneDigest, t]);
+  }, [projectBus, phoneJobs, phoneDigest?.running]);
+  // What stops the brain sync and waits on him, on the phone as on the Mac's Today (main's only).
+  const phoneMain = !!phoneSuper && phoneSuperId === 'main';
+  const phoneInbox = useOwnerInbox(phoneMain).data;
+  const phoneSyncRows = useMemo(() => (phoneMain ? (phoneInbox ?? []).filter((r) => r.kind === 'brain-sync-paused') : []), [phoneMain, phoneInbox]);
+  const phoneWaiting = useMemo(() => agendaWaiting(phoneDigest, t('super.centre.name'), phoneSyncRows), [phoneDigest, t, phoneSyncRows]);
   // The header's button reads this; a pane that is not a Super on the phone withdraws it.
   useEffect(() => { publishSuperDoor(session.id, phoneSuper ? phoneWaiting : null); }, [session.id, phoneSuper, phoneWaiting]);
   useEffect(() => () => publishSuperDoor(session.id, null), [session.id]);
@@ -2634,6 +2711,7 @@ export function ChatPane({
   const showItemInThread = useCallback((itemId: string) => {
     const row = scrollRef.current?.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(itemId)}"]`);
     if (row) scrollRowIntoView(row, 'center');
+    else replyJumpRef.current.jumpToReplyTarget(itemId);
   }, []);
   /** A find jump is the reader moving the view — release stick-to-bottom so the next
    *  streamed token does not drag it straight back down. */
@@ -2661,7 +2739,7 @@ export function ChatPane({
     if (!openedAtEndRef.current) return;
     window.setTimeout(() => {
       const anchor = openedAtEndRef.current;
-      if (!anchor || scrollRef.current !== el || stickRef.current || jumpHeldRef.current || glideRef.current || !isAtBottom(el)) return;
+      if (!anchor || scrollRef.current !== el || stickRef.current || jumpHeldRef.current || glideRef.current || rowsCutRef.current || !isAtBottom(el)) return;
       openedAtEndRef.current = null;
       setStick(true);
       superAnchorRef.current = anchor;
@@ -2695,8 +2773,14 @@ export function ChatPane({
     // for it — its text branch asks the JSON endpoint for a binary, which for any real PDF
     // answers "exceeds the preview size cap" and for a small one answers mojibake.
     if (ref.kind === 'pdf') { setPdf({ path, label: ref.label }); return; }
+    // A design opens as its screens; any other whiteboard as before, in the panel.
+    const board = whiteboardSlugOf(path);
+    if (board) {
+      void askBoardFace(api, board).then((face) => (face.kind === 'design' ? setBoardFull(path) : setSlideOver({ mode: 'file', path })));
+      return;
+    }
     setSlideOver({ mode: 'file', path });
-  }, [vault]);
+  }, [vault, api]);
   const handleOpenBoard = useCallback((path: string) => setBoardFull(path), []);
   // The sub-agent card now also holds headless `claude` runs (see `isHeadlessAgentShell`),
   // and those are `local_bash` tasks: the CLI writes no sidechain transcript for them, so
@@ -2857,13 +2941,13 @@ export function ChatPane({
     // canvas an answer's own `![](x.excalidraw.md)` renders, so "I drew this" and "I
     // edited this" look alike. Only once the call has finished: a board mid-write is
     // half a scene.
-    const path = primaryToolPath(item.input);
-    if (path && classifyReference(path).kind === 'board' && item.status !== 'running') return { draw: 'board', path, parties };
+    const path = drawnBoardOf(item);
+    if (path) return { draw: 'board', path, parties };
     // Under bypass the CLI never asks — so the guarded commands it ran anyway get the
     // receipt a permission card would have been. Only the guarded ones: a notice on every
     // Bash call is noise, and noise is how a real one gets missed.
-    const command = inBypass ? bashCommand(item) : null;
-    return { draw: 'row', parties, guarded: command && isGuardedCommand(command) ? { command, toolName: item.name } : null };
+    const command = inBypass ? guardedCommandOf(item) : null;
+    return { draw: 'row', parties, guarded: command ? { command, toolName: item.name } : null };
   };
 
   /** Parties drawn by this pass, so the ones it never reached can trail (see below). */
@@ -2975,7 +3059,7 @@ export function ChatPane({
     if (item.kind === 'text' && doneRepeats.has(item.id)) return null;
     // `dreamcontext present` in a normal chat: one quiet row, the files themselves on the right.
     if (!superView && item.kind === 'tool') {
-      const presented = presentRowOf(item);
+      const presented = presentedBy(item);
       if (presented) return <PresentRow key={item.id} row={presented} session={session.claudeId} />;
     }
     // The phone says it on the one live line under the chat (`compacting`), never on a card too.
@@ -3053,12 +3137,24 @@ export function ChatPane({
   // first frame, every row node was rebuilt (so the anchor hold had nothing left to measure),
   // and "Show earlier messages" read as doing nothing at all (owner report 08-01, second
   // pass). See the helper's own doc for why the accruing tail keys off its head instead.
+  // `past`: history rows. A run the late history takes over while it still accrues would cross from
+  // one edge to the other there, and close under a reader inside it, so it keeps its live key.
+  const pastRunKeys = new Set<string>();
+  const runKeyFor = (items: readonly ChatItem[], accruing: boolean): string => {
+    const past = pastIds.has(items[0].id);
+    const live = liveRunKeysRef.current;
+    const held = past ? items.map((it) => live.get(it.id)).find((k) => k !== undefined && !pastRunKeys.has(k)) : undefined;
+    const key = held ?? `run-${toolRunKeyItem(items, accruing).id}`;
+    if (past) pastRunKeys.add(key);
+    else for (const it of items) { if (accruing) live.set(it.id, key); else live.delete(it.id); }
+    return key;
+  };
   const renderSegment = (seg: RunSegment<ChatItem>, accruing: boolean, stretches: Map<string, NonNullable<Stretch>>): React.ReactNode => {
     if (seg.kind === 'single') return itemNode(seg.item, stretches.get(seg.item.id), accruing);
     // The same quiet line in every view; only the Super puts a landed one away behind its answer.
     return (
       <SuperStepsLine
-        key={`run-${toolRunKeyItem(seg.items, accruing).id}`}
+        key={runKeyFor(seg.items, accruing)}
         items={seg.items as StepLineItem[]}
         stillAccruing={accruing}
         hidden={hostedRuns.has(runKeyOf(seg.items))}
@@ -3119,8 +3215,14 @@ export function ChatPane({
     if (superView) drawnForCards.push(...drawn);
     return kept;
   };
-  const historySlice = viewHistory.slice(historyFrom);
-  const liveSlice = viewItems.slice(itemsFrom);
+  const historySlice = viewHistory.slice(historyFrom, historyTo);
+  /** The drawn history rows, for a run's key (`runKeyFor`). */
+  const pastIds = new Set(historySlice.map((it) => it.id));
+  const liveSlice = viewItems.slice(itemsFrom, itemsTo);
+  // What came after the first row left out is drawn BELOW the cut, never piled under the last
+  // mounted row: cards, notices and an interleaved feed's runs.
+  const cutAt = rowsCut ? rowsCutAt([...viewHistory.slice(historyTo), ...viewItems.slice(itemsTo)]) : null;
+  const historyCut = historyTo < viewHistory.length;
   // The member's closing words that repeat its answer to the Super Agent: drawn once (plan r4 E4).
   doneRepeats = teamDoneRepeats([...historySlice, ...liveSlice] as never);
   const historySegments = segmentSteps(foldSuper(historySlice));
@@ -3203,11 +3305,14 @@ export function ChatPane({
     }
   }
   notices.sort((a, b) => a.cut - b.cut);
+  const pastCut = (n: { cut: number }) => rowsCut && (historyCut || n.cut > liveSlice.length);
+  const noticesBelow = notices.filter(pastCut);
   /** Notices drawn before the live segment at this index; `liveSegments.length` is the tail. */
   const noticesAt = new Map<number, typeof notices>();
   const liveSegments: RunSegment<ChatItem>[] = [];
   let pieceFrom = 0;
   for (const n of notices) {
+    if (pastCut(n)) continue;
     liveSegments.push(...segmentSteps(foldSuper(liveSlice.slice(pieceFrom, n.cut))));
     pieceFrom = Math.max(pieceFrom, n.cut);
     noticesAt.set(liveSegments.length, [...(noticesAt.get(liveSegments.length) ?? []), n]);
@@ -3219,13 +3324,16 @@ export function ChatPane({
   // reading order, and so is the map).
   const latestAsk = new Map<string, string>();
   for (const cards of questionCards.values()) for (const c of cards) latestAsk.set(c.item, c.toolItemId);
-  const cardsOf = (seg: RunSegment<ChatItem>): Array<AskRef & { live: boolean }> => {
+  /** The turn on screen goes on below the cut: the cards at its end so far belong there. */
+  const cutTurnEnd = cutAt?.turnGoesOn ? drawnForCards[drawnForCards.length - 1]?.id ?? null : null;
+  const cardsAt = (ids: readonly string[]): Array<AskRef & { live: boolean }> => {
     if (!questionCards.size) return [];
-    const ids = seg.kind === 'run' ? seg.items.map((it) => it.id) : [seg.item.id];
     return ids.flatMap((id) => questionCards.get(id) ?? [])
       .filter((c) => threadShows({ item: c.item, toolItemId: c.toolItemId }))
       .map((c) => ({ ...c, live: c.live && latestAsk.get(c.item) === c.toolItemId }));
   };
+  const cardsOf = (seg: RunSegment<ChatItem>): Array<AskRef & { live: boolean }> => (
+    cardsAt((seg.kind === 'run' ? seg.items.map((it) => it.id) : [seg.item.id]).filter((id) => id !== cutTurnEnd)));
   // Everything the owner is asked that has no asking call drawn above, under the last item drawn
   // before it was asked (cardPlacement.ts): an owner card, the Super's own open question whose
   // call is folded into an event line or not in the transcript, a member's wait with no card.
@@ -3236,10 +3344,11 @@ export function ChatPane({
   const { items: timedItems, questions: timedQuestions, members: timedMembers } = superView
     ? placedByTime(superQuestionView, placedOwnerCards, callAnchored)
     : NOTHING_TIMED;
+  const cardsBelow = cutAt && timedItems.length ? cardsPastCut(drawnForCards, timedItems, timedQuestions, cutAt) : [];
   let ownerCardsAt: Map<string, SuperQueueItem[]> | null = null;
   const settledOf = (seg: RunSegment<ChatItem>): SuperQueueItem[] => {
     if (!timedItems.length) return [];
-    ownerCardsAt ??= anchorOwnerCards(drawnForCards, timedItems, timedQuestions);
+    ownerCardsAt ??= anchorOwnerCards(drawnForCards, cardsBelow.length ? timedItems.filter((q) => !cardsBelow.includes(q)) : timedItems, timedQuestions);
     const ids = seg.kind === 'run' ? seg.items.map((it) => it.id) : [seg.item.id];
     return ids.flatMap((id) => ownerCardsAt!.get(id) ?? []).filter((q) => threadShows({ item: q.id, sessionId: q.sessionId }));
   };
@@ -3251,12 +3360,12 @@ export function ChatPane({
   const anchoredQuestions = new Set<string>();
   /** The owner cards drawn in their place above; a waiting one with no place goes to the tail. */
   const placedCards = new Set<string>();
-  const questionNodes = (seg: RunSegment<ChatItem>): React.ReactNode[] => [
-    ...cardsOf(seg).map((c) => {
+  const cardNodes = (asks: ReturnType<typeof cardsOf>, timed: readonly SuperQueueItem[]): React.ReactNode[] => [
+    ...asks.map((c) => {
       if (c.live) anchoredQuestions.add(c.item);
       return <SuperQuestionCard key={`question-${c.toolItemId}`} ask={c} session={session} />;
     }),
-    ...settledOf(seg).map((q) => {
+    ...timed.map((q) => {
       if (timedQuestions.has(q.id)) {
         anchoredQuestions.add(q.id);
         return <SuperQuestionCard key={`timed-question-${q.id}`} ask={{ item: q.id, kind: q.kind === 'ask' ? 'ask' : 'question', toolItemId: '', live: true }} session={session} />;
@@ -3274,6 +3383,7 @@ export function ChatPane({
       );
     }),
   ];
+  const questionNodes = (seg: RunSegment<ChatItem>): React.ReactNode[] => cardNodes(cardsOf(seg), settledOf(seg));
   // The accruing tail is the last segment that SHOWS something, not the last segment. An
   // empty thinking block is re-emitted after the run it sat inside (see `segmentToolRuns`),
   // and by array position alone that invisible single would demote the live run from tail to
@@ -3285,7 +3395,7 @@ export function ChatPane({
     if (seg.kind === 'run' || !rendersNothing(seg.item)) break;
     liveTail -= 1;
   }
-  const accruingAt = (i: number) => i === liveTail && session.busy;
+  const accruingAt = (i: number) => i === liveTail && session.busy && !rowsCut;
   /** The live steps line is the turn's tail: it already says the turn is running, with its
    *  clock, so no separate Working line is drawn under it (owner 2026-11-07, every view since
    *  2026-11-28). */
@@ -3448,17 +3558,18 @@ export function ChatPane({
   };
   // "earlier conversation ↑ · resumed" only where he came back after a real break (resumeBreakShown):
   // never where a reconnect, reopen or handoff happened to split the transcript from the live tail.
-  const resumeDivider = showsHistory && (!feed || interleave) && !quietResume && resumeBreakShown(viewHistory, viewItems);
+  const resumeDivider = showsHistory && !historyCut && (!feed || interleave) && !quietResume && resumeBreakShown(viewHistory, viewItems);
   // An interleaved feed's runs inside the conversation: each before the first row that came after
   // it, a run in flight (and anything newer than the last row) after the last row.
   const inlineAt = new Map<RunSegment<ChatItem>, FeedGroup[]>();
   const inlineTail: FeedGroup[] = [];
+  const inlineBelow: FeedGroup[] = [];
   if (feed && inlineFeed.length > 0) {
     const shownSegs = [...(showsHistory ? historySegments : []), ...liveSegments];
     const segTs = (seg: RunSegment<ChatItem>): number => itemTimeMs(seg.kind === 'run' ? seg.items[0] : seg.item);
     const groups = feedGroups(inlineFeed);
     inlinePlacement(groups, shownSegs.map(segTs)).forEach((at, k) => {
-      if (at >= shownSegs.length) { inlineTail.push(groups[k]); return; }
+      if (at >= shownSegs.length) { (cutAt && groups[k].anchor >= cutAt.ts ? inlineBelow : inlineTail).push(groups[k]); return; }
       const seg = shownSegs[at];
       inlineAt.set(seg, [...(inlineAt.get(seg) ?? []), groups[k]]);
     });
@@ -3512,6 +3623,25 @@ export function ChatPane({
     ...liveSegments.flatMap((seg, i) => [...noticeNodes(i), ...dayNodes(seg), ...inlineNodesOf(inlineAt.get(seg)), ...stripNodes(seg), renderSegment(seg, accruingAt(i), stretches), ...questionNodes(seg)]),
     ...noticeNodes(liveSegments.length),
     ...inlineNodesOf(inlineTail),
+    // Rows are left out from here to the chat's end (`nextRowsEnd`). One keyed list with what
+    // follows, so an open card that crosses the cut moves and is never mounted again.
+    ...(rowsCut ? [
+      <div key="rows-cut" data-rows-cut hidden />,
+      ...noticesBelow.map((n) => n.node),
+      ...cardNodes(cutTurnEnd ? cardsAt([cutTurnEnd]) : [], cardsBelow.filter((q) => threadShows({ item: q.id, sessionId: q.sessionId }))),
+      ...inlineNodesOf(inlineBelow),
+    ] : []),
+  ];
+  // ONE keyed list, the history and the live rows: a live row the late history takes over moves
+  // within it and stays the same element, so the hold still finds what he reads, and an open card
+  // stays open. Two lists would mount it again.
+  const transcriptNodes: React.ReactNode[] = [
+    ...(showsHistory ? historyNodes : []),
+    // The kept copy is on screen and the Mac has not answered: said in one line, the read is tried
+    // again on its own (chatSession seedHistory).
+    ...(showsHistory && conv.historyKept ? [<div key="history-kept" className="chat-feed-note" role="status" data-history-kept>{t('chat.history.kept')}</div>] : []),
+    ...(resumeDivider ? [<div key="history-divider" className="chat-history-divider" aria-hidden>earlier conversation ↑ · resumed</div>] : []),
+    ...liveNodes,
   ];
   // A card still waiting on the owner that has NO anchor in what is drawn (it was posted before the
   // first drawn message: behind "Show earlier messages", or in a chat whose window moved on) is
@@ -3564,7 +3694,7 @@ export function ChatPane({
   // line runs unseen, and then the one Thinking line speaks for it.
   const progressItems = superView && !thread ? drawnForCards.slice(liveDrawnFrom).filter((it) => !inClosedRecap.has(it.id)) : conv.items;
   const working = !ended && session.busy
-    && !turnHasVisibleProgress(progressItems, conv.pending.length, !superView);
+    && (rowsCut || !turnHasVisibleProgress(progressItems, conv.pending.length, !superView));
   /** The one live line at the chat's end: with no steps line at the tail, or while the phone compacts. */
   const liveLineShown = compacting || (!stepsLineLive
     && (superView ? working : workingPillShown(!ended && session.busy, conv.pending.length, askRouting != null)));
@@ -3577,6 +3707,9 @@ export function ChatPane({
     // A line's filter showing what was said before a handoff is not an empty chat (ajanda-baglar).
     && viewHistory.length === 0
     && (!feed || (feedLen === 0 && inlineFeed.length === 0 && !feed.loading && !feed.failed));
+
+  // The past has not landed and none of it is on screen (the feed says its own loading).
+  const historyAwaited = !!conv.historyPending && conv.history.length === 0 && !feed?.loading && !feed?.failed;
 
   // ── The feed segment: an agent's past sessions above this conversation (chatFeed.ts) ──
   const feedNodes: React.ReactNode[] = [];
@@ -3682,6 +3815,7 @@ export function ChatPane({
     // still at the bottom (D2).
     isPinned: () => atBottomRef.current,
     isGliding: () => !!glideRef.current,
+    notMountedYet,
     // Declared below with the landing; read only after a render.
     landed: () => landedRef.current,
     hidden: threadUnitHidden,
@@ -3706,7 +3840,7 @@ export function ChatPane({
       if (!el || el.clientHeight === 0) return null;
       // Opened long enough to be read, or touched: the opening is over, nothing lands elsewhere.
       const landed = landedRef.current || lastActivityAtRef.current > openedAtRef.current || performance.now() - openedAtRef.current > OPENING_MS;
-      if (stickRef.current || isAtBottom(el)) return { landed };
+      if (stickRef.current || (!rowsCutRef.current && isAtBottom(el))) return { landed };
       const fold = el.scrollTop;
       const row = itemRows().find((r) => contentTopOf(r, el) + r.getBoundingClientRect().height / (screenScaleOf(el) || 1) > fold);
       const m = session.getModel();
@@ -3744,7 +3878,7 @@ export function ChatPane({
     setScrollTop(el, contentTopOf(row, el) - (at.offset ?? 0));
     prevTopRef.current = el.scrollTop;
     restoreTopRef.current = el.scrollTop;
-    setAtBottom(isAtBottom(el));
+    setAtBottom(!rowsCutRef.current && isAtBottom(el));
     captureAnchor();
   });
   const openedAtRef = useRef(performance.now());
@@ -3762,6 +3896,24 @@ export function ChatPane({
     jumpHeldRef.current = true;
     goToUnread(firstUnread, { instant: true });
   }, [superView, unreadReady, historyPending, firstUnread, releaseToItem, unreadRowOf, setStick, goToUnread, thread, session]);
+  /** A question's card that trails the chat while rows are left out above it: the window moves to
+   *  the end first, or those rows would land between him and the card he was sent to. */
+  const showEndFor = useCallback((item: string) => {
+    if (!rowsCutRef.current) return;
+    const card = unreadRowOf({ key: '', ts: 0, itemId: null, question: item });
+    const cut = contentRef.current?.querySelector(':scope > [data-rows-cut]');
+    if (card && cut && !(cut.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
+    heldAnchorRef.current = null;
+    setFirstShownState(Number.MAX_SAFE_INTEGER);
+    setRowsEndState(Number.MAX_SAFE_INTEGER);
+  }, [unreadRowOf]);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return undefined;
+    const onMount = () => setRowsEndState(Number.MAX_SAFE_INTEGER);
+    el.addEventListener(MOUNT_ROWS_EVENT, onMount);
+    return () => el.removeEventListener(MOUNT_ROWS_EVENT, onMount);
+  }, []);
   // The doors to a question (the agenda's waiting row): showQuestionCard asks this pane through
   // the event, and the pane goes straight to the card.
   useEffect(() => {
@@ -3775,12 +3927,13 @@ export function ChatPane({
       // drawn but whose question unit the filter hides still lands normally.
       setStick(false);
       jumpHeldRef.current = true;
+      showEndFor(detail.item);
       goToUnread(superUnread.units.find((u) => u.question === detail.item) ?? { key: `q:${detail.item}`, ts: 0, itemId: null, question: detail.item });
       detail.landed = 'card';
     };
     el.addEventListener(SUPER_QUESTION_EVENT, onDoor);
     return () => el.removeEventListener(SUPER_QUESTION_EVENT, onDoor);
-  }, [superView, setStick, goToUnread, superUnread.units]);
+  }, [superView, setStick, goToUnread, showEndFor, superUnread.units]);
   /** The jump button takes the focus from the composer and unmounts at the bottom: the typing goes
    *  back to the composer, on a pointer screen only (under a finger the keyboard would pop up). */
   const refocusComposer = () => { if (window.matchMedia('(hover: hover)').matches) session.focus(); };
@@ -3968,7 +4121,7 @@ export function ChatPane({
             // pane's own write (plan r1 C3/E4).
             const readerMoving = metrics.userDriven || performance.now() - inputAt() < SCROLL_SETTLE_MS;
             if (!jumpHeldRef.current) {
-              const stick = nextStickToBottom(stickRef.current, metrics);
+              const stick = !rowsCutRef.current && nextStickToBottom(stickRef.current, metrics);
               // The Super chat follows again only when HE brings the view to the bottom: the
               // follow's own stop near the end, a clamp or a hold never re-arms it (rule C).
               setStick(stick && !stickRef.current && !readerMoving ? false : stick, true);
@@ -3976,7 +4129,7 @@ export function ChatPane({
             // In the Super chat the composer folds on his own scroll only, never on the follow's
             // hold (a report landing must not fold it under him on a phone, r1 E7).
             const stuckNow = stickRef.current;
-            const bottomNow = isAtBottom(metrics);
+            const bottomNow = !rowsCutRef.current && isAtBottom(metrics);
             atBottomRef.current = bottomNow;
             scrollMirror(() => {
               setComposerFolded((prev) => (!readerMoving && !stuckNow ? prev : nextComposerFolded(prev, stuckNow, metrics)));
@@ -3984,6 +4137,7 @@ export function ChatPane({
             });
             restoreTopRef.current = nextRestoreTop(restoreTopRef.current, metrics);
             prevTopRef.current = el.scrollTop;
+            extendRows(true, readerMoving);
             syncRail();
             // The hold moves with the reader: wherever they have just come to rest is the new
             // "don't move me from here". A pinned view needs no hold — the bottom is its own
@@ -4007,7 +4161,7 @@ export function ChatPane({
             // mutated, so they cost no layout, and the settle writes nothing unless something
             // really moved.
             if (stickRef.current) heldAnchorRef.current = null;
-            else if (!glideRef.current) { holdAnchorSteady(); captureAnchor(); }
+            else if (!glideRef.current && !holdReleasedRef.current) { holdAnchorSteady(); captureAnchor(); }
             // Reading upwards past the window's ceiling extends it, so scrolling back
             // through a long conversation feels continuous rather than like hitting a wall.
             //
@@ -4091,6 +4245,14 @@ export function ChatPane({
             if (intent) markActivity();
             markIntent(intent);
             armRevealFromInput(intent);
+            // The scroller's end is not the chat's end while rows are left out: End goes to the latter.
+            if (rowsCutRef.current && (e.key === 'End' || (e.key === 'ArrowDown' && e.metaKey))
+              && !(e.target as Element).closest('input, textarea, select, [contenteditable="true"]')) {
+              e.preventDefault();
+              jumpHeldRef.current = false;
+              stopGlideRef.current();
+              placeAtBottom(null);
+            }
           }}
           onClick={(e) => {
             // Click-to-focus, mirroring how clicking anywhere in an xterm focuses its input:
@@ -4161,17 +4323,18 @@ export function ChatPane({
               </button>
             )}
             {feed && feedNodes}
+            {/* The past is on its way (a busy Mac can take many seconds): said, never an empty chat
+                that looks like a new one; if it does not come, that is said with a Retry. */}
+            {historyAwaited && (conv.historyFailed
+              ? (
+                <div className="chat-feed-note" role="alert" data-history-failed>
+                  {t('aiteam.history.failedRead')}{' '}
+                  <button type="button" className="chat-feed-link" onClick={() => session.retryHistory?.()} data-history-retry>{t('aiteam.history.retry')}</button>
+                </div>
+              )
+              : <div className="chat-feed-note chat-history-loading" role="status" data-history-loading>{t('aiteam.history.loading')}</div>)}
             {headCards}
-            {showsHistory && (
-              <>
-                {historyNodes}
-                {/* The kept copy is on screen and the Mac has not answered: said in one line, the
-                    read is tried again on its own (chatSession seedHistory). */}
-                {conv.historyKept && <div className="chat-feed-note" role="status" data-history-kept>{t('chat.history.kept')}</div>}
-                {resumeDivider && <div className="chat-history-divider" aria-hidden>earlier conversation ↑ · resumed</div>}
-              </>
-            )}
-            {liveNodes}
+            {transcriptNodes}
             {/* His messages sent while the wire comes back: his bubbles from the tap (sohbet-anlik-acilis). */}
             {!readOnly && <OutboxBubbles session={session} />}
             {/* His voice messages sent before their words (owner 2026-12-07): at the end, as his own. */}
@@ -4474,6 +4637,7 @@ export function ChatPane({
           stage={phoneStage.view}
           stageLoading={phoneStage.loading}
           jobs={phoneJobs}
+          syncRows={phoneSyncRows}
           onJob={openPhoneJob}
           vault={vault}
           onClose={() => { setPhonePage(null); setPhoneFocus(null); }}

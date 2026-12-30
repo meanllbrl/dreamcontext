@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { Command } from 'commander';
 import { createProgram } from '../../src/cli/program.js';
 import { createProgramFor, lazyCommandNames } from '../../src/cli/lazy-program.js';
+import { TOP_LEVEL_COMMANDS } from '../../src/cli/command-names.js';
 
 /**
  * The lazy start (`src/cli/lazy-program.ts`) must build, for every top-level command, exactly the
@@ -27,6 +28,8 @@ describe('lazy program', () => {
 
   it('answers for every top-level name and alias of the full tree, and nothing else', () => {
     expect([...lazyCommandNames()].sort()).toEqual([...topNames].sort());
+    // The import-free copy the prompt hook reads.
+    expect([...TOP_LEVEL_COMMANDS].sort()).toEqual([...topNames].sort());
   });
 
   it('declines a start that names no command, so the full tree handles it', async () => {

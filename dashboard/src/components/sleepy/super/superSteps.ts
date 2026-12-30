@@ -1,19 +1,20 @@
 import { toolResultText } from '../chat/chatEntities';
 import { actionText, toolAction } from '../chat/toolAction';
 import { describeDreamAction, dreamActionPhrase, dreamOutcome, parseDreamActions } from '../chat/dreamCommand';
+import { perItem, sameItems } from '../../../lib/perItem';
 import type { ChatToolItem } from '../chatSession';
 
 /** The pure half of `SuperStepsLine`: what a step is called, whether it failed, how long a turn took. */
 
 /** A step failed: the tool said so, or a dreamcontext call printed its `✗` (DreamActionCard's rule). */
-export function stepFailed(item: ChatToolItem): boolean {
+export const stepFailed = perItem((item: ChatToolItem): boolean => {
   if (item.status === 'error') return true;
   if (item.name !== 'Bash' || item.result === undefined) return false;
   const command = (item.input as { command?: unknown } | null)?.command;
   const actions = parseDreamActions(typeof command === 'string' ? command : undefined);
   if (!actions.length) return false;
   return dreamOutcome(toolResultText(item.result), actions[0].domain)?.tone === 'error';
-}
+});
 
 /**
  * One step in plain words, in the tense of its status, with no raw command in it. `generic`: the
@@ -21,7 +22,7 @@ export function stepFailed(item: ChatToolItem): boolean {
  * action, no subject left once the raw command is stripped, no description of its own. Such a
  * phrase never stands as a job's line (owner 26 Nov: "ne oluyor ne bitiyor").
  */
-export function stepPhrase(item: ChatToolItem): { text: string; quiet: boolean; generic: boolean } {
+export const stepPhrase = perItem((item: ChatToolItem): { text: string; quiet: boolean; generic: boolean } => {
   const command = item.name === 'Bash' ? (item.input as { command?: unknown } | null)?.command : undefined;
   const dream = parseDreamActions(typeof command === 'string' ? command : undefined);
   const action = toolAction(item.name, item.input, item.status);
@@ -33,7 +34,21 @@ export function stepPhrase(item: ChatToolItem): { text: string; quiet: boolean; 
   const described = typeof (item.input as { description?: unknown } | null)?.description === 'string'
     && ((item.input as { description: string }).description).trim() !== '';
   return { text: actionText({ ...action, subject }), quiet: action.quiet, generic: !subject && !described };
-}
+});
+
+/** What one landed step changed in the brain, each write by its label (see `stepChanges`). */
+const changesOf = perItem((item: ChatToolItem): readonly string[] => {
+  if (item.name !== 'Bash' || item.status !== 'done' || stepFailed(item) || stepPhrase(item).quiet) return [];
+  const command = (item.input as { command?: unknown } | null)?.command;
+  return parseDreamActions(typeof command === 'string' ? command : undefined).flatMap((action) => {
+    const view = describeDreamAction(action);
+    if (view.tone === 'read') return [];
+    // A status (or any verb that is a question bare and an order with a value) reads with its new value.
+    return [view.verbKey === 'status' && action.args.length >= 2
+      ? `${view.label} → ${action.args[action.args.length - 1]}`
+      : view.label];
+  });
+});
 
 /**
  * What a landed stretch CHANGED in the brain, by name, in order: "Task created", "Task status →
@@ -47,15 +62,7 @@ export function stepChanges(items: readonly ChatToolItem[]): string[] {
   const order: string[] = [];
   const seen = new Map<string, number>();
   for (const item of items) {
-    if (item.name !== 'Bash' || item.status !== 'done' || stepFailed(item) || stepPhrase(item).quiet) continue;
-    const command = (item.input as { command?: unknown } | null)?.command;
-    for (const action of parseDreamActions(typeof command === 'string' ? command : undefined)) {
-      const view = describeDreamAction(action);
-      if (view.tone === 'read') continue;
-      // A status (or any verb that is a question bare and an order with a value) reads with its new value.
-      const label = view.verbKey === 'status' && action.args.length >= 2
-        ? `${view.label} → ${action.args[action.args.length - 1]}`
-        : view.label;
+    for (const label of changesOf(item)) {
       if (!seen.has(label)) order.push(label);
       seen.set(label, (seen.get(label) ?? 0) + 1);
     }
@@ -93,4 +100,18 @@ export function liveLabel(items: readonly ChatToolItem[], waiting: boolean, t: (
 /** The turn's running clock on the live line: "0 s", "28 s", then minutes as `stepsDuration`. */
 export function turnClock(ms: number, t: (key: string) => string): string {
   return ms < 1000 ? t('super.steps.seconds').replace('{n}', '0') : stepsDuration(ms, t);
+}
+
+/** What `SuperStepsLine` is drawn from. */
+interface LineProps {
+  items: readonly object[]; stillAccruing: boolean; waiting?: boolean; hidden?: boolean;
+  startedAt?: number; replyGroup?: string; onOpenFile: (path: string) => void;
+}
+
+/** The pane folds its steps into fresh lists on every token, around the same step objects: a line
+ *  whose steps are the ones it drew stays as it is. */
+export function sameLine(a: LineProps, b: LineProps): boolean {
+  return a.startedAt === b.startedAt && a.hidden === b.hidden && a.stillAccruing === b.stillAccruing
+    && a.waiting === b.waiting && a.onOpenFile === b.onOpenFile && a.replyGroup === b.replyGroup
+    && sameItems(a.items, b.items);
 }

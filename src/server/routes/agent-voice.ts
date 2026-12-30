@@ -60,7 +60,8 @@ import { score, pick, type Candidate, type Verdict } from '../../lib/voice/garbl
 import { contextFor, normalizeLanguage, type LanguageContext } from '../../lib/voice/languageContext.js';
 import { cueAudio, prerenderCue } from '../../lib/voice/cue.js';
 import { isLoopback } from './agent-spawn-shared.js';
-import { WINDOW_TOKEN_HEADER, channelFor, identityOf } from '../../lib/window-control.js';
+import { identityOf } from '../../lib/window-control.js';
+import { callerToken } from '../window-keys.js';
 import { readFileSync } from 'node:fs';
 import { readVerbatim, verbatimRatio } from '../../lib/voice/verbatim.js';
 import {
@@ -498,12 +499,9 @@ export async function handleVoiceRetranscribe(req: IncomingMessage, res: ServerR
     sendError(res, 403, 'local_only', 'Retranscribing a take is only possible from a chat on this machine.');
     return;
   }
-  const token = channelFor(req.headers[WINDOW_TOKEN_HEADER]);
-  const who = token ? identityOf(token) : null;
-  if (!who) {
-    sendError(res, 401, 'not_a_chat', 'Only an agent running in a dreamcontext chat can retranscribe its own voice takes.');
-    return;
-  }
+  const token = await callerToken(req, res, 'Only an agent running in a dreamcontext chat can retranscribe its own voice takes.');
+  const who = token && identityOf(token);
+  if (!who) return;
   const body = (await parseJsonBody(req).catch(() => null)) ?? {};
   const rawLang = typeof body.language === 'string' ? body.language.trim() : '';
   const forcedLang = rawLang ? normalizeLanguage(rawLang) : null;

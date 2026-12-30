@@ -219,7 +219,7 @@ export interface RawFreshness {
 /** Optional binding that writes a bound objective's KR `metric.current` on sync. */
 export interface Binding {
   objective: string;
-  /** `latest` → the default series' last point; `series:<name>` → that series'. */
+  /** `latest` → the insight's headline (`headline.ts`: a total, or the first series); `series:<name>` → that series' last point. */
   value: string;
 }
 
@@ -799,7 +799,7 @@ export interface InsightCache {
   granularity: Granularity;
   unit: string | null;
   series: Series[];
-  /** The bound value (last point of the binding series), or null. */
+  /** The headline at the last sync, or null. An older cache may hold the first part's value: read it through `pickHeadline`. */
   latest: number | null;
   /** Redacted error message from the last failed sync, or null. */
   error: string | null;

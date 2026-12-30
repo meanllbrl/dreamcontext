@@ -45,6 +45,9 @@ function project(at: string): { root: string; ctx: string; data: string } {
   return { root: at, ctx: join(at, '_dream_context'), data };
 }
 
+/** What a push of HEAD to a remote whose `main` was just fetched sends. */
+const TO_MAIN = { tip: 'HEAD', team: 'origin/main', has: ['origin/main'] };
+
 describe('the general stage (K5: never touches apps/)', () => {
   it('`git add -A` never takes app data, and the exclusion keeps a force-added entry exactly as it was', () => {
     const p = project(join(base, 'p'));
@@ -127,14 +130,14 @@ describe('the push gate (back door)', () => {
   it('clean: nothing held', () => {
     const { p } = withRemote();
     git(p.root, 'add', '-A'); git(p.root, 'commit', '-q', '-m', 'ignore line');
-    expect(appDataInPushRange(p.root, p.ctx, 'origin/main', { home })).toBeNull();
+    expect(appDataInPushRange(p.root, p.ctx, TO_MAIN, { home })).toBeNull();
   });
 
   it('data of an app this Mac does not share, added in one commit and deleted in the next, is still held', () => {
     const { p } = withRemote();
     git(p.root, 'add', '-f', '_dream_context/apps/yuk/yuk-bildir.json'); git(p.root, 'commit', '-q', '-m', 'oops');
     git(p.root, 'rm', '-q', '--cached', '_dream_context/apps/yuk/yuk-bildir.json'); git(p.root, 'commit', '-q', '-m', 'undo');
-    expect(appDataInPushRange(p.root, p.ctx, 'origin/main', { home })).toContain('_dream_context/apps/yuk/yuk-bildir.json');
+    expect(appDataInPushRange(p.root, p.ctx, TO_MAIN, { home })).toContain('_dream_context/apps/yuk/yuk-bildir.json');
   });
 
   it('data that arrives only in a merge commit\'s resolution is held', () => {
@@ -146,14 +149,14 @@ describe('the push gate (back door)', () => {
     git(p.root, 'merge', '-q', '--no-ff', '--no-commit', 'side');
     git(p.root, 'add', '-f', '_dream_context/apps/yuk/yuk-bildir.json');
     git(p.root, 'commit', '-q', '-m', 'merge');
-    expect(appDataInPushRange(p.root, p.ctx, 'origin/main', { home })).toContain('not_shared_here');
+    expect(appDataInPushRange(p.root, p.ctx, TO_MAIN, { home })).toContain('not_shared_here');
   });
 
   it('a different letter case is held too', () => {
     const { p } = withRemote();
     git(p.root, 'update-index', '--add', '--cacheinfo', `100644,${blob(p.root, '{}')},_dream_context/Apps/yuk/x.json`);
     git(p.root, 'commit', '-q', '-m', 'case');
-    expect(appDataInPushRange(p.root, p.ctx, 'origin/main', { home })).not.toBeNull();
+    expect(appDataInPushRange(p.root, p.ctx, TO_MAIN, { home })).not.toBeNull();
   });
 });
 

@@ -328,6 +328,7 @@ export const SERVER_WRITTEN_OPENINGS = [
   '[Request interrupted', '[ran in chat]', '[delegated-session event]', 'The previous turn ', 'Your previous turn was stopped',
   'The "Go to development" hand-off', '[dreamcontext server] ',
   'The usage limit that stopped this chat has reset.', '[dreamcontext] The app was restarted while you were', '[server] ',
+  '[dreamcontext] Your session ended while your background work', '[dreamcontext] The app closed your session to free memory',
   '[secret submitted', 'Checklist: ', 'MCP connected: ', 'MCP skipped: ', 'Stop hook feedback:', '[super answer]', '[super owed]',
   '[super recap]', '[super handover]', '[super fresh]', '<dreamcontext-card-feedback>', '<super-undelivered>',
   // A rotated pane's fresh session (context-watch.ts `handoffContinuePrompt`): an order to the agent.
@@ -503,3 +504,7 @@ export function landingFor(unit: 'prose' | 'question', rowHeight: number, viewHe
  *  `detail.item` the question; the pane sets `detail.landed` to what it went to. */
 export const SUPER_QUESTION_EVENT = 'dc:super-question';
 export interface SuperQuestionDetail { item: string; landed?: 'card' }
+
+/** Bubbles from a chat's `[data-rows-cut]` mark: its pane mounts the rows left out below, for a
+ *  door that looks for a card inside one of them (`showOwnerCard`). */
+export const MOUNT_ROWS_EVENT = 'dc:chat-mount-rows';

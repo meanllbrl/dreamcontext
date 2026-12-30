@@ -582,8 +582,7 @@ html:has(.dc-notch) #root {
   border-radius: var(--radius-full);
   background: var(--color-bg-secondary);
 }
-.dc-agent-avatar img { width: 100%; height: 100%; border-radius: var(--radius-full); object-fit: cover; }
-.dc-agent-avatar__initial { color: var(--color-text-secondary); font-size: 0.75em; font-weight: var(--font-weight-semibold); }
+.dc-agent-avatar img { border-radius: var(--radius-full); }
 .dc-agent-avatar.is-working::after {
   content: '';
   position: absolute;
@@ -600,7 +599,6 @@ html:has(.dc-notch) #root {
 /* The pill's right ear: running automations' faces, and how much waits in the inbox. */
 .dc-notch__agents { display: inline-flex; padding: 0 var(--space-1); }
 .dc-notch__agents .dc-agent-avatar + .dc-agent-avatar { margin-left: -6px; box-shadow: 0 0 0 1.5px var(--notch-surface); }
-.dc-notch__agents .dc-agent-avatar__initial { font-size: 10px; }
 .dc-notch__inbox {
   min-width: var(--space-5);
   padding: 0 var(--space-1);

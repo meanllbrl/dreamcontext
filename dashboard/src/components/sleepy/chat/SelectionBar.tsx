@@ -77,8 +77,9 @@ const coarse = () => !!window.matchMedia?.('(pointer: coarse)').matches;
 
 /** A sandboxed frame's half on the host: its reports, from its own window only. A desktop frame
  *  must also hold the focus, as one the owner just selected in does; a touch does not move focus. */
-export function useFrameSelection(frameRef: RefObject<HTMLIFrameElement | null>, onCommented?: () => void): void {
-  const scope = useContext(ScopeContext);
+export function useFrameSelection(frameRef: RefObject<HTMLIFrameElement | null>, onCommented?: () => void, off = false): void {
+  const around = useContext(ScopeContext);
+  const scope = off ? null : around;
   const item = useContext(SelectionItemContext);
   const commented = useRef(onCommented);
   commented.current = onCommented;

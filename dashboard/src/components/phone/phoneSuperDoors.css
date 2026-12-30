@@ -68,6 +68,9 @@ body[data-phone-glass] .pg-super-agenda :is(.super-agenda, .agenda-col, .agenda-
 body[data-phone-glass] .pg-super-empty { margin: 32px 0; text-align: center; color: var(--pg-ink-muted); font-size: 15px; }
 
 /* ─── Stage rows ─── */
+/* The running jobs: the Agenda's touch rows, which run edge to edge and pad themselves. */
+body[data-phone-glass] .pg-super-stage-running { height: auto; margin: 0 -16px; }
+body[data-phone-glass] .pg-super-stage-running .pg-super-stage-h { margin: 16px 16px 4px; }
 body[data-phone-glass] .pg-super-stage-h {
   margin: 16px 0 4px;
   font-size: 13px;

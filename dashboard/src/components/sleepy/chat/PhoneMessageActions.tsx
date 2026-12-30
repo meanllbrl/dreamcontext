@@ -145,7 +145,7 @@ export function usePhoneMessageGestures({ enabled, onReply, ownFocus = false, pr
       // "Select text" handed this message to the browser's own selection: no gesture on it.
       if (e.currentTarget.hasAttribute('data-pg-select')) return;
       // A control inside the message (a link, a chip, a button) keeps its own press.
-      const control = (e.target as Element).closest('a, button, input, textarea, select, audio, video, [role="button"]');
+      const control = (e.target as Element).closest('a, button, input, textarea, select, audio, video, [role="button"], [role="slider"]');
       if (control && !(pressOk && control.matches(pressOk) && e.currentTarget.contains(control))) return;
       end();
       const row = e.currentTarget;

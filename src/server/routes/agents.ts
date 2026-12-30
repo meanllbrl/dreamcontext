@@ -47,6 +47,7 @@ import { isSafeAutomationSlug, readManifestFrontmatter } from '../../lib/agents/
 import { reservedVaultAtPath } from '../../lib/vaults.js';
 import { cadenceLabel, getRunTarget, listAutomations, parsePattern, resolveMemberPhoto, runChildAlive } from '../../lib/automations/store.js';
 import { readThread } from '../../lib/automations/threads.js';
+import { toldText } from '../../lib/threads/post-blocks.js';
 import { listInboxRows, type InboxRow } from '../../lib/owner-inbox.js';
 import { findTaskHead, readTaskJobs } from '../../lib/agents/task-jobs.js';
 import { warmTaskHeads } from '../warm-task-heads.js';
@@ -94,9 +95,11 @@ import {
   isPreviewTruncation,
   receivePhoto,
   sendPhotoFile,
+  warmPhotoThumb,
   storeAgentPhoto,
 } from './automations.js';
 import { removeAgentPhotoFiles } from '../../lib/agents/photo.js';
+import { photoVersion } from '../../lib/agents/photo-version.js';
 
 const agentLists = lastKnown<ReturnType<typeof listAgentSummaries>>();
 
@@ -122,6 +125,8 @@ export interface AgentSummary {
   slug: string;
   title: string;
   hasPhoto: boolean;
+  /** That photo's version (`photoVersion`), for the address its face asks; null without one. */
+  photoVersion: string | null;
   description: string;
   /** Its one line "what it does" (frontmatter `summary`), null when he never wrote one: the
    *  member panel's head line, never derived from the prompt. */
@@ -235,11 +240,13 @@ export function summarizeAgent(
   const where = readOnly ? { here: true as const } : placement(contextRoot, target.slug, target.owner ?? null, home);
   const owner = agent?.owner ?? target.owner ?? null;
   const usage = agentUsage(contextRoot, target.slug, scan);
+  const photo = resolveMemberPhoto(contextRoot, target.slug, target.photo, home);
   const now = new Date();
   return {
     slug: target.slug,
     title: target.agentTitle || target.title,
-    hasPhoto: resolveMemberPhoto(contextRoot, target.slug, target.photo, home) !== null,
+    hasPhoto: photo !== null,
+    photoVersion: photoVersion(photo),
     description: target.prompt.trim().slice(0, DESCRIPTION_MAX_CHARS),
     summary: readMemberSummary(agent?.path ?? target.path),
     soulExcerpt: soulExcerpt(target.soul ?? ''),
@@ -989,7 +996,7 @@ export async function handleAgentsPhotoGet(
 ): Promise<void> {
   try {
     const agent = isSafeAutomationSlug(params.slug) ? getAgent(contextRoot, params.slug) : null;
-    sendPhotoFile(res, agent ? resolveMemberPhoto(contextRoot, agent.slug, agent.photo) : null, req);
+    await sendPhotoFile(res, agent ? resolveMemberPhoto(contextRoot, agent.slug, agent.photo) : null, req);
   } catch {
     sendError(res, 404, 'no_photo', 'This agent has no photo.');
   }
@@ -1016,6 +1023,7 @@ export async function handleAgentsPhotoUpload(
   try {
     const rel = storeAgentPhoto(contextRoot, slug, image);
     updateAgent(contextRoot, slug, { photo: rel });
+    warmPhotoThumb(resolveMemberPhoto(contextRoot, slug, rel));
     telegramHub()?.refreshIdentity(slug);
     sendSummary(res, contextRoot, slug);
   } catch (err) {
@@ -1116,7 +1124,7 @@ export function buildStageView(contextRoot: string, slug: string, now: Date = ne
     .map((e) => ({ slug: s, e })));
   posts.sort((a, b) => (a.e.id < b.e.id ? 1 : a.e.id > b.e.id ? -1 : 0));
   const reports = posts.slice(0, STAGE_REPORTS).map(({ slug: s, e }) => ({
-    slug: s, id: e.id, runId: e.runId, at: e.at, text: e.text, files: e.files ?? [],
+    slug: s, id: e.id, runId: e.runId, at: e.at, text: toldText(e), files: e.files ?? [],
   }));
   const seen = new Set<string>();
   const files: StageView['files'] = [];

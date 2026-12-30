@@ -37,7 +37,7 @@ export interface ClaudeLaunchSite {
 export const CLAUDE_LAUNCH_SITES: readonly ClaudeLaunchSite[] = [
   // ─── Sessions the owner sees ─────────────────────────────────────────────
   {
-    file: 'src/server/routes/agent-chat.ts', within: 'startChatSession', kinds: ['flag'],
+    file: 'src/server/routes/agent-chat.ts', within: 'openChatSession', kinds: ['flag'],
     builder: 'src/server/routes/agent-chat.ts#chatChildArgs',
     observation: { surface: 'chat, member chat and scoped card chat' },
     base: ['src/server/routes/agent-chat.ts#startChatSession', 'src/server/routes/agent-chat.ts#chatSpawnCommand'],
@@ -100,7 +100,7 @@ export const CLAUDE_LAUNCH_SITES: readonly ClaudeLaunchSite[] = [
 
   // ─── Background runs and probes (nothing on a screen) ────────────────────
   {
-    file: 'src/server/access/judge-run.ts', within: 'runJudge', kinds: ['flag'],
+    file: 'src/server/access/judge-run.ts', within: 'runOnce', kinds: ['flag'],
     builder: 'src/lib/access/judge.ts#judgeArgs',
     observation: { noScreen: 'the access judges: only their verdict reaches a card' },
     base: [],

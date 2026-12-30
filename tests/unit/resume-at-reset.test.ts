@@ -108,7 +108,9 @@ describe('the route arms it only under Continue, and cancels it', () => {
     const at = route.indexOf('const writeOwnerTurn = (raw: string, source: OwnerTurnSource, opts:');
     expect(route.slice(at, at + 4500)).toMatch(/ownerSeq \+= 1;\s*ownerCancelsResume\(\);/);
     expect(route).toMatch(/const ownerCancelsResume = \(\): void => \{\s*resumeAtReset\.cancel\(\);/);
-    expect(route.match(/resumeAtReset\.cancel\(\);\n(    unregisterResumePane\(\);\n)?    stopPing\(\);/g)?.length).toBe(2);
+    // The drain, and the list of releases the exit (and a failed opening) runs.
+    expect(route).toMatch(/resumeAtReset\.cancel\(\);\n    stopPing\(\);/);
+    expect(route).toMatch(/\(\) => resumeAtReset\.cancel\(\),\n      \(\) => unregisterResumePane\(\),\n      \(\) => stopPing\(\),/);
   });
   it('the rule is read again when it fires: a switch to Stop since arming sends nothing', () => {
     const at = route.indexOf('resumeAtReset.arm(until, () => {');

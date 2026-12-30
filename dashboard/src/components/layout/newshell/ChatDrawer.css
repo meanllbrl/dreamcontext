@@ -988,3 +988,14 @@
 .ns-dr-ico--team { display: inline-flex; align-items: center; justify-content: center; }
 .ns-dr-ico--team svg { width: 16px; height: 16px; }
 .ns-dr-count { margin-left: auto; color: var(--color-text-tertiary); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
+
+/* A chat's row is its tab (owner 2026-12-26): the ✕ comes over the end mark on hover or focus. */
+.ns-dr-tab > .ns-dr-win { flex: 1 1 auto; min-width: 0; }
+.ns-dr-tab:is(:hover, :focus-within) > .ns-dr-win :is(.ns-mark, .ns-mark-spin) { visibility: hidden; }
+.ns-dr-shell {
+  flex: none;
+  margin-right: var(--space-1);
+  color: var(--color-text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+}

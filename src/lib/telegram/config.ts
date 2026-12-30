@@ -30,6 +30,8 @@ import {
 } from './contract.js';
 import { keyPath, realPath } from '../real-path.js';
 import type { RoomLang } from './room-lines.js';
+import { readJob, type RoomJob } from '../access/job.js';
+import { failedCheck, isGrantId, isMessageDomain, readCheck, readYes, type Check, type GrantId, type MessageDomain, type Yes } from '../access/domains.js';
 
 export type ConfigFile = 'bot.json' | 'poll.json' | 'turns.json' | 'forward.json';
 
@@ -251,16 +253,20 @@ export interface RoomRequest {
   own?: true;
   /** The person who asked (`tg:<id>` | `slack:<team>:<user>`), slack-izin-profili D7. */
   personId?: string;
-  /** G0: the owner pressed Onayla on the card that showed these words. Written ONLY by the
-   *  Telegram card handler after the presser check, or the Mac request card's answer with the owner
-   *  key (slack-uye-botlari C2); honoured only when `at` is after this
-   *  process started and the record's hash is the one this process wrote. `grant`: no card went,
-   *  the person's granted domains cover every domain the request names (rule 2juqp6yltw: a domain
-   *  the owner granted is never asked again); written only by the room runner's own check. */
-  pressed?: { via: 'telegram' | 'mac' | 'grant'; at: number };
-  /** The catalog domains the request names (the scope judge's, never `other`): what a request
-   *  card's "Always" grants. Absent on a request from before. */
-  domains?: string[];
+  /** G0, izin-genis C5: the owner's yes and what it rests on. `press`: he pressed the card that showed
+   *  these words (the Telegram handler after its presser check, or the Mac with the owner key);
+   *  `line` / `grant`: no card went, a line he typed or his grants cover it (rule 2juqp6yltw), written
+   *  only by the room runner's own check. Tested again before every use (`yesStands`); void when this
+   *  file was changed from outside. */
+  yes?: Yes;
+  /** What the check found in these words. Absent, from before or from outside: failed. */
+  check?: Check;
+  /** The domains his press opened for this one request (never written to the profile). */
+  once?: MessageDomain[];
+  /** What the open card's "Hep yap" grants. */
+  grants?: GrantId[];
+  /** The room was told it started (a reaction or a line): said once, over tries and restarts. */
+  started?: true;
   /** An own request only: ONLY what he typed or said (no forward, quote, replied-to or shared
    *  message, no file line), for the owner-words ledger; gone once delivered. */
   ownWords?: string;
@@ -282,6 +288,11 @@ export interface RoomRequest {
   /** The files its message(s) carried, by the carrier's id (Slack `F…`): what `super room file` may
    *  fetch for it whoever asked. */
   files?: { id: string; name: string }[];
+  /** A Slack request that starts a job (izin-varsayilan C6): what continues it in its thread, and
+   *  his yes for it. Written only by the room runner; void when this file was changed from outside. */
+  job?: RoomJob;
+  /** The request whose job this one continues; it starts none of its own. */
+  of?: string;
 }
 
 export interface RoomFile {
@@ -340,7 +351,6 @@ function isRoomFile(v: unknown, chatId: RoomKey): v is RoomFile & { roomHash?: s
     && (r.silentTold === undefined || (Array.isArray(r.silentTold) && (r.silentTold as unknown[]).every((x) => typeof x === 'string' && PERSON_ID_SHAPE.test(x))))
     && (r.requests as unknown[]).every((q) => {
       const x = q as Record<string, unknown> | null;
-      const pressed = x?.pressed as Record<string, unknown> | undefined;
       return !!x && typeof x.id === 'string' && ROOM_REQUEST_ID_RE.test(x.id)
         && ['open', 'held', 'approved', 'refused', 'done'].includes(String(x.status))
         && typeof x.superId === 'string' && Number.isSafeInteger(x.authorId) && typeof x.authorLabel === 'string'
@@ -354,18 +364,16 @@ function isRoomFile(v: unknown, chatId: RoomKey): v is RoomFile & { roomHash?: s
         && (x.lang === undefined || x.lang === 'tr' || x.lang === 'en')
         && (x.files === undefined || (Array.isArray(x.files) && (x.files as unknown[]).every((f) => !!f && typeof (f as { id?: unknown }).id === 'string' && typeof (f as { name?: unknown }).name === 'string')))
         && (x.ownWords === undefined || typeof x.ownWords === 'string')
-        && (x.domains === undefined || (Array.isArray(x.domains) && x.domains.length <= 8 && (x.domains as unknown[]).every((d) => typeof d === 'string' && /^[a-z.]{1,24}$/.test(d))))
-        && (x.saidHash === undefined || (typeof x.saidHash === 'string' && /^[0-9a-f]{64}$/.test(x.saidHash)))
-        && (pressed === undefined || (!!pressed && typeof pressed === 'object' && (pressed.via === 'telegram' || pressed.via === 'mac' || pressed.via === 'grant') && typeof pressed.at === 'number' && Object.keys(pressed).length === 2));
+        && (x.saidHash === undefined || (typeof x.saidHash === 'string' && /^[0-9a-f]{64}$/.test(x.saidHash)));
     });
 }
 
-/** When this process started: a `pressed` mark older than this was not written by this process. */
-const ROOM_PROCESS_START = Date.now();
-
 /** The hash this process last wrote for each room file (slack-izin-profili G0). A file whose hash
- *  is not this one was written by someone else: every `own` and `pressed` in it is void. */
+ *  is not this one was written by someone else: every `own`, `yes` and `check` in it is void. */
 const roomHashes = new Map<string, string>();
+
+/** Tests only: forget what this process wrote (a restart). */
+export function _resetRoomMemory(): void { roomHashes.clear(); }
 
 function roomHashOf(room: RoomFile): string {
   return createHash('sha256').update(JSON.stringify(room)).digest('hex');
@@ -373,8 +381,9 @@ function roomHashOf(room: RoomFile): string {
 
 /** The room's record; a fresh one when it is absent or unreadable (a refusal never widens anything:
  *  it only forgets the room's conversation and its requests). A record this process did not write
- *  (its hash is not the one in memory, or not its own) keeps its requests but loses every `own`
- *  and `pressed`: it fails toward the owner's card, never past it. */
+ *  (its hash is not the one in memory, or not its own) keeps its requests but loses every `own`,
+ *  `yes`, `check` and job: it fails toward the owner's card, never past it. The first read after a start
+ *  adopts a file whose own hash is right, so a restart keeps a yes (the rule of `people.json`). */
 export function readRoom(scope: TelegramScope, target: TelegramTarget, chatId: RoomKey, home: string = homedir()): RoomFile {
   const file = roomFile(scope, target, chatId, home);
   const r = readTelegramJson(file, home);
@@ -385,8 +394,18 @@ export function readRoom(scope: TelegramScope, target: TelegramTarget, chatId: R
   const own = typeof roomHash === 'string' && roomHash === roomHashOf({ ...room, sessionId: (r.value as RoomFile).sessionId }) && (known === undefined || known === roomHash);
   if (own && known === undefined && typeof roomHash === 'string') roomHashes.set(file, roomHash);
   for (const q of room.requests) {
-    if (!own) { delete q.own; delete q.pressed; continue; }
-    if (q.pressed && q.pressed.at < ROOM_PROCESS_START) delete q.pressed;
+    // From before izin-genis: that press or list said nothing about what the check found.
+    delete (q as { pressed?: unknown }).pressed;
+    delete (q as { domains?: unknown }).domains;
+    if (q.check !== undefined) q.check = own ? readCheck(q.check) : failedCheck();
+    const yes = own ? readYes(q.yes) : undefined;
+    if (yes) q.yes = yes; else delete q.yes;
+    const job = own ? readJob(q.job) : undefined;
+    if (job) q.job = job; else delete q.job;
+    if (!own || typeof q.of !== 'string' || !ROOM_REQUEST_ID_RE.test(q.of)) delete q.of;
+    if (!own) { delete q.own; delete q.once; }
+    if (q.once !== undefined) q.once = Array.isArray(q.once) ? q.once.filter(isMessageDomain) : [];
+    if (q.grants !== undefined) q.grants = Array.isArray(q.grants) ? q.grants.filter(isGrantId) : [];
   }
   return room;
 }

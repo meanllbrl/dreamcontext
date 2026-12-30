@@ -212,7 +212,7 @@ describe('the Simulator round (wave 3)', () => {
     expect(pane).not.toMatch(/if \(target\.closest\('\[data-haptic-engine\]'\)\) return;/);
   });
   it('a view that follows the answer counts as at the end, so the down arrow does not blink mid-glide', () => {
-    expect(pane).toMatch(/setAtBottom\(stickRef\.current \|\| isAtBottom\(el\)\)/);
+    expect(pane).toMatch(/setAtBottom\(stickRef\.current \|\| \(!rowsCutRef\.current && isAtBottom\(el\)\)\)/);
     expect(pane).toMatch(/setAtBottom\(stuckNow \|\| bottomNow\)/);
   });
   it('the keyboard glide matches the device form bar (220 ms)', () => {

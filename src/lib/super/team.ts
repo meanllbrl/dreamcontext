@@ -4,6 +4,7 @@ import { listQuestions } from '../automations/hitl.js';
 import { readAutomationCache } from '../automations/store.js';
 import { plainPostText, readThread } from '../automations/threads.js';
 import type { AutomationQuestion, ThreadEntry } from '../automations/types.js';
+import { postInBareWords, shortMarkdown, shortWords, toldText } from '../threads/post-blocks.js';
 import { wrapUntrusted } from '../assistant/autonomy.js';
 import { MAX_CONTAINERS, MAX_FLOAT, MAX_READ_BYTES, MAX_TEAM_JOBS, floatCount, trimTeamJobs, type SuperQueueItem, type SuperState, type SuperTeamJob, type TeamJobConclusion, type TeamJobEvent, type TeamJobStatus, type TeamTodayRow } from './types.js';
 import { runChatSession } from '../automations/run-chat.js';
@@ -451,7 +452,7 @@ export function teamJobAnswer(contextRoot: string, job: SuperTeamJob, live: Live
   // A run's window is every post after its ask, the one `teamJobLive` reads (plan r8 §B). A follow-up
   // asked while the member still runs lands in the same run: task super-takip-sorusu-cevap-penceresi.
   const window = job.jobKind === 'reply' ? replyWindow(job, live?.kind === 'reply' ? live : null, after) : after;
-  const posts = window.filter((e) => e.kind === 'agent' && e.text.trim()).map((e) => e.text.trim());
+  const posts = window.filter((e) => e.kind === 'agent' && e.text.trim()).map((e) => toldText(e).trim());
   let text = posts.length ? [posts[posts.length - 1], ...posts.slice(0, -1)].join('\n\n') : '';
   if (job.jobKind === 'run') {
     // The final message: every `super read` of a long report ends up here.
@@ -772,7 +773,7 @@ export function teamItemLines(contextRoot: string, vault: string, s: Pick<SuperS
   const lines = [`- item=${q.id} team=${job.id} member=${job.member} event=${q.partial ? 'answer' : q.kind}${job.followUpOf ? (job.by === 'super' ? ' followup=super' : ' followup=owner') : ''}${awaitedTeamItem(s, q) ? ` awaited=owner${job.origin ? ` origin=${job.origin}` : ''}` : ''} status=${status}${q.kind === 'stuck' && row.lastLine.includes(BOARD_LIMIT_MARK) ? ' reason=board-limit' : ''}${rateFields(contextRoot, job, q, status, pass)}`];
   if (job.followUpOf && job.by !== 'super') {
     const asked = jobThread(contextRoot, job).ordered.find((e) => e.id === job.entryId)?.text ?? job.brief;
-    lines.push(wrapUntrusted(vault, `The owner wrote to the member: ${asked.slice(0, TEAM_ANSWER_EXCERPT)}`));
+    lines.push(wrapUntrusted(vault, `The owner wrote to the member: ${shortWords(asked, TEAM_ANSWER_EXCERPT)}`));
   } else if (job.brief) lines.push(wrapUntrusted(vault, `Brief: ${job.brief}`));
   const asked = q.kind === 'question' && end.question?.id === job.toldQuestion ? end.question : undefined;
   if (asked) lines.push(wrapUntrusted(vault, `Question: ${firstLine(asked.question, 300)}`));
@@ -829,7 +830,7 @@ export function teamDoneWhere(contextRoot: string, s: Pick<SuperState, 'team'>, 
 function itemPosts(contextRoot: string, s: Pick<SuperState, 'team'>, job: SuperTeamJob, range: NonNullable<SuperQueueItem['posts']>): string {
   const posts = chainPosts(contextRoot, chainRoot(s, job))
     .filter((e) => (range.after === undefined || e.id > range.after) && e.id <= (range.upto as string))
-    .map((e) => e.text.trim());
+    .map((e) => toldText(e).trim());
   return posts.length ? [posts[posts.length - 1], ...posts.slice(0, -1)].join('\n\n') : '';
 }
 
@@ -858,7 +859,7 @@ function requestJobLines(contextRoot: string, vault: string, s: Pick<SuperState,
 function answerLines(vault: string, job: SuperTeamJob, answer: string): string[] {
   const cut = answer.length > TEAM_ANSWER_EXCERPT;
   return [
-    wrapUntrusted(vault, `Answer: ${cut ? `${answer.slice(0, TEAM_ANSWER_EXCERPT).trimEnd()}…` : answer}`),
+    wrapUntrusted(vault, `Answer: ${cut ? shortMarkdown(answer, TEAM_ANSWER_EXCERPT) : answer}`),
     ...(cut ? [`  (cut: the whole answer: \`dreamcontext super read ${job.id}\`)`] : []),
   ];
 }
@@ -900,12 +901,12 @@ function boardLimitLine(text: string): string {
 
 function lastAgentLine(entries: ThreadEntry[]): string {
   const last = [...entries].reverse().find((e) => e.kind === 'agent' && e.text.trim());
-  return last ? firstLine(last.text, 300) : '';
+  return last ? firstLine(postInBareWords(last.text), 300) : '';
 }
 
 function firstLine(text: string, max: number): string {
   const line = text.split('\n').map((s) => s.trim()).find(Boolean) ?? '';
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+  return shortWords(line, max);
 }
 
 // ─── Progress of a running team job (super-sessiz-kalmaz C7, D3b) ─────────────────

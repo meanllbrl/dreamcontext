@@ -3,7 +3,7 @@ import { useApi } from '../context/VaultContext';
 import { isDesktop } from '../lib/desktop';
 import { pollMs } from '../lib/windowActivity';
 import { widens } from '../lib/accessRules';
-import type { PersonStatus, LineSource, AccessScope, AccessLine, AccessPerson, AccessPeople, ListedTool, ServerTools, CardChoice, AccessCardView, AccessChange, DomainId, DomainState, DomainEntry } from '../lib/accessRules';
+import type { PersonStatus, LineSource, AccessScope, AccessLine, AccessPerson, AccessPeople, ListedTool, ServerTools, CardChoice, AccessCardView, AccessChange, DomainId, GrantId, DomainState, DomainEntry, AccessTeam } from '../lib/accessRules';
 
 /**
  * People & permissions (slack-izin-profili C2, C4): every route the window calls, in ONE place.
@@ -14,7 +14,7 @@ import type { PersonStatus, LineSource, AccessScope, AccessLine, AccessPerson, A
  */
 
 export { widens };
-export type { PersonStatus, LineSource, AccessScope, AccessLine, AccessPerson, AccessPeople, ListedTool, ServerTools, CardChoice, AccessCardView, AccessChange, DomainId, DomainState, DomainEntry };
+export type { PersonStatus, LineSource, AccessScope, AccessLine, AccessPerson, AccessPeople, ListedTool, ServerTools, CardChoice, AccessCardView, AccessChange, DomainId, GrantId, DomainState, DomainEntry, AccessTeam };
 
 const q = (scope: AccessScope) => (scope === 'global' ? '?scope=global' : '');
 
@@ -25,8 +25,9 @@ export function accessRoutes(api: ReturnType<typeof useApi>) {
     change: (scope: AccessScope, c: AccessChange, owner: boolean) =>
       owner ? api.ownerPost<{ ok: true }>(`/access/change${q(scope)}`, c) : api.post<{ ok: true }>(`/access/change${q(scope)}`, c),
     cards: () => api.get<{ cards: AccessCardView[] }>('/access/cards'),
+    // The lists as THIS card showed them: a lasting choice saves what he read on it, nothing newer.
     answer: (card: AccessCardView, choice: CardChoice, text?: string) =>
-      api.ownerPost<{ ok: true; label?: string }>(`/access/cards/${encodeURIComponent(card.id)}${q(card.scope)}`, { choice, ...(text !== undefined ? { text } : {}) }),
+      api.ownerPost<{ ok: true; label?: string }>(`/access/cards/${encodeURIComponent(card.id)}${q(card.scope)}`, { choice, grants: card.grants, refuses: card.refuses, job: !!card.job, ...(text !== undefined ? { text } : {}) }),
   };
 }
 

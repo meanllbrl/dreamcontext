@@ -25,15 +25,15 @@ import { SlackOAuthStates, slackAuthorizeUrl } from '../../lib/slack/oauth.js';
 import { claimOwner, configAccess } from '../../lib/slack/config-token.js';
 import { dropAgentApp, findSlackApp, installedAgents, recordInstall } from '../../lib/slack/apps.js';
 import { slackAgentManifest, slackHostUrls, slackOAuthReturn } from '../../lib/slack/manifest.js';
-import { cleanLabel } from '../../lib/access/profiles.js';
+import { cleanLabel, isStartId } from '../../lib/access/profiles.js';
 import { listVaults } from '../../lib/vaults.js';
 import { scopeOfContextRoot } from '../../lib/telegram/config.js';
-import { ownerName, ROOM_WORKING_SLACK } from '../../lib/telegram/rooms.js';
+import { ownerName, ROOM_LATE_MS, ROOM_WORKING_SLACK } from '../../lib/telegram/rooms.js';
 import { roomLang, roomSays, type RoomLang } from '../../lib/telegram/room-lines.js';
 import { readSuperState, superIdOfMember } from '../../lib/super/store.js';
 import { agentAbsent } from '../../lib/agents/store.js';
 import { memberScope } from '../../lib/agents/scope.js';
-import type { AgentLink, RoomCarrier, RoomFileGot, RoomFileSent, SlackPostPlace } from '../rooms/carrier.js';
+import type { AgentLink, NoticeAbout, RoomCarrier, RoomFileGot, RoomFileSent, SlackPostPlace } from '../rooms/carrier.js';
 import { deliverRoomTurn } from '../rooms/deliver.js';
 import { SLACK_FILE_WAIT, SLACK_FILE_WHY, fetchSlackFile, fileNameLines, oneAtATime, savedFileLines, threadContext, type FileWait, type GatherDeps, type LateFile } from './attachments.js';
 import type { ActiveBinding, TelegramHub } from '../telegram/hub.js';
@@ -48,12 +48,21 @@ const CHANNELS_TTL_MS = 60_000;
 /** The wake check: a tick that comes this much later than planned means the Mac slept. */
 const WAKE_TICK_MS = 60_000;
 const WAKE_GAP_MS = 2 * 60_000;
+/** While the Mac is awake every channel is read back this often (just under two ticks): Slack stops
+ *  retrying an event after about six minutes, and a tunnel or network that was down says nothing. */
+const SWEEP_MS = 2 * WAKE_TICK_MS - 5_000;
+/** A read-back starts this much before the last one: a message Slack listed late, a Mac clock that
+ *  runs ahead. What was handled already is not handled again. */
+const OVERLAP_MS = 2 * 60_000;
 
 /** What the owner hears about Slack on the Mac (fixed text only), in his language. */
 export const SLACK_NOTICES = both({
   tr: {
     title: 'Slack',
-    notDelivered: 'Bir Slack mesajı ajanına ulaşamadı. Yeniden sorulacak.',
+    notDelivered: 'Slack\'teki mesajın ajanına ulaşamadı. Slack\'te yeniden yaz.',
+    requestLost: 'Bir Slack isteği ajanına ulaşamadı, iş başlamadı. Yazan kişiye yeniden yazması söylendi.',
+    partLost: 'Bir cevabın bir parçası Slack\'e gitmedi. Ayrıntısı ajanın sohbetinde.',
+    tamper: 'Kişiler ve izinler dosyası bu uygulama dışında değişti; herkes için sana yeniden sorulacak. Ayarlar › Kişiler ve izinler.',
     reconnect: 'Slack seni bekliyor: Ayarlar › Slack\'i açıp yeniden bağlan.',
     card: 'Slack\'te biri cevabını bekliyor. dreamcontext\'i aç.',
     eventsOff: 'Slack şu an mesajları ajanlarına iletmiyor. dreamcontext denemeyi sürdürüyor; uzarsa Ayarlar › Slack\'i aç.',
@@ -61,7 +70,10 @@ export const SLACK_NOTICES = both({
   },
   en: {
     title: 'Slack',
-    notDelivered: 'A Slack message could not reach its agent. It will be asked again.',
+    notDelivered: 'Your Slack message could not reach its agent. Write it again on Slack.',
+    requestLost: 'A Slack request could not reach its agent, so the work did not start. The person was told to write again.',
+    partLost: 'A part of an answer did not go to Slack. The agent\'s chat has the details.',
+    tamper: 'The people and permissions file was changed outside this app; you will be asked about everyone again. Settings › People & permissions.',
     reconnect: 'Slack needs you: open Settings › Slack and reconnect.',
     card: 'Someone on Slack is waiting for your answer. Open dreamcontext.',
     eventsOff: 'Slack is not passing messages to your agents right now. dreamcontext keeps trying; open Settings › Slack if it lasts.',
@@ -69,6 +81,8 @@ export const SLACK_NOTICES = both({
   },
 });
 type SlackNotice = Exclude<keyof typeof SLACK_NOTICES.en, 'title'>;
+/** The banner each owner line of the room runner shows here; null = none (nothing waits on him). */
+const NOTICE_BY_ABOUT: Readonly<Record<NoticeAbout, SlackNotice | null>> = { waiting: 'card', quiet: null, part: 'partLost', lost: 'requestLost', tamper: 'tamper' };
 
 /** How long a token's granted scopes are trusted before Slack is asked again. */
 const SCOPES_TTL_MS = 10 * 60_000;
@@ -101,7 +115,7 @@ export class SlackHubs {
   private readonly now: () => number;
   private seen = new Set<string>();
   private events = new Set<string>();
-  private labels = new Map<string, { label: string; at: number }>();
+  private labels = new Map<string, { label: string; at: number; member: boolean }>();
   private channelCache = new Map<string, { at: number; list: SlackChannel[] }>();
   private chains = new Map<string, Promise<void>>();
   private links = new Map<string, AgentLink>();
@@ -113,6 +127,10 @@ export class SlackHubs {
   private retry: ReturnType<typeof setTimeout> | null = null;
   private wakeTimer: ReturnType<typeof setInterval> | null = null;
   private lastTick = 0;
+  /** The read-backs run one after another; `sweeps` counts those not finished. */
+  private reading: Promise<unknown> = Promise.resolve();
+  private sweeps = 0;
+  private lastSweep = 0;
   /** A re-enable round is owed (an app did not take it yet) and how many rounds failed in a row. */
   private reEnablePending = false;
   private reEnableFails = 0;
@@ -245,26 +263,27 @@ export class SlackHubs {
         return r.ok ? r.session : null;
       },
       ownerName: async () => ownerName(hub.teamAndOwner().ownerLabel?.split(/\s+/)[0] ?? null),
-      notice: async (_kind, _text) => { hub.notice('card', 'access'); },
-      noticeOnce: async (kind, text) => {
+      notice: async (_kind, _text, about) => { const n = NOTICE_BY_ABOUT[about]; if (n) hub.notice(n, n === 'card' ? 'access' : 'warn'); },
+      noticeOnce: async (kind, text, about) => {
         const k = `${key} ${kind} ${text}`;
         if (hub.told.has(k)) return false;
         hub.told.add(k);
-        hub.notice('card', 'access');
+        await link.notice(kind, text, about);
         return true;
       },
       copyTarget: () => hub.copyTarget(scope, target),
       cardOpened: () => { hub.notice('card', 'access'); },
       sendPrivateFile: async () => false,
       echo: async () => { /* Slack has no private chat with the owner */ },
-      deliver: async (session, text, requestId, hold, own) => {
+      deliver: async (session, text, requestId, hold, own, member) => {
         const p = project();
         const ok = await deliverRoomTurn({
           injector: (window) => hub.tg.injectorFor({ root: p?.root ?? null, scope, target, projectName: p?.name }, session, { window }),
           now: hub.now,
           ...(hub.deps.holdMs !== undefined ? { holdMs: hub.deps.holdMs, retryMs: Math.max(1, Math.floor(hub.deps.holdMs / 4)) } : {}),
-        }, session, text, requestId, hold, own);
-        if (!ok) hub.notice('notDelivered', 'warn');
+        }, session, text, requestId, hold, own, member);
+        // A person's request is tried again by the runner, which tells him once if it is lost.
+        if (!ok && !member) hub.notice('notDelivered', 'warn');
         return ok;
       },
       enqueue: (fn) => {
@@ -331,6 +350,16 @@ export class SlackHubs {
       isOwner: (personId) => {
         const { teamId, ownerUserId } = hub.teamAndOwner();
         return !!teamId && !!ownerUserId && personId === slackPerson(teamId, ownerUserId);
+      },
+      memberOf: async (personId) => {
+        const app = hub.app(scope, target);
+        const [, team, user] = personId.split(':');
+        if (!app || !team || !user || team !== hub.teamAndOwner().teamId || isStartId(personId)) return undefined;
+        return (await hub.who(app, user, team, false)).member;
+      },
+      ownTeam: (personId) => {
+        const { teamId } = hub.teamAndOwner();
+        return !!teamId && personId.startsWith(`slack:${teamId}:`);
       },
       say: (text, thread) => post('room-say', text, thread),
       line: (text, thread) => post('room-line', text, thread),
@@ -434,6 +463,24 @@ export class SlackHubs {
     return true;
   }
 
+  /** A message whose room did not answer yet (its channel list could not be read): the next
+   *  read-back takes it again. */
+  private notYet(scope: string, target: string, channel: string, ts: string): void {
+    this.seen.delete(`${slackAgentKey(scope, target)}|${channel}:${ts}`);
+    updateCursor(scope, target, (cur) => { delete cur.handled[`${channel}:${ts}`]; }, this.home);
+  }
+
+  /** A channel let speak again starts now: what was written while it was muted stays unanswered. */
+  unmuted(scope: string, target: string, channel: string): void {
+    const nowTs = tsOf(this.now());
+    updateCursor(scope, target, (cur) => { cur.channels[channel] = nowTs; cur.starts[channel] = nowTs; delete cur.gaps[channel]; }, this.home);
+  }
+
+  /** The message reached its agent: the 👀, before anything is read or any model runs. */
+  private arrived(c: RoomCarrier, a: Extract<Admitted, { kind: 'room' }>, late: boolean): void {
+    void this.tg.rooms?.received(c, { personId: a.personId, msgId: a.ts, thread: a.thread, lang: roomLang(a.text), late });
+  }
+
   /** A signed event of an installed app (the ingress acked it already). */
   onEvent(appId: string, payload: SlackEventPayload): void {
     const found = findSlackApp(appId, this.home);
@@ -447,23 +494,29 @@ export class SlackHubs {
     const a = admitSlack(this.contextOf(found.scope, found.target, found.app), payload);
     if (a.kind !== 'room') return;
     if (!this.firstTime(found.scope, found.target, a.channel, a.ts)) return;
-    void this.toRoom(found.scope, found.target, found.app, a).catch(() => undefined);
+    // The event's own moment (an edit that adds the tag: the moment of the edit), so a retried event
+    // counts as late and an old message tagged just now does not.
+    const late = this.now() - Number(payload.event?.event_ts ?? payload.event?.ts) * 1000 > ROOM_LATE_MS;
+    void this.toRoom(found.scope, found.target, found.app, a, late).catch(() => undefined);
   }
 
-  private async toRoom(scope: string, target: string, app: SlackAgentApp, a: Extract<Admitted, { kind: 'room' }>): Promise<void> {
+  private async toRoom(scope: string, target: string, app: SlackAgentApp, a: Extract<Admitted, { kind: 'room' }>, late: boolean): Promise<void> {
     const runner = this.tg.rooms;
     if (!runner) return;
     // The channel list learns this channel (an event means the bot is in it).
     const list = this.cachedChannels(scope, target);
     if (list && !list.some((c) => c.id === a.channel)) await this.channelsOf(scope, target, true);
+    // The start of a workspace is a record under an id of nobody: no event speaks for it.
+    if (isStartId(a.personId)) return;
     const c = this.carrier(scope, target, a.channel);
-    if (!c.live()) return;
-    const author = await this.label(app, a.user, a.team, a.otherTeam);
-    const { text, context, late, lang } = await this.gather(scope, target, app, a, c);
+    if (!c.live()) { this.notYet(scope, target, a.channel, a.ts); return; }
+    this.arrived(c, a, late);
+    const { label: author, member } = await this.who(app, a.user, a.team, a.otherTeam);
+    const { text, context, late: lateFiles, lang } = await this.gather(scope, target, app, a, c);
     if (!text.trim()) return;
     // `own`: only what he typed (never the shared message or a file line), for the owner-words ledger.
-    runner.onRoomMessage(c, { personId: a.personId, author, text, lang, thread: a.thread, msgId: a.ts, ...(context ? { context } : {}), ...(a.text?.trim() ? { own: a.text } : {}),
-      ...(a.files.length ? { files: a.files.map((f) => ({ id: f.id, name: f.name })) } : {}), ...(late ? { late } : {}),
+    runner.onRoomMessage(c, { personId: a.personId, author, text, lang, thread: a.thread, msgId: a.ts, ...(member !== undefined ? { member } : {}), ...(context ? { context } : {}), ...(a.text?.trim() ? { own: a.text } : {}),
+      ...(a.files.length ? { files: a.files.map((f) => ({ id: f.id, name: f.name })) } : {}), ...(lateFiles ? { late: lateFiles } : {}),
     });
   }
 
@@ -544,19 +597,31 @@ export class SlackHubs {
     return { ok: true, name: f.name, path: got.path, ...(got.heard ? { heard: got.heard } : {}) };
   }
 
-  /** A person's name as the cards and the room agent show it (a day's cache; another workspace marked). */
+  /** A person's name as the cards and the room agent show it. */
   async label(app: SlackAgentApp, user: string, team: string, otherTeam: boolean): Promise<string> {
+    return (await this.who(app, user, team, otherTeam)).label;
+  }
+
+  /**
+   * Who a Slack user is, by Slack's own answer (`users.info`, a day's cache; a failed one is asked
+   * again): their name (another workspace marked), and whether they are a full member of `team`,
+   * the workspace their id is kept under. THE one source of a membership (izin-varsayilan C4, SG2):
+   * no text, name or event field makes anybody a member. `member`: when Slack said yes, false for
+   * its no, undefined when it could not say.
+   */
+  private async who(app: SlackAgentApp, user: string, team: string, otherTeam: boolean): Promise<{ label: string; member?: number | false }> {
     const k = `${team}:${user}`;
     const hit = this.labels.get(k);
-    if (hit && this.now() - hit.at < SLACK_LABEL_TTL_MS) return hit.label;
-    let name = user;
-    if (app.botToken) {
-      const r = await this.web.userInfo(app.botToken, user);
-      if (r.ok) name = r.user.profile?.display_name || r.user.profile?.real_name || r.user.real_name || r.user.name || user;
-    }
+    if (hit && this.now() - hit.at < SLACK_LABEL_TTL_MS) return { label: hit.label, member: hit.member ? hit.at : false };
+    const r = app.botToken ? await this.web.userInfo(app.botToken, user) : null;
+    const u = r?.ok ? r.user : null;
+    const name = u?.profile?.display_name || u?.profile?.real_name || u?.real_name || u?.name || user;
     const label = cleanLabel(otherTeam ? `${cleanLabel(name).slice(0, 48)} (başka şirket)` : name) || user;
-    this.labels.set(k, { label, at: this.now() });
-    return label;
+    if (!u) return { label };
+    const at = this.now();
+    const member = !otherTeam && team === this.teamAndOwner().teamId && u.team_id === team && !u.is_restricted && !u.is_ultra_restricted && !u.is_stranger && !u.is_bot && !u.deleted;
+    this.labels.set(k, { label, at, member });
+    return { label, member: member ? at : false };
   }
 
   // ── OAuth return (I3) ──
@@ -728,16 +793,28 @@ export class SlackHubs {
     const deadThreads: string[] = [];
     let whole = true;
     const token = app.botToken as string;
-    const h = await this.web.history(token, channel, from, to);
+    // The channel's newest page: usually the whole window, and it says which threads have a reply
+    // since (history lists parents only, so a tag inside a thread shows nowhere else). Not seen: a
+    // tag in a thread this agent never answered in whose parent is older than that page and the window.
+    const page = await this.web.recent(token, channel);
+    const h = !page.ok ? page
+      : page.whole || page.messages.some((m) => !tsAfter(String(m.ts), from))
+        ? { ok: true as const, messages: page.messages.filter((m) => tsAfter(String(m.ts), from) && (!to || !tsAfter(String(m.ts), to))) }
+        : await this.web.history(token, channel, from, to);
     if (!h.ok) {
       if (SLACK_DEAD_CHANNEL_ERRORS.has(h.error)) return { found, whole: false, dead: true, deadThreads };
       whole = false;
     } else {
       for (const m of h.messages) if (mentionsApp(m.text, ctx.botUserId)) found.push({ channel, m });
     }
-    for (const [k, answered] of Object.entries(threads)) {
-      const [c, thread] = k.split(':');
-      if (c !== channel || answered < floor) continue;
+    const toRead = new Set<string>();
+    for (const [k, answered] of Object.entries(threads)) if (k.startsWith(`${channel}:`) && answered >= floor) toRead.add(k);
+    for (const m of [...(page.ok ? page.messages : []), ...(h.ok ? h.messages : [])]) {
+      if (!m.latest_reply) continue;
+      if (tsAfter(m.latest_reply, from)) toRead.add(`${channel}:${m.ts}`); else toRead.delete(`${channel}:${m.ts}`);
+    }
+    for (const k of toRead) {
+      const thread = k.slice(channel.length + 1);
       const r = await this.web.replies(token, channel, thread, from, to);
       if (!r.ok) {
         if (SLACK_DEAD_CHANNEL_ERRORS.has(r.error)) return { found, whole: false, dead: true, deadThreads };
@@ -757,14 +834,29 @@ export class SlackHubs {
 
   /**
    * Every installed agent's channels read back from its cursor (at most 24 h), plus the threads it
-   * answered; mentions of it and follow-ups in its threads, oldest first, each once (the live event
+   * answered or that got a reply since; mentions of it, oldest first, each once (the live event
    * and its caught-up copy make one turn). A channel with no cursor yet starts now. A window not
-   * read whole is kept as a gap and read again later.
+   * read whole is kept as a gap and read again later. Runs at start, after a sleep, after events
+   * come back, and every SWEEP_MS while awake; one at a time.
    */
-  async catchUp(): Promise<number> {
-    let n = 0;
-    for (const { scope, target, app } of this.installed()) n += await this.catchUpAgent(scope, target, app);
-    return n;
+  catchUp(): Promise<number> {
+    this.lastSweep = this.now();
+    this.sweeps++;
+    const run = this.reading.then(async () => {
+      let n = 0;
+      for (const { scope, target, app } of this.installed()) n += await this.catchUpAgent(scope, target, app);
+      return n;
+    }).finally(() => { this.sweeps--; });
+    this.reading = run.catch(() => 0);
+    return run;
+  }
+
+  /** The awake Mac's read-back. A message it finds is one Slack could not deliver live: the events
+   *  are pointed at this Mac again too (Slack turns them off after an hour of failures). */
+  private async sweep(): Promise<void> {
+    if (this.reEnablePending) await this.reEnable();
+    if (this.sweeps || this.now() - this.lastSweep < SWEEP_MS) return;
+    if (await this.catchUp()) await this.reEnable();
   }
 
   private async catchUpAgent(scope: string, target: string, app: SlackAgentApp): Promise<number> {
@@ -797,7 +889,7 @@ export class SlackHubs {
         if (r.dead) isDead = true; else if (!r.whole) missed = gap;
       }
       if (at && !isDead) {
-        const from = clamp(at);
+        const from = clamp(tsOf(Number(at) * 1000 - OVERLAP_MS));
         const r = await this.readWindow(app, ctx, ch.id, from, undefined, cur.threads, floor);
         found.push(...r.found); deadThreads.push(...r.deadThreads);
         if (r.dead) isDead = true; else if (!r.whole) missed = { from: missed ? missed.from : from, to: nowTs };
@@ -821,7 +913,7 @@ export class SlackHubs {
     if ([...gaps.values()].some(Boolean)) this.retryLater();
     const starts = readCursor(scope, target, this.home).starts;
     found.sort((x, y) => (tsAfter(String(x.m.ts), String(y.m.ts)) ? 1 : -1));
-    let n = 0;
+    const take: { a: Extract<Admitted, { kind: 'room' }>; late: boolean }[] = [];
     const once = new Set<string>();
     for (const f of found) {
       const a = admitChannelMessage(ctx, f.channel, f.m);
@@ -832,10 +924,17 @@ export class SlackHubs {
       const start = starts[a.channel];
       if (start && !tsAfter(a.ts, start)) continue;
       if (!this.firstTime(scope, target, a.channel, a.ts)) continue;
-      n++;
-      await this.toRoom(scope, target, app, a);
+      take.push({ a, late: this.now() - Number(a.ts) * 1000 > ROOM_LATE_MS });
     }
-    return n;
+    // Every one hears it arrived before the first one's files are read; a thread hears "late" once.
+    const lateIn = new Set<string>();
+    for (const { a, late } of take) {
+      const k = `${a.channel}:${a.thread}`;
+      this.arrived(this.carrier(scope, target, a.channel), a, late && !lateIn.has(k));
+      if (late) lateIn.add(k);
+    }
+    for (const { a, late } of take) await this.toRoom(scope, target, app, a, late);
+    return take.length;
   }
 
   // ── Life ──
@@ -844,6 +943,8 @@ export class SlackHubs {
     if (!this.unregister && this.tg.rooms) this.unregister = this.tg.rooms.registry.addSource(() => this.carriers());
     void (async () => {
       for (const a of this.installed()) await this.channelsOf(a.scope, a.target, true).catch(() => null);
+      // Requests he already said yes to that a stop left waiting go on (izin-genis C5).
+      this.tg.rooms?.resumeRooms('slack');
       await this.sweepDeleted().catch(() => 0);
       await this.wake();
     })().catch(() => undefined);
@@ -854,7 +955,7 @@ export class SlackHubs {
         const slept = t - this.lastTick > WAKE_GAP_MS;
         this.lastTick = t;
         if (slept) void this.wake().catch(() => undefined);
-        else if (this.reEnablePending) void this.reEnable().catch(() => 0);
+        else void this.sweep().catch(() => undefined);
       }, WAKE_TICK_MS);
       this.wakeTimer.unref?.();
     }

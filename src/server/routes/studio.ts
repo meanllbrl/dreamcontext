@@ -17,7 +17,7 @@ import { isPhoneSocket } from '../phone-origin.js';
 import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 import { cleanFolders, patchStudio, resolveAssetFile } from '../../lib/studio/asset.js';
 import { listVersions } from '../../lib/studio/versions.js';
-import { libraryState, assetState, assetHomeOf, posterStamp, type LibraryKind } from '../../lib/studio/state.js';
+import { libraryStateInSlices, assetState, assetHomeOf, posterStamp, type LibraryKind } from '../../lib/studio/state.js';
 import { RenderError, startRender, type RenderKind } from '../../lib/studio/render.js';
 import { studioBrief, type BriefIntent } from '../../lib/studio/pointer.js';
 import { posterName } from '../../lib/studio/index.js';
@@ -59,7 +59,7 @@ export async function handleStudioLibrary(req: IncomingMessage, res: ServerRespo
   const k = u.searchParams.get('kind') ?? 'all';
   const kind: LibraryKind = k === 'screen' || k === 'image' || k === 'video' ? k : 'all';
   try {
-    sendJson(res, 200, { ...libraryState(contextRoot, { q: u.searchParams.get('q') ?? '', kind, folder: u.searchParams.get('folder'), open: u.searchParams.get('open') === '1' }), phone: isPhoneSocket(req) ? PHONE_ONLY_MAC : null });
+    sendJson(res, 200, { ...await libraryStateInSlices(contextRoot, { q: u.searchParams.get('q') ?? '', kind, folder: u.searchParams.get('folder'), open: u.searchParams.get('open') === '1' }), phone: isPhoneSocket(req) ? PHONE_ONLY_MAC : null });
   } catch (err) {
     sendError(res, 500, 'studio_library_failed', (err as Error).message);
   }

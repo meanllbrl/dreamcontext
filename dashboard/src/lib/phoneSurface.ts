@@ -57,6 +57,7 @@ export const MAC_DENIED_API_ROUTES: readonly string[] = [
   'DELETE /api/handsfree/mac/tunnel/fixed',
   'POST /api/handsfree/mac/uninstall',
   'POST /api/handsfree/mac/notify',
+  'POST /api/handsfree/mac/thread-post',
   'POST /api/admin/shutdown',
   'GET /api/shares',
   'POST /api/shares',
@@ -167,6 +168,9 @@ export const MAC_DENIED_API_ROUTES: readonly string[] = [
   'POST /api/assistant/app-do',
   'POST /api/assistant/app-shot',
   'POST /api/window/:verb',
+  'GET /api/window/hello',
+  'GET /api/agent/earlier-copy',
+  'POST /api/agent/earlier-copy/close',
   'POST /api/super/v/:verb',
   'GET /api/super/state',
   'POST /api/super/enable',
@@ -418,6 +422,13 @@ function surfaceFlag(): string | null {
  *  the document's flag never changes. */
 export function isMacPhoneSurface(): boolean {
   return surfaceFlag() === 'mac';
+}
+
+/** Did the server itself answer? On the phone the tunnel's edge answers for a Mac it cannot reach
+ *  with one of these and without the Mac's header (the service worker's `swDecide` rule). */
+export function serverAnswered(res: Response): boolean {
+  if (!isMacPhoneSurface() || res.headers.get('X-Dreamcontext-Surface') === 'mac') return true;
+  return ![404, 502, 503, 504, 530].includes(res.status);
 }
 
 /** The phone surface (today: Mac mode's phone listener). */

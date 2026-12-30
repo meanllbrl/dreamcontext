@@ -5,7 +5,7 @@ import { RequestError } from '../api/client';
 import { deliverDownload, deliveredNote, type ExportNote } from '../lib/exportDownload';
 import type { WhiteboardCanvasApi, WhiteboardScene } from '../components/whiteboard/LazyWhiteboardCanvas';
 import { BoardPictures, isPictureOf, liveFileIds, putOriginal, type PictureFile } from '../components/whiteboard/boardPictures';
-import { keepsSavedView, readViewport, readableTopView, viewportShowsAny, writeViewport } from '../components/whiteboard/boardPlace';
+import { FIT_INSETS, keepsSavedView, readViewport, readableTopView, readingStartView, viewportShowsAny, writeViewport, type BoardOpenAt } from '../components/whiteboard/boardPlace';
 import { adoptBoardCards } from '../components/whiteboard/boardAgentScratch';
 import { agentCardsOf } from '../components/whiteboard/agentCards';
 import { sceneSignature } from '../components/whiteboard/sceneSync';
@@ -124,10 +124,6 @@ const LIST_KEY = ['whiteboards'] as const;
 const TRASH_KEY = [...LIST_KEY, 'trash'] as const;
 const GROUP_ORDER_KEY = [...LIST_KEY, 'group-order'] as const;
 const GROUP_ORDER_PATH = `${LIST_PATH}/groups/order`;
-
-/** The fit-on-open's clear margins, in screen px: the top clears Excalidraw's tool bar and the
- *  "To move canvas…" hint under it; the sides and bottom keep content off the edges. */
-const FIT_INSETS = { top: 112, right: 32, bottom: 32, left: 32 };
 
 export function useWhiteboardList(opts: { enabled?: boolean } = {}) {
   const api = useApi();
@@ -392,8 +388,9 @@ export type WhiteboardLoad =
  */
 /** `keepView`: false for a second view of the board (a chat's panel), whose fitted view is never
  *  kept as where the owner left the board (the page reopens where HE left it). */
-/** `openAt: 'readable'` (Studio's flow canvas): a board too wide to read whole opens fitted to its width, top first. */
-export function useWhiteboardEditor(slug: string, keepView = true, openAt: 'fit' | 'readable' = 'fit') {
+/** `openAt: 'readable'` (Studio's flow canvas): a board too wide to read whole opens fitted to its width, top first.
+ *  `openAt: 'start'` (the Whiteboard page): such a board opens at its beginning, at reading size. */
+export function useWhiteboardEditor(slug: string, keepView = true, openAt: BoardOpenAt = 'fit') {
   const api = useApi();
   const qc = useQueryClient();
   const { isActive, vault } = useVault();
@@ -438,8 +435,8 @@ export function useWhiteboardEditor(slug: string, keepView = true, openAt: 'fit'
     if (!keepView || !v || !canvas || !placedRef.current) return;
     const st = canvas.excalidraw.getAppState();
     if (!(st.width > 0 && st.height > 0)) return;
-    writeViewport(v, slug, { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value });
-  }, [slug, keepView]);
+    writeViewport(v, slug, { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value, ...(openAt === 'start' ? { chosen: true as const } : {}) });
+  }, [slug, keepView, openAt]);
 
   useEffect(() => {
     let cancelled = false;
@@ -666,7 +663,8 @@ export function useWhiteboardEditor(slug: string, keepView = true, openAt: 'fit'
             x.updateScene({ appState: { scrollX: saved.scrollX, scrollY: saved.scrollY, zoom: { value: saved.zoom as never } } });
             return;
           }
-          const top = openAt === 'readable' ? readableTopView(x.getSceneElements(), st.width, st.height, FIT_INSETS) : null;
+          const top = openAt === 'readable' ? readableTopView(x.getSceneElements(), st.width, st.height, FIT_INSETS)
+            : openAt === 'start' ? readingStartView(x.getSceneElements(), st.width, st.height, FIT_INSETS) : null;
           if (top) {
             x.updateScene({ appState: { scrollX: top.scrollX, scrollY: top.scrollY, zoom: { value: top.zoom as never } } });
             return;

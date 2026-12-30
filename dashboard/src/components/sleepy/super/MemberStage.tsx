@@ -145,14 +145,24 @@ export function MemberApprovalBand({ slug }: { slug: string }) {
   );
 }
 
-/** While a member's conversation is being opened on the desktop stage: its name, never a blank
- *  stage (owner 2026-11-29). The open's request ends in the chat or a {@link MemberRefusalLine}. */
+/** An open this long is said to be slow. */
+const OPENING_SLOW_MS = 6_000;
+
+/** While a member's conversation is being opened and none of it is known here yet: its name, never
+ *  a blank stage (owner 2026-11-29), and after a while that it takes long and goes on by itself.
+ *  The open ends in the chat or a {@link MemberRefusalLine}. */
 export function MemberOpeningLine({ slug }: { slug: string }) {
   const { t } = useI18n();
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    const id = window.setTimeout(() => setSlow(true), OPENING_SLOW_MS);
+    return () => window.clearTimeout(id);
+  }, [slug]);
   const { data: agents } = useAgents();
   const name = findAgent(agents, slug)?.title || slug;
   return (
-    <p className="super-member-refusal" role="status" data-testid="member-opening">{t('superStage.member.opening').replace('{name}', name)}</p>
+    <p className="super-member-refusal" role="status" data-testid="member-opening" data-slow={slow ? 'true' : undefined}>{t(slow ? 'superStage.member.openingSlow' : 'superStage.member.opening').replace('{name}', name)}</p>
   );
 }
 

@@ -8,8 +8,8 @@
  *    owner-relay block (and one relay ledger line at delivery), "summarise, never copy", and the
  *    intent's last line naming `threads reply <ref>`;
  *  - `openThreadJob` / `closeThreadJob` read and close it from the queue;
- *  - at its turn's end an unanswered one is `on-it` (one sink event), an answered one stays
- *    answered, and a pure exit puts it back once.
+ *  - it is `on-it` when its turn reaches the agent (one sink event) and stays open after the turn, an
+ *    answered one stays answered, a pure exit puts it back once and a second says so.
  *
  * Scratch HOME and vault only; project names are invented.
  */
@@ -148,11 +148,11 @@ describe('the seam', () => {
     expect(got.thread).toEqual({ ref, handoff: 'h-sp', intent: 'job' });
     expect(shellQuoteRef(ref)).toBe(`'Ali'\\''s My Project:_super:2026-12-06T09:30:00.000Z'`);
     const last = superEventText(root, await main(), got, Date.now(), 'b-sp').split('\n').at(-1)!;
-    expect(last).toContain(`dreamcontext threads reply 'Ali'\\''s My Project:_super:2026-12-06T09:30:00.000Z' "`);
+    expect(last).toContain(`dreamcontext threads reply 'Ali'\\''s My Project:_super:2026-12-06T09:30:00.000Z' --job h-sp "`);
     // A `$&` in a vault name stays literal (no replace-pattern expansion).
     const odd = 'Cost $& Co:_super:2026-12-06T09:30:00.000Z';
     const line = superEventText(root, await main(), { ...got, thread: { ref: odd, handoff: 'h-sp', intent: 'fyi' } }, Date.now(), 'b-od').split('\n').at(-1)!;
-    expect(line).toContain(`threads reply 'Cost $& Co:_super:2026-12-06T09:30:00.000Z' "`);
+    expect(line).toContain(`threads reply 'Cost $& Co:_super:2026-12-06T09:30:00.000Z' --job h-sp "`);
   });
 });
 
@@ -214,17 +214,17 @@ describe('the turn it rides', () => {
     expect(text).toContain(owner().own);
     expect(text).toContain(THREAD_SUMMARISE_LINE);
     expect(text).toContain('summarise the post, never copy it into your answer');
-    expect(lines.at(-1)).toBe(THREAD_JOB_LAST_LINE.replace(/<ref>/g, () => `'${REF}'`));
-    expect(lines.at(-1)).toContain(`dreamcontext threads reply '${REF}' "`);
+    expect(lines.at(-1)).toBe(THREAD_JOB_LAST_LINE.replace(/<ref>/g, () => `'${REF}'`).replace(/<job>/g, 'h-1'));
+    expect(lines.at(-1)).toContain(`dreamcontext threads reply '${REF}' --job h-1 "`);
   });
 
   it('fyi: the last line is note / learn quoting only his words / one line', async () => {
     const text = superEventText(root, await main(), item('fyi'), Date.now(), 'b-t2');
     const last = text.split('\n').at(-1)!;
-    expect(last).toBe(THREAD_FYI_LAST_LINE.replace(/<ref>/g, () => `'${REF}'`));
+    expect(last).toBe(THREAD_FYI_LAST_LINE.replace(/<ref>/g, () => `'${REF}'`).replace(/<job>/g, 'h-1'));
     expect(last).toContain('dreamcontext learn');
     expect(last).toContain('quoting only the owner\'s words');
-    expect(last).toContain(`dreamcontext threads reply '${REF}' "`);
+    expect(last).toContain(`dreamcontext threads reply '${REF}' --job h-1 "`);
     expect(last).toMatch(/no work/i);
   });
 
@@ -289,15 +289,17 @@ describe('open, close and settle', () => {
     expect(events.filter((e) => e.event === 'answered')).toEqual([expect.objectContaining({ ref: REF, handoff: 'h-a' })]);
   });
 
-  it('a turn that ended without answering makes it on-it: one sink event, still open', async () => {
+  it('on-it when its turn reaches the agent, not when the turn ends; unanswered it stays open', async () => {
     const { inbox, delivered } = fakeInbox(MAIN);
     idle(MAIN);
     attachSuperInbox(inbox);
     await enqueueThreadJob(root, 'main', { ref: REF, handoff: 'h-s', intent: 'job', text: POST });
     await vi.waitFor(() => expect(delivered.some((d) => d.text.includes('event=thread-job'))).toBe(true), W);
     await vi.waitFor(async () => expect((await jobs())[0].state).toBe('delivered'), W);
-    superTurnEnded(MAIN);
     await vi.waitFor(() => expect(events.filter((e) => e.event === 'on-it')).toHaveLength(1), W);
+    superTurnEnded(MAIN);
+    await vi.waitFor(async () => expect((await jobs())[0].acceptedAt).toBeTypeOf('number'), W);
+    expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ ref: REF, handoff: 'h-s', event: 'on-it' });
     expect(Number.isNaN(Date.parse(events[0].at))).toBe(false);
     const j = (await jobs())[0];
@@ -309,7 +311,7 @@ describe('open, close and settle', () => {
     expect(delivered.filter((d) => d.text.includes('event=thread-job'))).toHaveLength(1);
   });
 
-  it('a threads reply inside the delivering turn leaves it answered: no on-it', async () => {
+  it('a threads reply inside the delivering turn leaves it answered', async () => {
     const { inbox, delivered } = fakeInbox(MAIN);
     idle(MAIN);
     attachSuperInbox(inbox);
@@ -320,10 +322,10 @@ describe('open, close and settle', () => {
     superTurnEnded(MAIN);
     await _superInboxDrained();
     expect((await jobs())[0].state).toBe('done');
-    expect(events.map((e) => e.event)).toEqual(['answered']);
+    expect(events.map((e) => e.event)).toEqual(['on-it', 'answered']);
   });
 
-  it('a pure exit puts it back once; a second leaves it open and undelivered', async () => {
+  it('a pure exit puts it back once; a second leaves it open, never sent again, and says so', async () => {
     idle(MAIN);
     const first = fakeInbox(MAIN);
     const detach1 = attachSuperInbox(first.inbox);
@@ -331,17 +333,17 @@ describe('open, close and settle', () => {
     await vi.waitFor(async () => expect((await jobs())[0]?.state).toBe('delivered'), W);
     detach1();
     await vi.waitFor(async () => expect((await jobs())[0]).toMatchObject({ state: 'pending', exits: 1 }), W);
-    expect(events).toHaveLength(0);
+    expect(events.filter((e) => e.event === 'refused')).toHaveLength(0);
     const second = fakeInbox(MAIN);
     const detach2 = attachSuperInbox(second.inbox);
     await vi.waitFor(() => expect(second.delivered.some((d) => d.text.includes('event=thread-job'))).toBe(true), W);
     await vi.waitFor(async () => expect((await jobs())[0].state).toBe('delivered'), W);
     detach2();
+    await vi.waitFor(() => expect(events.filter((e) => e.event === 'refused')).toEqual([expect.objectContaining({ handoff: 'h-x', line: expect.stringContaining('Write again') })]), W);
     await _superInboxDrained();
     const j = (await jobs())[0];
     expect(j.state).toBe('delivered');
-    expect(j.exits).toBe(1);
-    expect(events).toHaveLength(0);
+    expect(j.exits).toBe(2);
     // Its reply still closes it.
     expect(await answerThreadJob(root, 'main', REF)).toBe('h-x');
   });

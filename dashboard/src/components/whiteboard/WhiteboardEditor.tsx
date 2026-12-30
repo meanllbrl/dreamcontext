@@ -1,4 +1,7 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { requestElementFocus } from '../../lib/boardElementFocus';
+import type { BoardFocus } from '../../lib/designShown';
+import { BoardFocusRing, focusBox } from './BoardFocusRing';
 import { useI18n } from '../../context/I18nContext';
 import { useApi, useVault, useVaultId } from '../../context/VaultContext';
 import { hydrateBoardChats, isBoardChatsRead, setBoardChatWords } from './boardChatsStore';
@@ -18,6 +21,7 @@ import { useBoardChatRunner } from './useBoardChatRunner';
 import { BoardChatsLayer } from './BoardChats';
 import { showMemberFromPage, useSuperPresence } from '../../lib/superPageBridge';
 import type { Region } from './quickEditLogic';
+import type { BoardOpenAt } from './boardPlace';
 import { useCanvasBox } from '../../pages/whiteboards/useCanvasBox';
 import { useTopRowFit } from '../../pages/whiteboards/useTopRowFit';
 import { BoardSyncButton } from '../../pages/whiteboards/BoardSyncButton';
@@ -93,7 +97,10 @@ interface EditorProps {
   /** The board is drawn and placed (the panel fits it to its tab then). */
   onPlaced?: (api: WhiteboardCanvasApi | null) => void;
   /** Studio's flow canvas: a board too wide to read whole opens at its width, top first. */
-  openAt?: 'fit' | 'readable';
+  openAt?: BoardOpenAt;
+  /** Opens framed on this place with a ring round it (`super open whiteboard … --at`, or what an
+   *  agent wrote last). His first press on the board takes the ring away. */
+  focus?: BoardFocus;
 }
 /** Below this canvas width the tools go to a second row under the name and Share (Tur 1:
  *  nothing in the top strip overlaps). */
@@ -106,11 +113,19 @@ const COMMENTS_MIN_BOARD_PX = 400;
 
 const NO_RECENT: readonly string[] = [];
 
-function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent = NO_RECENT, explorerToggle, compact = false, onPlaced, chatConv = null, ownWindow = false, openAt = 'fit' }: EditorProps) {
+function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent = NO_RECENT, explorerToggle, compact = false, onPlaced, chatConv = null, ownWindow = false, openAt = 'fit', focus }: EditorProps) {
   const { t, locale } = useI18n();
   const { load, saveState, bytes, gone, onApi, onSceneChange: onSceneSave, exportFile, pictures, flush, flushAndWait, refresh, retry, placed, themeFrom } = useWhiteboardEditor(slug, !compact, openAt);
   const sizeNotice = boardSizeNotice(bytes);
   const { bus, vault } = useVault();
+  // By content: a stage record read again names the same place.
+  const focusKey = focus ? JSON.stringify(focus) : '';
+  const [ring, setRing] = useState<BoardFocus | null>(null);
+  useLayoutEffect(() => {
+    const at = focusKey ? JSON.parse(focusKey) as BoardFocus : null;
+    setRing(at);
+    if (at) requestElementFocus(vault, slug, at.ids);
+  }, [vault, slug, focusKey]);
   // The board writing field (2026-11-11), on every ready board.
   const [selection, setSelection] = useState<SelectionRef | null>(null);
   // Bumped on every content change: the writing field drops the chips of shapes that were deleted.
@@ -271,11 +286,17 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
       <div className="wbp-body" ref={setBodyEl}>
         {/* Pages open in a panel on the board's right; the board stays in view on its left. */}
         <PagePopupProvider>
-          <div className="wbp-canvas" ref={setCanvasEl} data-loading={placed ? undefined : ''} data-two-rows={canvasBox && canvasBox.width < TWO_ROW_CANVAS_PX ? '' : undefined}>
+          <div className="wbp-canvas" ref={setCanvasEl} onPointerDownCapture={ring ? () => setRing(null) : undefined} data-loading={placed ? undefined : ''} data-two-rows={canvasBox && canvasBox.width < TWO_ROW_CANVAS_PX ? '' : undefined}>
             <Suspense fallback={<LoadingSkeleton shape="canvas" label={t('common.loading')} />}>
-              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} memberMarks={runner.memberMarks} commentsAsk={runner.commentsAsk} commentsDock={commentsRoom ? commentsDockEl : undefined} onCommentsPanel={setCommentsDocked} commentsSuspended={!!presence?.dockOpen} onMemberMark={(slug) => showMemberFromPage(bus, slug)} region={region} onRegion={setRegion} quickBox={quickBox} onEmpty={setEmpty} onOpenBoard={onOpen} onLibraries={onLibraries} themeFrom={themeFrom}
-                trackView={runner.cards.length > 0 || runner.held.length > 0 || runner.readFailed}
-                overlay={(view, size) => <BoardChatsLayer runner={runner} vault={vault ?? ''} bus={bus} view={view} size={size} t={t} superOn={!!presence?.on} />}
+              <LazyWhiteboardCanvas boardSlug={slug} openAt={openAt} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} memberMarks={runner.memberMarks} commentsAsk={runner.commentsAsk} commentsDock={commentsRoom ? commentsDockEl : undefined} onCommentsPanel={setCommentsDocked} commentsSuspended={!!presence?.dockOpen} onMemberMark={(slug) => showMemberFromPage(bus, slug)} region={region} onRegion={setRegion} quickBox={quickBox} onEmpty={setEmpty} onOpenBoard={onOpen} onLibraries={onLibraries} themeFrom={themeFrom}
+                trackView={!!ring || runner.cards.length > 0 || runner.held.length > 0 || runner.readFailed}
+                overlay={(view, size) => {
+                  const at = ring && focusBox(canvasRef.current?.excalidraw.getSceneElements() ?? [], ring);
+                  return <>
+                    {at && <BoardFocusRing box={at} view={view} changed={!!ring.changed} />}
+                    <BoardChatsLayer runner={runner} vault={vault ?? ''} bus={bus} view={view} size={size} t={t} superOn={!!presence?.on} />
+                  </>;
+                }}
               />
             </Suspense>
             {controlsAside && <div className="wbp-float-right" data-testid="wbp-controls-aside">{controls}</div>}

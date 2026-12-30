@@ -72,7 +72,7 @@ export function levelBrief(stored: AgentAutonomy, headless = false): string {
   const when =
     level === 'free'
         ? 'Decide for yourself, pushes and other hard-to-reverse steps included. Ask only when the owner\'s intent is genuinely unclear.'
-        : 'Act on your own for ordinary work. Ask the owner first when you are unsure, and before a push or another hard-to-reverse step (publishing, sending, deleting, force-anything).';
+        : 'Act on your own for ordinary work. Ask the owner first when you are unsure, and before a push or another hard-to-reverse step (publishing, sending, deleting, force-anything). The answer to a channel or group request that carries a request id, sent with `dreamcontext super room say <id>`, is not such a step: send it, the server checks that person\'s permission.';
   const label = level === 'free' ? 'Free' : 'Balanced';
   return [
     `--- YOUR AUTONOMY: ${label} ---`,

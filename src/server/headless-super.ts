@@ -47,6 +47,9 @@ export type HeadlessWakeDetail = SuperWakeOutcome;
 /** How long a headless spawn has to register its injector. */
 export const HEADLESS_START_MS = 90_000;
 
+/** The error code of a chat whose opening threw (agent-chat.ts `startChatSession` never throws). */
+export const OPEN_FAILED = 'open_failed';
+
 /** A member Super's model and effort when its manifest names none (the window's own fallback,
  *  `memberStageModel.ts` MEMBER_SUPER_FALLBACK). */
 const MEMBER_FALLBACK = { model: 'opus', effort: 'medium' } as const;
@@ -139,7 +142,7 @@ export function wakeSuperHeadlessDetail(o: HeadlessSuperOpts): Promise<HeadlessW
 
 /**
  * The inbox wakes a stopped Super holding team mail (owner 2026-11-22, the window closed), and tells the
- * owner its one "could not start" line through the Super bot or a banner. The desktop server only.
+ * owner its one "could not start" line through the Super bot or a banner. The app's own server only.
  */
 export function wireSuperWake(opts: { wake: boolean }): void {
   if (opts.wake) setSuperWaker((o) => wakeSuperHeadlessDetail({ contextRoot: o.root, sessionId: o.sessionId, member: o.member, cause: o.cause, vault: superVaultName(o.root) }));
@@ -196,8 +199,8 @@ async function startOnce(o: HeadlessSuperOpts): Promise<HeadlessWakeDetail> {
   // A record whose first turn never ran has no transcript yet: started under its id, never resumed.
   // A bridge Super always names its pane: the bridge resumes the thread its tab map recorded.
   const resumed = tool ? true : claudeConversationExists(o.sessionId);
-  // A copy an earlier server left running this conversation is waited for, never ended, as a
-  // window's resume does (orphan-chats.ts): one conversation never has two writers. A first turn
+  // A copy an earlier server left running this conversation is waited for (ended only when its
+  // turn is over), as a window's resume does (orphan-chats.ts): one conversation never has two writers. A first turn
   // still running elsewhere has no transcript yet: its `--session-id` is looked for too.
   if (!(await awaitTwinsGone(contextRoot, resumed ? o.sessionId : '', resumed ? '' : o.sessionId, HEADLESS_SUPER_TWIN_WAIT_MS))) {
     appendOpenLog('telegram_headless_refused', { session: short, status: 'earlier_copy_running', cause }, o.home);
@@ -216,6 +219,7 @@ async function startOnce(o: HeadlessSuperOpts): Promise<HeadlessWakeDetail> {
       // A wake, never a respawn: the Global team's G1 refuses it (plan ekip-penceresi-v2 C5).
       cause: 'wake',
     });
+    if (sock.refusal === OPEN_FAILED) throw new Error(OPEN_FAILED);
   } catch (err) {
     appendOpenLog('telegram_headless_failed', { session: short, error: String((err as Error)?.message ?? err).slice(0, 120), cause }, o.home);
     sock.close();

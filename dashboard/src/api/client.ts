@@ -1,5 +1,5 @@
 import { fileSessionParam } from '../lib/chatAppBinding';
-import { phoneAllows } from '../lib/phoneSurface';
+import { phoneAllows, serverAnswered } from '../lib/phoneSurface';
 
 const BASE_URL = '/api';
 
@@ -204,13 +204,38 @@ function isAbort(e: unknown): boolean {
   return (e as { name?: unknown } | null)?.name === 'AbortError';
 }
 
+/** The last request got no answer at all (refused, dropped, timed out). */
+let serverDown = false;
+const serverBack = new Set<() => void>();
+/** Called when the server answers again after a request that got no answer. */
+export function onServerBack(fn: () => void): () => void {
+  serverBack.add(fn);
+  return () => { serverBack.delete(fn); };
+}
+function noteServer(answered: boolean): void {
+  if (!answered) { serverDown = true; return; }
+  if (!serverDown) return;
+  serverDown = false;
+  for (const fn of [...serverBack]) fn();
+}
+async function noted(p: Promise<Response>): Promise<Response> {
+  try {
+    const res = await p;
+    noteServer(serverAnswered(res));
+    return res;
+  } catch (err) {
+    if (!isAbort(err)) noteServer(false);
+    throw err;
+  }
+}
+
 /**
  * `fetch` that fails with a `timeout` {@link RequestError} once `deadlineMs` passes (0 = none),
  * the body's read included: `read` runs inside the deadline, so a response whose body stalls
  * ends too. A caller's own `signal` still aborts it.
  */
 async function fetchWithin<T>(url: string, init: RequestInit, deadlineMs: number, read: (res: Response) => Promise<T>): Promise<T> {
-  if (!deadlineMs) return read(await fetch(url, init));
+  if (!deadlineMs) return read(await noted(fetch(url, init)));
   const ctl = new AbortController();
   const outer = init.signal;
   const follow = () => ctl.abort(outer?.reason);
@@ -219,8 +244,9 @@ async function fetchWithin<T>(url: string, init: RequestInit, deadlineMs: number
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, deadlineMs);
   try {
-    return await read(await fetch(url, { ...init, signal: ctl.signal }));
+    return await read(await noted(fetch(url, { ...init, signal: ctl.signal })));
   } catch (err) {
+    if (timedOut) noteServer(false);
     if (timedOut) throw new RequestError('The app did not answer in time. Try again.', 0, REQUEST_TIMEOUT);
     throw err;
   } finally {
@@ -412,16 +438,13 @@ export class ApiClient {
  * a browser subresource carries no custom headers, and the server accepts the
  * query channel on GET only.
  *
- * `v` is a CACHE BUSTER, not data: a photo is replaced in place at a stable
- * URL, so without it the owner uploads a new picture and keeps looking at the
- * old one. Callers pass something that changes when the photo does.
+ * `v` is the photo FILE's version (`photoVersion` of the lists, or the phone's stamp): the server
+ * lets the browser keep an address that names the current one for good, so a face seen once is
+ * drawn with no request, and a replaced photo has another address. Without it the server is asked
+ * each time. Always the small copy (`thumb`): the original can be megabytes, for a 40 px face.
  */
 export function automationPhotoUrl(vault: string | null, slug: string, v?: string | number): string {
-  const params = new URLSearchParams();
-  if (vault) params.set('vault', vault);
-  if (v !== undefined) params.set('v', String(v));
-  const qs = params.toString();
-  return `${BASE_URL}/automations/${encodeURIComponent(slug)}/photo${qs ? `?${qs}` : ''}`;
+  return photoUrl('automations', vault, slug, v);
 }
 
 /**
@@ -430,11 +453,16 @@ export function automationPhotoUrl(vault: string | null, slug: string, v?: strin
  * its own slug (a new-format agent you only call), where the automations route answers 404.
  */
 export function agentPhotoUrl(vault: string | null, slug: string, v?: string | number): string {
+  return photoUrl('agents', vault, slug, v);
+}
+
+/** Written exactly as src/lib/super/notice-face.ts writes it, so a notice shows the kept copy. */
+function photoUrl(route: 'agents' | 'automations', vault: string | null, slug: string, v?: string | number): string {
   const params = new URLSearchParams();
   if (vault) params.set('vault', vault);
   if (v !== undefined) params.set('v', String(v));
-  const qs = params.toString();
-  return `${BASE_URL}/agents/${encodeURIComponent(slug)}/photo${qs ? `?${qs}` : ''}`;
+  params.set('thumb', '256');
+  return `${BASE_URL}/${route}/${encodeURIComponent(slug)}/photo?${params.toString()}`;
 }
 
 /**

@@ -7,7 +7,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { comesBack, newLineRef, viewNow } from '../../dashboard/src/components/threads/threadsModel.js';
+import { comesBack, newLineRef, threadsTargetFromHash, viewNow } from '../../dashboard/src/components/threads/threadsModel.js';
+import { noticeHash } from '../../dashboard/src/components/handsfree/phone/inAppNotices.js';
 import { attachedIn } from '../../dashboard/src/components/threads/threadsBody.js';
 import { captureRowAnchor, holdRow } from '../../dashboard/src/hooks/useChatScroller.js';
 import * as prefs from '../../dashboard/src/lib/launcherPrefs.js';
@@ -79,8 +80,13 @@ describe('the place outlives a restart', () => {
       prefs.resetLauncherPrefsForTests();
     }
   });
-  it('a Priority notice opens Unreads, never the place he left', () => {
-    expect(src('components/layout/WindowChrome.tsx')).toContain("if (e.kind === 'thread') { openThreadsAt({ kind: 'unread' }); return; }");
+  it('a Threads notice opens its post, or Unreads when it names none, never the place he left', () => {
+    const chrome = src('components/layout/WindowChrome.tsx');
+    expect(chrome).toContain('const post = threadsTargetFromHash(noticeHash(e.url));');
+    expect(chrome).toContain("if (post || e.kind === 'thread') { openThreadsAt(post ?? { kind: 'unread' }); return; }");
+    expect(threadsTargetFromHash(noticeHash('/?vault=proj#threads/post/proj%3Ascout%3A2026-12-06T10%3A00%3A00.000Z')))
+      .toEqual({ kind: 'post', ref: 'proj:scout:2026-12-06T10:00:00.000Z' });
+    expect(threadsTargetFromHash(noticeHash('/?vault=proj'))).toBeNull();
   });
   it('a thread he came back to that is gone closes with no error; a channel gone falls back to All', () => {
     const inst = src('components/threads/ThreadsInstance.tsx');

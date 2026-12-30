@@ -372,11 +372,11 @@ function FullGlyph({ out }: { out: boolean }) {
 }
 
 /** The icon buttons every viewer carries on its top bar: the comments column fold and full screen. */
-export function ViewerChromeButtons({ c, narrow, t }: { c: ViewerChrome; narrow: boolean; t: T }) {
+export function ViewerChromeButtons({ c, narrow, t, noFull }: { c: ViewerChrome; narrow: boolean; t: T; /** Its host has the full screen (a design card). */ noFull?: boolean }) {
   return (
     <>
       {!narrow && <button type="button" className="dsn-icon-btn" aria-pressed={c.side} onClick={c.toggleSide} aria-label={t('std.sideToggle')} title={t('std.sideToggle')} data-testid="std-fold-side"><SidePanelGlyph /></button>}
-      <button type="button" className="dsn-icon-btn" onClick={() => c.setFull(!c.full)} aria-label={c.full ? t('std.fullExit') : t('std.full')} title={`${c.full ? t('std.fullExit') : t('std.full')} (F)`} data-testid="std-full"><FullGlyph out={c.full} /></button>
+      {!noFull && <button type="button" className="dsn-icon-btn" onClick={() => c.setFull(!c.full)} aria-label={c.full ? t('std.fullExit') : t('std.full')} title={`${c.full ? t('std.fullExit') : t('std.full')} (F)`} data-testid="std-full"><FullGlyph out={c.full} /></button>}
     </>
   );
 }

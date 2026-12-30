@@ -25,7 +25,7 @@ export function telegramAgent(hub: TelegramHub, ab: ActiveBinding): AgentLink {
     copyTarget: () => ab,
     sendPrivateFile: (file, photo) => hub.sendPrivateFile(ab, file, photo),
     echo: async (html) => { await hub.send(ab, html); },
-    deliver: async (session, text, requestId, hold, own) => !!(await hub.injectText(ab, hub.syntheticUpdateId(), text, session, { kind: 'room-request', requestId }, own ?? '', hold)),
+    deliver: async (session, text, requestId, hold, own, member) => !!(await hub.injectText(ab, hub.syntheticUpdateId(), text, session, { kind: 'room-request', requestId, ...(member ? { member } : {}) }, own ?? '', hold)),
     enqueue: (fn) => { ab.chain = ab.chain.then(fn).catch(() => { /* one failed link never stops the next */ }); return ab.chain; },
     usable: () => !ab.disabled,
   };

@@ -17,6 +17,15 @@ surface it ships.
 `load-gate` job of `.github/workflows/desktop-release.yml`) passes only when the receipt exists,
 says `verdict: "pass"` and its `loadHash` equals the working tree's.
 
+At a release nobody runs step 2 by hand: `npm run install:cut` starts the release checks in the
+background, and they measure when the committed receipt is for another load surface and the Mac is
+calm. `scripts/release/publish.mjs` commits that receipt with the release.
+
+A row over its limit by at most 5% is measured once more by itself, not the whole run
+(`scripts/verify/lib/second-measure.mjs`). The server's rows are a maximum over the whole desktop
+part, so they repeat that part. `checks.remeasured` in the receipt counts the rows judged by a
+second value.
+
 ## The receipt
 
 `{ loadHash, verdict, measuredAt, numbers }`. `numbers` holds named numbers only (requests per

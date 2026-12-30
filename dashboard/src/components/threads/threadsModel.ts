@@ -15,7 +15,7 @@ import type { AgentFace } from '../../../../src/lib/agents/figure.js';
 
 export type ThreadEntryKind = 'system' | 'agent' | 'user';
 export type ThreadHandoffEvent = 'queued' | 'on-it' | 'answered' | 'refused';
-export type ThreadPostKind = 'report' | 'announcement' | 'needs-yes' | 'routine';
+export type ThreadPostKind = 'report' | 'announcement' | 'routine';
 export type ThreadPostPriority = 'normal' | 'priority';
 export type HandoffIntent = 'job' | 'fyi';
 
@@ -28,6 +28,8 @@ export interface ThreadEntry {
   event?: string;
   at: string;
   text: string;
+  /** An older version cut the text when it saved it: the rest is gone. */
+  cut?: true;
   files?: string[];
   summary?: { key: string; value: string }[];
   via: string;
@@ -38,6 +40,8 @@ export interface ThreadEntry {
   replyTo?: string;
   handoff?: string;
   handoffs?: ThreadHandoff[];
+  /** His message's own id, as its box made it: the row he saw as he sent it is this one. */
+  sayId?: string;
   /** Phone only: hand-offs to a project not on this phone (left out of `handoffs`). */
   handedAway?: number;
 }
@@ -87,6 +91,8 @@ export interface FeedHanded {
   state: FeedHandedState;
   line?: string;
   stateAt?: string;
+  /** Its agent was busy when it came: what it waits behind ('' = not said here). */
+  behind?: string;
   /** The agent it was handed to is gone. */
   noAgent?: true;
   events: { event: ThreadHandoffEvent; at: string; line: string; id: string }[];
@@ -99,6 +105,8 @@ export interface FeedPost {
   source: 'post' | 'run';
   title: string;
   body: string;
+  /** An older version cut the body when it saved it. */
+  cut?: true;
   files?: string[];
   priority: ThreadPostPriority;
   postKind: ThreadPostKind | null;
@@ -109,7 +117,9 @@ export interface FeedPost {
   replies: (FeedReply | FeedHidden)[];
   handed: (FeedHanded | FeedHidden)[];
   /** His own words and a run's later agent entries under the post (counted with replies). */
-  said?: { kind: 'owner' | 'agent'; at: string; text?: string }[];
+  said?: { kind: 'owner' | 'agent'; at: string; text?: string; sayId?: string; cut?: true }[];
+  /** His own channel message's own id. */
+  sayId?: string;
   last: string;
   lastId: string;
   run?: { slug: string; runId: string };
@@ -133,7 +143,58 @@ export interface ChannelSummary {
   /** When he opened it (ISO). Optional: a server from before it was sent. */
   createdAt?: string;
   unread: number;
+  /** The AI Team member it belongs to (absent: no one, or an older server). */
+  member?: ChannelOwner;
 }
+
+/** Whose channel it is, as the server says it now (`feed.ts` `channelOwnerOf`): `off` is there but
+ *  cannot take a message, `gone` was removed, `away` is in a project not on this phone. */
+export interface ChannelOwner {
+  state: 'ready' | 'off' | 'gone' | 'away';
+  target?: string;
+  project?: string;
+  slug?: string;
+  name?: string;
+  face?: AgentFace;
+  photo?: { slug: string; stamp: number };
+}
+
+/** The owner's face and name beside a channel, or null when it has none to show. */
+export function channelOwnerFace(owner: ChannelOwner | undefined): RowAuthor | null {
+  if (!owner?.name || owner.state === 'gone' || owner.state === 'away') return null;
+  const { short } = nameAndJob(owner.name);
+  return {
+    name: short, tint: tintSlot(owner.name), initials: initials(short), project: owner.project,
+    ...(owner.face ? { face: owner.face } : {}), ...(owner.photo ? { photo: owner.photo } : {}),
+  };
+}
+
+/** The channel box's hint: who answers a message with no `@`, or that no one does (pure). */
+export function channelHint(channel: Pick<ChannelSummary, 'name' | 'member'> | null, short: boolean, t: Translate): string {
+  const owner = channel?.member;
+  const key = !owner ? 'threads.channel.placeholder' : `threads.channel.owner.${owner.state}`;
+  return t(short ? `${key}Short` : key)
+    .replace('{where}', channel ? `#${channel.name}` : t('threads.all'))
+    .replace('{name}', owner?.name ? nameAndJob(owner.name).short : '');
+}
+
+/** The members a channel can belong to, out of the `@` picker's rows: everyone but the Supers. */
+export function memberChoices(rows: readonly MentionRow[], query: string): MentionRow[] {
+  const q = query.trim().toLocaleLowerCase();
+  return rows.filter((r) => r.kind !== 'super' && !!r.project
+    && (!q || `${r.name} ${r.project} ${r.token}`.toLocaleLowerCase().includes(q)));
+}
+
+/** A channel's member by name; a global agent (in many projects) with the one it answers in. */
+export function memberLabel(name: string, target: string | undefined, project: string | null | undefined): string {
+  return target?.startsWith('global:') && project ? `${name} · ${project}` : name;
+}
+
+/** A picked row as the server takes it: `member:<project>/<slug>`, `global:<slug>` in its project. */
+export function memberOfRow(row: Pick<MentionRow, 'target' | 'project'>): { project: string; slug: string } {
+  return { project: row.project ?? '', slug: row.target.slice(row.target.lastIndexOf(row.target.startsWith('global:') ? ':' : '/') + 1) };
+}
+
 export interface UnreadSummary { count: number; priority: boolean; channels: ChannelSummary[] }
 
 export interface ThreadDetail {
@@ -141,6 +202,8 @@ export interface ThreadDetail {
   entries: ThreadEntry[];
   replies: (FeedReply | FeedHidden)[];
   handed: (FeedHanded | FeedHidden)[];
+  /** A run post: his messages that still wait behind the run's turn (entry ids). */
+  waiting?: string[];
 }
 
 export type TargetKind = 'super' | 'member' | 'global';
@@ -205,14 +268,6 @@ export function targetsPath(ref: string): string {
 // ─── Labels ─────────────────────────────────────────────────────────────────
 
 export type Translate = (key: string) => string;
-
-/** The one kind a post names under it: "Needs your yes" (it asks him something) while it is open;
- *  once closed, how it closed ("You answered", "Closed by your newer answer"). "Report",
- *  "Announcement" and "Routine" say nothing he can act on: no label (owner review, 16 Dec). */
-export function kindLabel(kind: ThreadPostKind | null, t: Translate, state: QuestionState = 'open'): string | null {
-  if (kind !== 'needs-yes') return null;
-  return t(state === 'open' ? 'threads.kind.needs-yes' : `threads.question.${state}`);
-}
 
 /** The author's "from" words beside the name: the project, "<project> team" for a member, and
  *  "Global team" for a global agent (drawing 2). */
@@ -438,6 +493,8 @@ export function targetName(target: string, targets: readonly ThreadTarget[] = []
 export function handedLine(h: FeedHanded, t: Translate, targets: readonly ThreadTarget[] = []): string {
   const head = t(h.intent === 'fyi' ? 'threads.handed.fyi' : 'threads.handed.job').replace('{name}', targetName(h.target, targets));
   const parts = [head];
+  // Its agent has it and has not begun: what it waits behind, or that it starts now.
+  if (h.state === 'queued') parts.push(h.behind ? t('threads.handed.waits').replace('{what}', () => h.behind ?? '') : t(h.behind === undefined ? 'threads.handed.starting' : 'threads.handed.waitsTurn'));
   for (const e of h.events) {
     if (e.event === 'queued') continue;
     if (e.event === 'refused') parts.push(e.line ? `${t('threads.handed.refused')}: ${e.line}` : t('threads.handed.refused'));
@@ -648,8 +705,9 @@ export function justSentRef(sent: string | null, before: string | null, posts: r
   return sent && sent !== before && posts.some((p) => p.ref === sent) ? sent : null;
 }
 
-/** The longest text one message carries (the server's `THREAD_BODY_MAX`). */
-export const SAY_TEXT_MAX = 2000;
+/** The longest text one message of his carries (the server's `OWNER_TEXT_MAX_CHARS`): a long voice
+ *  note goes whole. */
+export const SAY_TEXT_MAX = 65536;
 
 /** The words for a refused `say`, by the route's error code (never its English). */
 export function sayErrorKey(err: unknown): string {
@@ -788,56 +846,6 @@ export function phoneChannelChips(summary: UnreadSummary | undefined, allLabel: 
   ];
 }
 
-/** Where a question to him stands. `answered`: he said something under it. `passed`: he answered a
- *  newer question of the same routine agent, so this one is not asked again. */
-export type QuestionState = 'open' | 'answered' | 'passed';
-
-/**
- * Every needs-yes post an agent wrote, with where it stands: THE one rule the home's rows, the thread's Yes / No bar, the mark on the
- * post and the mark on the agent's row all read, on the phone and the Mac, so an answer closes a
- * question everywhere at once.
- *
- * Which older questions a newer answer closes (owner 23 Dec): only a ROUTINE's (a scheduled run's),
- * and only of the same agent in the same project (`fromId`: Doc's night and morning runs are one
- * Doc). A routine asks again with fresh facts, so his newest word is the one that holds. A post an
- * agent wrote from a session (a Super's, a member's own) is a question of its own: it stays open
- * until he answers that one. A newer question he has NOT answered closes nothing. A closed question
- * stays readable on its post, which says how it closed.
- *
- * `posts` must be the whole feed, not a filtered slice (the newer answer may be outside it).
- * `answered`: the ones he just answered, before the feed catches up.
- */
-export function questionStates(posts: readonly FeedPost[], answered: ReadonlySet<string> = new Set()): Map<string, QuestionState> {
-  const out = new Map<string, QuestionState>();
-  const asks = posts.filter((p) => p.postKind === 'needs-yes' && p.author.kind !== 'owner');
-  const latest = new Map<string, string>();
-  for (const p of asks) {
-    const his = answered.has(p.ref) || (p.said ?? []).some((s) => s.kind === 'owner')
-      || p.replies.some((r) => !isHidden(r) && r.author.kind === 'owner');
-    out.set(p.ref, his ? 'answered' : 'open');
-    if (!his || p.source !== 'run') continue;
-    const who = fromId(p).id;
-    if (p.at > (latest.get(who) ?? '')) latest.set(who, p.at);
-  }
-  for (const p of asks) {
-    if (out.get(p.ref) === 'open' && p.source === 'run' && p.at < (latest.get(fromId(p).id) ?? '')) out.set(p.ref, 'passed');
-  }
-  return out;
-}
-
-/** Does this post still wait on him (an archived channel's never asks)? */
-export function stillAsks(post: FeedPost, states: ReadonlyMap<string, QuestionState>): boolean {
-  return !post.channelArchived && states.get(post.ref) === 'open';
-}
-
-/**
- * Every question still waiting on him among `posts`, newest first: the rows of the phone home's
- * "Needs your yes" section. `states` come from the whole feed ({@link questionStates}).
- */
-export function openQuestions(posts: readonly FeedPost[], states: ReadonlyMap<string, QuestionState> = questionStates(posts)): FeedPost[] {
-  return posts.filter((p) => stillAsks(p, states)).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-}
-
 // ─── The drawer row ─────────────────────────────────────────────────────────
 
 /** What the drawer row shows (Decision 1, criterion 1): the unread count when there is one, and
@@ -900,6 +908,7 @@ export function channelErrorKey(err: unknown): string {
   if (code === 'not_found') return 'threads.dialog.notFound';
   if (code === 'invalid') return 'threads.dialog.invalid';
   if (code === 'owner_page_only') return 'threads.dialog.ownerOnly';
+  if (code === 'unknown_member') return 'threads.dialog.memberUnknown';
   return 'threads.dialog.failed';
 }
 
@@ -922,7 +931,7 @@ export function rowsAsPeerMentions(rows: readonly MentionRow[]): PeerMention[] {
 /** One line of a thread under its post, in time order. */
 export type ThreadsLine =
   | { kind: 'owner'; key: string; at: string; text: string; went?: OwnerWent }
-  | { kind: 'agent'; key: string; at: string; text: string; files?: string[] }
+  | { kind: 'agent'; key: string; at: string; text: string; cut?: true; files?: string[] }
   | { kind: 'reply'; key: string; at: string; reply: FeedReply }
   | { kind: 'handed'; key: string; at: string; handed: FeedHanded }
   | { kind: 'hidden'; key: string; line: string };
@@ -933,7 +942,7 @@ export type ThreadsLine =
  * the run said something after it. `away`: handed to a project not on this phone (the phone hides
  * where; its answer lives there). `nowhere`: words that reached no one (an older record).
  */
-export type OwnerWent = { to: 'run'; answered: boolean } | { to: 'away' } | { to: 'nowhere' };
+export type OwnerWent = { to: 'run'; answered: boolean; /** It waits behind the turn the run is in. */ waits?: true } | { to: 'away' } | { to: 'nowhere' };
 
 /**
  * Everything under a post as one timeline: the owner's own words (`user` entries), a run's later
@@ -952,11 +961,11 @@ export function threadsLines(detail: ThreadDetail): ThreadsLine[] {
       const went: OwnerWent | undefined = handed ? undefined
         : (e.handedAway ?? 0) > 0 ? { to: 'away' }
         : detail.post.source === 'run'
-          ? { to: 'run', answered: detail.entries.some((x) => x.kind === 'agent' && x.id > e.id) }
+          ? { to: 'run', answered: detail.entries.some((x) => x.kind === 'agent' && x.id > e.id) && !detail.waiting?.includes(e.id), ...(detail.waiting?.includes(e.id) ? { waits: true as const } : {}) }
           : { to: 'nowhere' };
-      timed.push({ kind: 'owner', key: e.id, at: e.at, text: e.text, ...(went ? { went } : {}) });
+      timed.push({ kind: 'owner', key: e.sayId ?? e.id, at: e.at, text: e.text, ...(went ? { went } : {}) });
     }
-    else if (e.kind === 'agent' && e !== firstAgent && detail.post.source === 'run') timed.push({ kind: 'agent', key: e.id, at: e.at, text: e.text, ...(e.files ? { files: e.files } : {}) });
+    else if (e.kind === 'agent' && e !== firstAgent && detail.post.source === 'run') timed.push({ kind: 'agent', key: e.id, at: e.at, text: e.text, ...(e.cut ? { cut: true as const } : {}), ...(e.files ? { files: e.files } : {}) });
   }
   detail.replies.forEach((r, i) => {
     if (isHidden(r)) hidden.push({ kind: 'hidden', key: `hr${i}`, line: r.line });
@@ -977,6 +986,7 @@ export function threadsLines(detail: ThreadDetail): ThreadsLine[] {
 export function ownerWentLine(went: OwnerWent, authorName: string, t: Translate): string {
   if (went.to === 'nowhere') return t('threads.went.nowhere');
   if (went.to === 'away') return t('threads.went.away');
+  if (went.waits) return t('threads.went.runWaits').replace('{name}', authorName);
   return t(went.answered ? 'threads.went.runAnswered' : 'threads.went.run').replace('{name}', authorName);
 }
 
@@ -1012,6 +1022,15 @@ export function isNewView(prev: { shown: boolean; nonce: number }, now: { shown:
  *  restart, with no post or Unreads named: a notice or a link always wins. The Mac and the phone. */
 export function comesBack(v: { target: ThreadsTarget | null; wasFront: boolean }): boolean {
   return !v.target && !v.wasFront;
+}
+
+/**
+ * Is the channel he comes back to a dead end (pure, owner 26 Dec: Threads opened on an empty channel
+ * while two others held new posts)? Only when it holds no post at all and something elsewhere is
+ * unread; in every other case his last place stands.
+ */
+export function nothingHere(channel: string | null, posts: readonly Pick<FeedPost, 'channel'>[], summary: Pick<UnreadSummary, 'count'>): boolean {
+  return channel !== null && channel !== 'all' && summary.count > 0 && !posts.some((p) => p.channel === channel);
 }
 
 /** The view as last told (pure). A press counts once Threads is in front: on a phone its number rises

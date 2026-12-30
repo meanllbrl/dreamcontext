@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { onChatChange, registerChat, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
-import { MAC_HEAT_SESSION, PushNotifier, pushFor, pushUrl, type PushPayload } from '../../src/lib/handsfree/mac/push-notifier.js';
+import { MAC_HEAT_SESSION, PushNotifier, pushFor, pushUrl, threadSession, type PushPayload } from '../../src/lib/handsfree/mac/push-notifier.js';
 import { PushStore } from '../../src/lib/handsfree/mac/push-store.js';
 import { parseAppLink } from '../../dashboard/src/lib/appLink.js';
 
@@ -279,24 +279,41 @@ describe('the Mac heat push (the heat task, AC7)', () => {
   });
 });
 
-describe('the Threads Priority push (threads C8)', () => {
+describe('the Threads pushes (threads C8, an answer to him)', () => {
+  let reading: string | null = null;
+  beforeEach(() => { reading = null; });
   const make = () => new PushNotifier({
     exposed: () => (project ? [project] : []),
     store: () => store,
     deviceValid: (h) => valid.has(h),
-    showingDevice: () => null,
+    showingDevice: (sid) => (sid === reading ? PHONE : null),
     send: async (sub, payload) => { sent.push({ endpoint: sub.endpoint, payload }); return { ok: true, status: 201, gone: false }; },
   });
 
-  it('an exposed project\'s Priority post pushes the author and "Priority" only, once', async () => {
+  it('an exposed project\'s Priority post pushes the author only, once, and a tap opens the post', async () => {
     const n = make();
     const r = n.pushThreadPriority({ vault: 'proj', author: 'Scout', key: 'proj:scout:2026-12-06T10:00:00.000Z' });
     expect(r.targeted).toBe(2);
     await r.done;
     expect(sent).toHaveLength(2);
-    expect(sent[0].payload).toMatchObject({ kind: 'thread', vault: 'proj', title: 'Scout', body: 'Priority' });
+    expect(sent[0].payload).toMatchObject({ kind: 'thread', vault: 'proj', title: 'Scout', body: 'Needs you in Threads', url: '/?vault=proj#threads/post/proj%3Ascout%3A2026-12-06T10%3A00%3A00.000Z' });
     const again = n.pushThreadPriority({ vault: 'proj', author: 'Scout', key: 'proj:scout:2026-12-06T10:00:00.000Z' });
     expect(again.targeted).toBe(0);
+  });
+
+  it('an answer rings once per answer, never on the phone that shows its thread', async () => {
+    const ref = 'proj:scout:2026-12-06T10:00:00.000Z';
+    const answer = (entryId: string) => ({ vault: 'proj', author: 'Scout', ref, entryId, toPhone: true, seen: () => false });
+    const n = make();
+    const r = n.pushThreadAnswer(answer('a'));
+    expect(r.targeted).toBe(2);
+    await r.done;
+    expect(sent[0].payload).toMatchObject({ kind: 'thread', title: 'Scout', body: 'Answered you in Threads' });
+    expect(n.pushThreadAnswer(answer('a')).targeted).toBe(0);
+    reading = threadSession(ref);
+    expect(n.pushThreadAnswer(answer('b')).targeted).toBe(1);
+    reading = threadSession('proj:scout:2026-12-07T10:00:00.000Z');
+    expect(n.pushThreadAnswer(answer('c')).targeted).toBe(2);
   });
 
   it('a project not on the phone never pushes', async () => {

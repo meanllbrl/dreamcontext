@@ -33,6 +33,7 @@ import {
   type BoardDiagnostic,
   type Card,
 } from '../../lib/lab/boards.js';
+import { headlineText, pickHeadline } from '../../lib/lab/headline.js';
 import { BLOCK_CATALOG, isBlockType, listBlockCatalog } from '../../lib/lab/blocks.js';
 import { getLibraryBlock, listLibraryBlocks, parseSafeFrontmatter, saveLibraryBlock, LIBRARY_INPUT_KINDS, type LibraryBlockInput } from '../../lib/lab/block-library.js';
 import { frameKey, resolveBoardFrames, resolveFrame, type Frame } from '../../lib/lab/frames.js';
@@ -297,7 +298,7 @@ const REASON_TEXT: Record<string, string> = {
 function printSyncResult(r: SyncResult): void {
   const note = r.freshnessNote ? chalk.dim(` · source: ${r.freshnessNote}`) : '';
   if (r.status === 'ok') {
-    success(`${r.slug}: synced (latest=${r.latest ?? 'n/a'}, ${r.granularity})${note}`);
+    success(`${r.slug}: synced (latest=${r.latest ?? 'n/a'}${r.latestPart ? ` · ${r.latestPart}` : ''}, ${r.granularity})${note}`);
   } else if (r.status === 'fresh') {
     console.log(chalk.dim(`  ${r.slug}: fresh (${REASON_TEXT[r.reason ?? 'ttl'] ?? r.reason}; skipped)`) + note);
   } else if (r.status === 'skipped') {
@@ -365,7 +366,7 @@ export interface BoardBlockView {
   /** text / callout blocks. */
   markdown?: string;
   /** Legacy insight blocks: the cached headline. */
-  insight?: { latest: number | null; fetchedAt: string | null; error: string | null } | null;
+  insight?: { latest: number | null; part?: string; fetchedAt: string | null; error: string | null } | null;
   /** Funnel explorer blocks (and a funnel block in explorer mode): what the card draws for `--select`. */
   explorer?: BoardExplorerView;
 }
@@ -431,7 +432,9 @@ function insightHeadline(root: string, slug: string | undefined): BoardBlockView
   if (!slug) return null;
   const cache = readCache(root, slug);
   if (!cache) return null;
-  return { latest: cache.latest ?? null, fetchedAt: cache.fetchedAt || null, error: cache.error ?? null };
+  const manifest = getInsight(root, slug);
+  const h = manifest ? pickHeadline(manifest, cache) : null;
+  return { latest: h ? h.value : cache.latest ?? null, ...(h?.part ? { part: h.part } : {}), fetchedAt: cache.fetchedAt || null, error: cache.error ?? null };
 }
 
 const EXPLORER_TYPES = new Set(['breakdown', 'trend', 'benchmark', 'segments', 'ranking', 'payment', 'access']);
@@ -828,7 +831,7 @@ function printBoardView(view: BoardView): void {
         for (const [name, frame] of Object.entries(block.inputs)) console.log(`      ${name}: ${frameLines(frame)[0]}`);
       } else if (block.type === 'insight') {
         const h = block.insight;
-        console.log(`${label}: ${h ? `${fmtNum(h.latest)}${h.error ? chalk.red(` ⚠ ${h.error}`) : ''}${chalk.dim(` · fetched ${h.fetchedAt ?? 'never'}`)}` : chalk.dim('(no cache)')}`);
+        console.log(`${label}: ${h ? `${fmtNum(h.latest)}${h.part ? ` (${h.part})` : ''}${h.error ? chalk.red(` ⚠ ${h.error}`) : ''}${chalk.dim(` · fetched ${h.fetchedAt ?? 'never'}`)}` : chalk.dim('(no cache)')}`);
       } else if (block.markdown !== undefined) {
         console.log(`${label}: ${chalk.dim(block.markdown.split('\n')[0].slice(0, 80))}`);
       } else {
@@ -1164,12 +1167,12 @@ export function registerLabCommand(program: Command): void {
       }
       for (const m of insights) {
         const cache = readCache(root, m.slug);
-        const latest = cache?.latest !== null && cache?.latest !== undefined ? String(cache.latest) : '—';
+        const value = headlineText(pickHeadline(m, cache), m.unit, '—');
         const staleness = cache?.fetchedAt
           ? `fetched ${cache.fetchedAt}`
           : 'never synced';
         const errBadge = cache?.error ? chalk.red(' ⚠ error') : '';
-        console.log(`  ${chalk.magentaBright(m.slug)} — ${m.title} · ${latest}${m.unit ? ` ${m.unit}` : ''} · ${chalk.dim(staleness)}${errBadge}`);
+        console.log(`  ${chalk.magentaBright(m.slug)} — ${m.title} · ${value} · ${chalk.dim(staleness)}${errBadge}`);
       }
     });
 
@@ -1187,7 +1190,10 @@ export function registerLabCommand(program: Command): void {
         process.exitCode = 1;
         return;
       }
-      const cache = readCache(root, slug);
+      const stored = readCache(root, slug);
+      const headline = pickHeadline(manifest, stored);
+      // `latest` in an older cache may still be the first part's: the headline is the number.
+      const cache = stored ? { ...stored, latest: headline.value } : null;
       // --select: the funnel frame the dashboard slices, so the CLI prints the same steps.
       let selection: { sel: Selection; frame: FunnelFrame } | null = null;
       if (opts.select !== undefined) {
@@ -1202,9 +1208,9 @@ export function registerLabCommand(program: Command): void {
             const { daily: _daily, metrics: _metrics, bands: _bands, ...slice } = funnelSlice(frame, f.id, sel);
             return { ...slice, drops: slice.measured ? stepDrops(slice.steps) : [] };
           });
-          console.log(JSON.stringify({ manifest, cache, selection: sel, slices }, null, 2));
+          console.log(JSON.stringify({ manifest, headline, cache, selection: sel, slices }, null, 2));
         } else {
-          console.log(JSON.stringify({ manifest, cache }, null, 2));
+          console.log(JSON.stringify({ manifest, headline, cache }, null, 2));
         }
         return;
       }
@@ -1214,7 +1220,7 @@ export function registerLabCommand(program: Command): void {
       console.log(`  category: ${manifest.category ?? '(none)'}`);
       console.log(`  group: ${manifest.group ?? '(none)'}`);
       if (cache) {
-        console.log(`  latest: ${cache.latest ?? '—'}${manifest.unit ? ` ${manifest.unit}` : ''}`);
+        console.log(`  latest: ${headlineText(headline, manifest.unit, '—')}${headline.kind === 'total' ? chalk.dim(` · total of ${headline.parts} parts`) : ''}`);
         console.log(`  granularity: ${cache.granularity}`);
         console.log(`  fetchedAt: ${cache.fetchedAt || '(never)'}`);
         if (cache.error) console.log(chalk.red(`  error: ${cache.error}`));

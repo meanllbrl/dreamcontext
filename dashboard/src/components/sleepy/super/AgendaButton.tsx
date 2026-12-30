@@ -1,14 +1,15 @@
 import type { RefObject } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import type { SuperStateView } from '../../../lib/superTypes';
-import { agendaWaitingCount, type JobLook } from './superHandover';
+import { waitingOnYou, type WaitingRows } from './agendaGroups';
+import type { JobLook } from './superHandover';
 import type { Rect } from './superLayout';
 
 /** What waits on the owner: his open questions and what the super noted it needs from him. */
-function useWaiting(state: SuperStateView, look: JobLook): { waiting: number; label: string } {
+function useWaiting(state: SuperStateView, look: JobLook, rows: WaitingRows): { waiting: number; label: string } {
   const { t } = useI18n();
   // An unanswered line counts too: a minimised agenda never reads as nothing waiting.
-  const waiting = agendaWaitingCount(state, look);
+  const waiting = waitingOnYou(state, look, rows);
   const label = waiting > 0 ? `${t('super.agenda.open')}: ${t('super.agenda.section.waiting')} ${waiting}` : t('super.agenda.open');
   return { waiting, label };
 }
@@ -25,9 +26,9 @@ const Glyph = ({ className }: { className: string }) => (
  * the pill (owner 2026-10-22 23:44). One press asks the server for the card
  * (`POST /api/super/layout {agenda:'open'}`). Its badge counts what waits on him.
  */
-export function AgendaButton({ state, look, onOpen }: { state: SuperStateView; look: JobLook; onOpen: () => void }) {
+export function AgendaButton({ state, look, rows, onOpen }: { state: SuperStateView; look: JobLook; rows: WaitingRows; onOpen: () => void }) {
   const { t } = useI18n();
-  const { waiting, label } = useWaiting(state, look);
+  const { waiting, label } = useWaiting(state, look, rows);
   return (
     <button type="button" className="super-fresh-btn super-agenda-open" data-testid="super-agenda-open" aria-label={label} title={t('super.agenda.openTitle')} onClick={onOpen}>
       <Glyph className="super-fresh-glyph" />
@@ -65,9 +66,9 @@ export function OthersButton({ count, asking, open, buttonRef, onToggle }: {
  * docked bottom-left, the mirror of the Others stack bottom-right. It shows the Waiting-on-you
  * count; a click restores the card where it stood.
  */
-export function AgendaPill({ state, look, rect, onOpen }: { state: SuperStateView; look: JobLook; rect: Rect; onOpen: () => void }) {
+export function AgendaPill({ state, look, rows, rect, onOpen }: { state: SuperStateView; look: JobLook; rows: WaitingRows; rect: Rect; onOpen: () => void }) {
   const { t } = useI18n();
-  const { waiting, label } = useWaiting(state, look);
+  const { waiting, label } = useWaiting(state, look, rows);
   return (
     <div className="super-others super-agenda-pill" data-testid="super-agenda-pill" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}>
       <button

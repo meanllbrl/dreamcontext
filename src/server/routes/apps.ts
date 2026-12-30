@@ -1539,12 +1539,12 @@ export async function handleAppIcon(req: IncomingMessage, res: ServerResponse, p
     // The phone's Apps tab draws the same icon, only for an App of a project exposed to it (as the list).
     const rec = getApp(home, projectRootOf(contextRoot), params.slug);
     if (!rec || !isMacExposed(projectOfRecord(home, rec)?.vault)) { sendError(res, 404, 'no_photo', 'This app has no icon.'); return; }
-    sendPhotoFile(res, appIconPath(contextRoot, params.slug, { own: false }) ?? await appIcnsRaster(contextRoot, params.slug), req);
+    await sendPhotoFile(res, appIconPath(contextRoot, params.slug, { own: false }) ?? await appIcnsRaster(contextRoot, params.slug), req);
     return;
   }
   if (!requireLocalDesktop(req, res)) return;
   const own = new URL(req.url ?? '/', 'http://x').searchParams.get('own') === '1';
-  sendPhotoFile(res, appIconPath(contextRoot, params.slug, { own }) ?? await appIcnsRaster(contextRoot, params.slug), req);
+  await sendPhotoFile(res, appIconPath(contextRoot, params.slug, { own }) ?? await appIcnsRaster(contextRoot, params.slug), req);
 }
 
 /** An `.icns` icon as the cached PNG the notch and the history can draw. */

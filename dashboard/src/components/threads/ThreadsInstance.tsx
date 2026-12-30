@@ -22,20 +22,25 @@ import { usePhoneEdgeBack } from '../phone/usePhoneEdgeBack';
 import { useIsNarrowWindow } from '../../hooks/useIsNarrowWindow';
 import { PhoneThreadsHome } from './PhoneThreadsHome';
 import { PhoneThreadsChat, postText, type RowSubject } from './PhoneThreadsChat';
-import type { ThreadRowActions } from './ThreadMessage';
+import { ThreadFace, type ThreadRowActions } from './ThreadMessage';
 import { writeClipboard } from '../../lib/clipboard';
+import { postInWords } from '../../../../src/lib/threads/post-blocks.js';
+import { setReadingThread } from '../handsfree/phone/inAppNotices';
 import { chatHash } from '../../lib/phoneDeepLink';
 import { useThreadPanelEdge } from './useThreadPanelEdge';
 import { quoteIntoThread } from './threadQuote';
 import { unsentClosed, unsentShown, useUnsent, type Unsent } from './threadOutbox';
 import { chatOf, globalSlugs, homeModel, placePosts, type ThreadsAgentRow, type ThreadsPlace } from './phoneThreadsModel';
 import {
-  EMPTY_FILTERS, THREAD_OVERLAY_PX, channelDisplay, comesBack, feedInFront, isNewView, localDay, phoneBack, questionStates, phoneChannelChips, selectionGone, stillAsks, viewNow,
+  EMPTY_FILTERS, THREAD_OVERLAY_PX, channelDisplay, channelOwnerFace, comesBack, feedInFront, isNewView, nothingHere, localDay, phoneBack, phoneChannelChips, selectionGone, viewNow,
   type ChannelSel, type FeedFilterState, type PhoneStep, type ThreadsTarget,
 } from './threadsModel';
 import '../sleepy/ChatPane.css';
 import '../sleepy/chat/composer.css';
 import './threads.css';
+
+/** How long after opening a fresh answer may still move him off an empty channel. */
+const LANDING_MS = 3000;
 
 type Dialog = null | { kind: 'create' } | { kind: 'details'; edit: null | 'name' | 'purpose' };
 
@@ -49,8 +54,7 @@ type Dialog = null | { kind: 'create' } | { kind: 'details'; edit: null | 'name'
  * Desktop: three columns (drawings 2 and 3): channels, the feed, and the thread on the right.
  * Phone (390 px, telefon A): the feed first, its channels a chip strip on top (the phone home's
  * own `PhoneStrip`), a one-line glass header (44 px back, the Unreads-only bell), posts cut to two
- * lines, the phone chat's box folded to one row until typed in; a thread is the next screen, where
- * a question that waits on him has Yes and No over the box. As a tab of the
+ * lines, the phone chat's box folded to one row until typed in; a thread is the next screen. As a tab of the
  * phone's home (`tab`, threads-telefon-slack) it is Slack's phone app: a home, the place he opened
  * from it (a channel, Unreads, All posts, Sent, an agent), and a thread, each a layer over the last. The server
  * answers the phone view, so a phone only ever sees exposed projects.
@@ -107,10 +111,6 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   const [place, setPlace] = useState<ThreadsPlace | null>((home && left?.phone) || null);
   // The thread was opened to answer (a swipe, the menu's Reply): its box takes the focus.
   const [focusBox, setFocusBox] = useState(false);
-  // The questions the server just took his answer to (Yes, No or his own words), closed on every
-  // screen before the feed catches up.
-  const [answered, setAnswered] = useState<ReadonlySet<string>>(() => new Set());
-  const onAnswered = (ref: string) => setAnswered((s) => (s.has(ref) ? s : new Set(s).add(ref)));
 
   // A press from another page brings him back to the list, the filter and the thread he
   // left (owner 24 Dec); the scroll places are the feed's and the panel's own (`resumed`).
@@ -192,15 +192,29 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   const effective: FeedFilterState = channel ? { ...EMPTY_FILTERS, unreadOnly: filters.unreadOnly } : filters;
   // The phone tab reads the whole feed (All, no filter): every place is a slice of it.
   const feedQ = useThreadsFeed(home ? 'all' : sel, home ? EMPTY_FILTERS : effective);
+  // Opened on an empty channel with news elsewhere: All, once per opening, and never under his hand.
+  // Not asked of `resumed`: a window mounted already in front (the first open after a restart) has none.
+  const allQ = useThreadsFeed('all', EMPTY_FILTERS);
+  const landing = useRef<{ epoch: number; until: number | null }>({ epoch: -1, until: null });
+  const settle = () => { landing.current.until = 0; };
+  useLayoutEffect(() => {
+    if (!shown) return;
+    if (landing.current.epoch !== viewEpoch) landing.current = { epoch: viewEpoch, until: null };
+    if (!summary || !allQ.data || openRef) return;
+    const { until } = landing.current;
+    if (until !== null && Date.now() > until) return;
+    if (!nothingHere(home ? (place?.kind === 'channel' ? place.id : null) : sel, allQ.data.posts, summary)) {
+      // What is kept from the last visit may be old: the fresh answer gets a moment to come.
+      if (until === null) landing.current.until = Date.now() + LANDING_MS;
+      return;
+    }
+    settle();
+    if (home) setPlace({ kind: 'all' }); else setSel('all');
+  }, [shown, viewEpoch, summary, allQ.data, sel, place, home, openRef]);
   const retryFeed = useRetryThreadsFeed();
   const posts = useMemo(() => feedQ.data?.posts ?? [], [feedQ.data]);
   const failed = feedQ.data?.failed ?? [];
-  // Where each question to him stands, read from the WHOLE feed (a filtered one may not hold the
-  // newer answer that closed an older question); the same query as the feed when nothing filters it.
-  const wholeQ = useThreadsFeed('all', EMPTY_FILTERS);
-  const whole = wholeQ.data?.posts ?? posts;
-  const questions = useMemo(() => questionStates(whole, answered), [whole, answered]);
-  const homeRows = useMemo(() => (home ? homeModel(feedQ.data ? posts : null, summary, questions) : null), [home, feedQ.data, posts, summary, questions]);
+  const homeRows = useMemo(() => (home ? homeModel(feedQ.data ? posts : null, summary) : null), [home, feedQ.data, posts, summary]);
   const globals = useMemo(() => globalSlugs(posts), [posts]);
   // The open conversation; kept as last seen when a refresh no longer lists it (never torn away).
   const lastChat = useRef<ThreadsAgentRow | null>(null);
@@ -274,6 +288,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   };
 
   const select = (next: ChannelSel) => {
+    settle();
     setSel(next);
     setOpenRef(null);
     if (phone) setStep('feed');
@@ -287,6 +302,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   // (`flushSync`: the screen is up and the one under it inert before it), or iOS keeps the keyboard down.
   const openToReply = (ref: string) => flushSync(() => { setOpenRef(ref); setFocusBox(true); setStep('thread'); });
   const openPlace = (next: ThreadsPlace) => {
+    settle();
     setPlace(next);
     setStep('feed');
     setOpenRef(null);
@@ -303,7 +319,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
       onReply: () => openToReply(s.ref),
       menu: [
         { key: 'reply', label: t('threads.msg.reply'), icon: 'reply', run: () => openToReply(s.ref) },
-        { key: 'copy', label: t('threads.msg.copy'), icon: 'copy', run: () => { void writeClipboard(s.text); } },
+        { key: 'copy', label: t('threads.msg.copy'), icon: 'copy', run: () => { void writeClipboard(postInWords(s.text)); } },
         ...(chat ? [{ key: 'chat', label: t('threads.msg.chat').replace('{name}', name), icon: 'chats' as const, run: () => { window.location.hash = chatHash(chat.vault, chat.slug); } }] : []),
       ],
     };
@@ -320,6 +336,12 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   // (the chat's own gesture, usePhoneEdgeBack), pulls the feed back and the bar returns.
   // A place (a channel, an agent) keeps the bar.
   const inside = tab && phone && step === 'thread';
+  // The Mac is told which thread this phone shows, so its answers do not ring over it.
+  const readingRef = phone && shown && step === 'thread' ? openRef : null;
+  useEffect(() => {
+    setReadingThread(readingRef);
+    return () => setReadingThread(null);
+  }, [readingRef]);
   const homeFront = !at && step === 'feed';
   const insideRef = useRef(onInside);
   insideRef.current = onInside;
@@ -380,10 +402,10 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
         resumed={resumed}
         ownsComposer={!phone}
         sentRef={sentRef}
+        place={{ channel: channel?.id ?? null }}
         onComment={(ref, who, at, selected) => { open(ref); quoteIntoThread(ref, who, at, selected); }}
-        questions={questions}
         empty={effective.unreadOnly ? t('threads.feed.noUnread') : t('threads.feed.empty')}
-        composer={channel?.archived ? undefined : <ChannelComposer key={channel?.id ?? 'all'} channel={channel ? { id: channel.id, name: channel.name } : null} short={phone} project={project} onSent={setSentRef} />}
+        composer={channel?.archived ? undefined : <ChannelComposer key={channel?.id ?? 'all'} channel={channel} short={phone} project={project} onSent={setSentRef} />}
       />
     </section>
   );
@@ -394,7 +416,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
       if (!chatRow) return null;
       return (
         <PhoneThreadsChat key={chatRow.id} row={chatRow} channels={channels} onBack={back} onThread={open}
-          onSeen={markSeen.mutateAsync} watching={shown && step === 'feed'} questions={questions} actionsOf={actionsOf} onAnswered={onAnswered} />
+          onSeen={markSeen.mutateAsync} watching={shown && step === 'feed'} actionsOf={actionsOf} />
       );
     }
     const ch = at.kind === 'channel' ? channels.find((c) => c.id === at.id) ?? null : null;
@@ -403,11 +425,14 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
         : at.kind === 'all' ? { title: t('threads.home.allPosts') }
           : { title: t('threads.home.sent'), sub: homeRows?.tiles.onIt ? t('threads.home.onIt').replace('{n}', String(homeRows.tiles.onIt)) : undefined };
     const box = at.kind === 'unreads' || (at.kind === 'channel' && (!ch || ch.archived)) ? null
-      : <ChannelComposer key={placeKey} channel={ch ? { id: ch.id, name: ch.name } : null} short project={project} />;
+      : <ChannelComposer key={placeKey} channel={ch} short project={project} />;
+    // A member's own channel wears its face in the header, as its direct line does.
+    const owner = channelOwnerFace(ch?.member);
     return (
       <section className="th-main" data-testid="threads-place" data-place={placeKey} aria-label={head.title}>
-        <PhoneNavHeader back={{ count: 0, onBack: back }} heading={head} state="idle"
-          labels={{ back: t('threads.back'), search: '', closeSearch: '', info: '' }} />
+        <PhoneNavHeader back={{ count: 0, onBack: back }} state="idle"
+          {...(owner ? { avatar: <ThreadFace author={owner} />, title: head.title, sub: owner.name } : { heading: head })}
+          labels={{ back: t('threads.back'), search: '', closeSearch: '', info: head.title }} />
         <ThreadsFeed
           key={placeKey}
           posts={placed}
@@ -422,17 +447,16 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
           watching={shown && step === 'feed'}
           viewEpoch={viewEpoch}
           resumed={resumed}
-          questions={questions}
           empty={t(at.kind === 'unreads' ? 'threads.feed.noUnread' : at.kind === 'sent' ? 'threads.home.sentEmpty' : 'threads.feed.empty')}
           composer={box}
+          place={box ? { channel: ch?.id ?? null } : undefined}
           actionsOf={(p) => actionsOf({ ref: p.ref, author: p.author, project: p.project, text: postText(p) })}
         />
       </section>
     );
   };
-  const openPost = openRef ? whole.find((p) => p.ref === openRef) : undefined;
   const thread = openRef ? (
-    <ThreadsThreadPanel key={openRef} seed={home ? posts.find((p) => p.ref === openRef) ?? null : null} focusBox={focusBox} ask={phone && openPost && stillAsks(openPost, questions) ? openPost : null} onAnswered={onAnswered} threadRef={openRef} channels={channels} phone={phone} project={project} width={panelEdge?.width} edge={panelEdge?.edge} over={panelEdge?.over}
+    <ThreadsThreadPanel key={openRef} seed={home ? posts.find((p) => p.ref === openRef) ?? null : null} focusBox={focusBox} threadRef={openRef} channels={channels} phone={phone} project={project} width={panelEdge?.width} edge={panelEdge?.edge} over={panelEdge?.over}
       onGone={openRef === returnedTo.current ? () => { setOpenRef(null); setStep('feed'); } : undefined}
       onClose={() => { if (phone) back(); else setOpenRef(null); }} />
   ) : null;
@@ -484,10 +508,10 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
       )}
       {!(home && homeRows && homeFront) && unsentLine}
       {dialog?.kind === 'create' && (
-        <CreateChannelDialog onClose={() => setDialog(null)} onCreated={(id) => { setDialog(null); if (home) openPlace({ kind: 'channel', id }); else select(id); }} />
+        <CreateChannelDialog project={project} onClose={() => setDialog(null)} onCreated={(id) => { setDialog(null); if (home) openPlace({ kind: 'channel', id }); else select(id); }} />
       )}
       {dialog?.kind === 'details' && channel && (
-        <ChannelDetailsDialog channel={channel} postsToday={postsToday} initialEdit={dialog.edit} onClose={() => setDialog(null)} />
+        <ChannelDetailsDialog channel={channel} project={project} postsToday={postsToday} initialEdit={dialog.edit} onClose={() => setDialog(null)} />
       )}
     </div>
   );

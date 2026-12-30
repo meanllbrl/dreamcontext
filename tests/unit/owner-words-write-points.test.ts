@@ -72,6 +72,7 @@ vi.mock('../../src/lib/claude-usage-probe.js', async (importOriginal) => {
 });
 
 const { startChatSession, serverBuiltFrameForTests, carryHeldOwnerMark, heldOwnerMarkCountForTests, LIMIT_CONTINUE_TEXT } = await import('../../src/server/routes/agent-chat.js');
+const { slackAsOwnerStop } = await import('../../src/lib/slack/as-owner.js');
 const { _resetChatRegistry } = await import('../../src/lib/assistant/chat-registry.js');
 const { MirrorSet, MIRROR_MAX_TEXT, mirrorOwnerFrame, mirrorOwnerText, mirrorUserFrame } = await import('../../src/lib/super/phone-mirror.js');
 const { telegramOwnText } = await import('../../src/server/telegram/hub.js');
@@ -131,6 +132,23 @@ describe('the ledger is written where the server sees him type', () => {
     accountsState.accounts = [];
     accountsState.rejections = {};
     rmSync(PROJECT, { recursive: true, force: true });
+  });
+
+  it('the Slack connector opens by the same proof: his typed turn, his yes to what the agent said, never an unmarked frame', async () => {
+    const { ws, child, sessionId } = start();
+    const at = (direct: boolean) => slackAsOwnerStop([sessionId], { direct }, process.env.HOME);
+    const says = async (frame: string) => { ws.emit('message', Buffer.from(frame)); await settle(); };
+    await says(plain('benim adımla #genel kanalına yaz'));
+    expect(at(true)).toBe('turn');
+    await says(marked('Fatih\'e yaz, yarın bakarım', 'Fatih\'e yaz, yarın bakarım'));
+    expect([at(true), at(false)]).toEqual([null, 'channel']);
+    emit(child, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Bunu #genel\'e senin hesabından göndereyim mi?' }] } });
+    await says(marked('evet', 'evet'));
+    expect(at(false)).toBeNull();
+    await says(plain('şunu da yaz'));
+    expect([at(true), at(false)]).toEqual(['turn', 'turn']);
+    await says(marked('kanala bunu da yaz', 'kanala bunu da yaz'));
+    expect(at(false)).toBeNull();
   });
 
   it('a composer-marked frame (send) writes one line with only his own words', async () => {

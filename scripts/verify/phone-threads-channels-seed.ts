@@ -34,7 +34,7 @@ if (verb === 'posts') {
 } else if (verb === 'channels') {
   for (const [name, purpose] of [['growth', 'Funnels and prices'], ['design', 'Screens'], ['engineering', 'Releases']]) writeChannel('create', { name, purpose });
   appendPostEntry(root(projects[0]), 'scout', { title: 'Trial price test: 14 days in', text: 'Conversion held, revenue per visitor +11%.', channel: 'growth', priority: 'priority', now: ago(9) });
-  appendPostEntry(root(projects[1]), 'ledger', { title: 'Raise the trial price in two markets?', text: 'Yes or no.', channel: 'growth', postKind: 'needs-yes', now: ago(8) });
+  appendPostEntry(root(projects[1]), 'ledger', { title: 'Raise the trial price in two markets?', text: 'Yes or no.', channel: 'growth', now: ago(8) });
   appendPostEntry(root(projects[2]), 'mira', { title: 'Three new home screens', text: 'In the board.', channel: 'design', now: ago(7) });
   appendPostEntry(root(projects[0]), '_super', { title: 'Release 0.9 is out', text: 'Offline sync and faster search.', channel: 'engineering', now: ago(6) });
 } else throw new Error(`unknown verb ${String(verb)} for ${projects.map((p) => basename(p)).join()}`);

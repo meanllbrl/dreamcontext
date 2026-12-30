@@ -434,7 +434,7 @@ describe('agent-chat detach / reattach', () => {
 });
 
 // ── Client half (chatSession.ts): the replay after a reconnect shows every entry ONCE ──
-const { mergeReplay, readReattachedFrame, RECONNECT_BACKOFF_MS } = await import(
+const { mergeReplay, readReattachedFrame, splitAtSteps, RECONNECT_BACKOFF_MS } = await import(
   '../../dashboard/src/components/sleepy/chatSession'
 );
 type Item = Parameters<typeof mergeReplay>[0][number];
@@ -455,6 +455,41 @@ describe('chat replay merge (client)', () => {
     expect(kept).toEqual([]);
   });
 
+  it('a transcript row that takes a live row\'s place is named by the live row\'s id', () => {
+    const at = (it: Item, id: string): Item => ({ ...it, id }) as Item;
+    const transcript = [at(user('go'), 'h1'), at(said('old'), 'h2'), at(user('go'), 'h3'), at(said('half and the rest'), 'h4'), at(tool('t1'), 'h5')];
+    const { twins } = mergeReplay(transcript, [at(user('go'), 'l1'), at(said('half', false), 'l2'), at(tool('t1'), 'l3'), at(said('new'), 'l4')]);
+    expect(twins).toEqual([{ ...transcript[2], id: 'l1' }, { ...transcript[3], id: 'l2' }, { ...transcript[4], id: 'l3' }]);
+  });
+
+  it('a stretch of steps recorded only in part is never cut: its first steps stay live', () => {
+    const thought = { kind: 'thinking', id: 'th', text: 'hm', done: true } as unknown as Item;
+    const strip = { ...user(''), id: 'strip', stageMedia: [{ ref: 'a' }] } as unknown as Item;
+    const steer = { ...user('and this'), id: 'steer', steered: true } as unknown as Item;
+    const [go, t1, t2, t3] = [user('go'), tool('1'), tool('2'), tool('3')];
+    const past = [said('old'), go, t1, t2];
+    const ids = (history: Item[], live: Item[], kept: number[], head: string | null = 'h') => {
+      const r = splitAtSteps(history, live, kept, head);
+      return [r.history.map((it) => it.id), r.items.map((it) => it.id)];
+    };
+    const of = (...items: Item[]) => items.map((it) => it.id);
+    expect(ids(past, [go, t1, t2, t3], [3])).toEqual([of(past[0], go), of(t1, t2, t3)]);
+    // Recorded whole, or cut at a message: the history keeps all it has.
+    expect(ids([...past, t3], [go, t1, t2, t3], [])).toEqual([of(...past, t3), []]);
+    expect(ids(past, [go, t1, t2, said('new')], [3])).toEqual([of(...past), of(said('new'))]);
+    // A thought only one side holds does not cut the stretch.
+    expect(ids(past, [go, t1, thought, t2, t3], [4])).toEqual([of(past[0], go), of(t1, t2, t3)]);
+    expect(ids([past[0], go, t1, t2, thought], [go, t1, t2, t3], [3])).toEqual([of(past[0], go), of(t1, t2, thought, t3)]);
+    // Nor does a row that runs ahead of the transcript; it stays where it was on screen.
+    expect(ids(past, [strip, go, t1, t2, t3], [0, 4])).toEqual([of(past[0], go), of(strip, t1, t2, t3)]);
+    expect(ids(past, [go, t1, t2, steer, t3], [3, 4])).toEqual([of(past[0], go), of(t1, t2, steer, t3)]);
+    // Steps of before this pane opened were never live; the conversation's first row never moves,
+    // and just after a handoff (no first row yet) the earlier conversation keeps all its rows.
+    expect(ids([tool('0'), t1], [t1, t2], [1])).toEqual([of(tool('0')), of(t1, t2)]);
+    expect(ids([t1, t2], [t1, t2, t3], [2], t1.id)).toEqual([of(t1, t2), of(t3)]);
+    expect(ids(past, [t1, t2, t3], [2], null)).toEqual([of(...past), of(t3)]);
+  });
+
   it('a block still streaming at the drop matches its finished transcript version', () => {
     const { kept } = mergeReplay([user('go'), said('half and the rest')], [user('go'), said('half', false)]);
     expect(kept).toEqual([]);
@@ -470,6 +505,37 @@ describe('chat replay merge (client)', () => {
     const live = [user('devam'), said('second answer')];
     const transcript = [user('devam'), said('first answer'), user('devam'), said('second answer')];
     expect(mergeReplay(transcript, live).kept).toEqual([]);
+  });
+
+  // A steer is drawn at once and recorded at the next tool boundary (review 82ae103a9).
+  const steer = (text: string): Item => ({ kind: 'user', id: `s-${text}`, text, ts: 0, steered: true });
+  const strip: Item = { kind: 'user', id: 'm', text: '', ts: 0, stageMedia: [{ ref: 'a.png' }] };
+
+  it('first read: a steer the transcript does not record yet stays, though a later row is recorded', () => {
+    const live = [said('working'), steer('use the other file'), tool('t1')];
+    expect(mergeReplay([said('old'), said('working'), tool('t1')], live, true).kept).toEqual([1]);
+  });
+
+  it('first read: a steer recorded after rows drawn below it: neither it nor they show twice', () => {
+    const live = [steer('use the other file'), said('a'), tool('t1'), said('b', false)];
+    expect(mergeReplay([said('a'), tool('t1'), user('use the other file')], live, true).kept).toEqual([3]);
+  });
+
+  it('first read: the same steer twice, recorded once: the second stays', () => {
+    const live = [said('a'), steer('devam'), tool('t1'), steer('devam')];
+    expect(mergeReplay([user('devam'), said('a'), tool('t1'), user('devam')], live, true).kept).toEqual([3]);
+  });
+
+  it('a picture strip stays on a first read, and a reconnect is told of it again', () => {
+    expect(mergeReplay([said('a')], [strip, said('a')], true).kept).toEqual([0]);
+    expect(mergeReplay([said('a')], [strip, said('a')]).kept).toEqual([]);
+  });
+
+  it('reconnect: an old steer its answer no longer holds never jumps below the newest rows (review 91bd1857a)', () => {
+    const typed: Item = { kind: 'user', id: 'e', text: '/compact', ts: 0, echo: true };
+    const live = [said('start'), steer('use the other file'), typed, said('w1'), said('w2')];
+    expect(mergeReplay([said('w1'), said('w2')], live).kept).toEqual([]);
+    expect(mergeReplay([said('start'), said('w1'), said('w2'), said('w3')], live).kept).toEqual([]);
   });
 
   it('is idempotent: replaying twice adds nothing', () => {

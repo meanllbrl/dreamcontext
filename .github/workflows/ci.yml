@@ -5,14 +5,32 @@ name: CI
 # vitest), so the test suite never gated a release despite the publish-checklist's
 # "tests must be green" rule — exactly how the capture-guard q030 regression shipped
 # unnoticed at v0.10.1/v0.10.2.
+#
+# A RELEASE is tested once here, AFTER its build. Its two pull requests (release/<v> into main and
+# beta) and the push to main carry one and the same commit: until 2026-12-25 each started this whole
+# suite, 19 machines of it, and desktop-release stood 9 minutes behind them before its first job.
+# That code already passed the release checks on the Mac (scripts/release/checks.mjs; publish.mjs
+# refuses without their receipt), so the three runs skip the suites, and the `workflow_run` below
+# runs them on the released tag's commit once desktop-release ended green. The memory gate and the
+# migration decision still run on the release pull requests; every other pull request and push runs
+# everything. Only a DISPATCHED desktop-release counts (`workflow_run.event`): `workflow_run` matches
+# by name, so a fork's pull request could rewrite that file and have its own code run here with
+# main's cache; dispatching needs write access.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_run:
+    workflows: [desktop-release]
+    types: [completed]
 
-# A newer push to the same ref cancels the older in-flight run.
+permissions:
+  contents: read
+
+# A newer push to the same ref cancels the older in-flight run. A release's run has its tag as its
+# own group: the end of a release never cancels main's run.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.workflow_run.head_branch || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -38,6 +56,11 @@ jobs:
         run: node scripts/check-memory-gate.mjs
 
   test:
+    # Not for a release's pull requests and merge (the head of this file). A fork's `release/x` is no release.
+    if: >-
+      (github.event_name == 'push' && !contains(github.event.head_commit.message, format(' from {0}/release/', github.repository_owner)))
+      || (github.event_name == 'pull_request' && !(startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository))
+      || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v'))
     # Pinned, not `ubuntu-latest`: GitHub moved that label to Ubuntu 26.04 (Nov 2026), where
     # `playwright install` refuses chromium-headless-shell ("does not support chromium-headless-shell
     # on ubuntu26.04-x64") and the whole job died at that step, unrelated to the code. 24.04 is a
@@ -47,6 +70,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }} # empty (the event's own commit) except after a release
 
       - uses: actions/setup-node@v4
         with:
@@ -127,6 +152,10 @@ jobs:
   # problem, not a hang. Eight shards, each with its own runner and its own 30 minutes.
   test-windows:
     name: test-windows (${{ matrix.shard }}/8)
+    if: >-
+      (github.event_name == 'push' && !contains(github.event.head_commit.message, format(' from {0}/release/', github.repository_owner)))
+      || (github.event_name == 'pull_request' && !(startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository))
+      || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
@@ -147,6 +176,8 @@ jobs:
           git config --global user.name "dreamcontext CI"
 
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }} # empty (the event's own commit) except after a release
 
       - uses: actions/setup-node@v4
         with:

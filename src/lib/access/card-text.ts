@@ -7,7 +7,7 @@
 import { escapeHtml, redactSecrets, showsAsWritten } from '../telegram/format.js';
 import { ROOM_LINES, oneLine } from '../telegram/rooms.js';
 import type { RoomLang } from '../telegram/room-lines.js';
-import { domainNames, domainOf, type DomainId } from './domains.js';
+import { domainNames, grantName, grantShort, openGrants, type Check, type DomainId, type GatePerson, type GrantId } from './domains.js';
 
 export type AccessButtonChoice = 'always' | 'once' | 'typed' | 'deny' | 'send' | 'drop' | 'cancel' | 'approve' | 'reject';
 
@@ -37,50 +37,103 @@ export const CHOICE_LABELS: Readonly<Record<RoomLang, Readonly<Record<AccessButt
   },
 };
 
-/** The labels that name the card's domains, and a known person's plain no. */
-const DOMAIN_LABELS: Readonly<Record<RoomLang, { alwaysDo: (d: string) => string; always: (d: string) => string; deny: (d: string) => string; denyPlain: string }>> = {
-  tr: { alwaysDo: (d) => `Hep yap: ${d}`, always: (d) => `Hep cevap ver: ${d}`, deny: (d) => `Verme: ${d}`, denyPlain: 'Verme' },
-  en: { alwaysDo: (d) => `Always do ${d}`, always: (d) => `Always answer ${d}`, deny: (d) => `Never ${d}`, denyPlain: 'Don\'t answer this' },
+/** The labels that name what a lasting choice saves, and a known person's plain no. */
+interface GrantLabels {
+  alwaysDo: (d: string) => string; always: (d: string) => string; deny: (d: string) => string; denyPlain: string;
+  /** A draft card: send this one and always share, only share from now on (the card could not show
+   *  the draft whole, so it promises no send), never share. */
+  sendAlways: (d: string) => string; share: (d: string) => string; never: (d: string) => string;
+}
+const GRANT_LABELS: Readonly<Record<RoomLang, GrantLabels>> = {
+  tr: {
+    alwaysDo: (d) => `Hep yap: ${d}`, always: (d) => `Hep cevap ver: ${d}`, deny: (d) => `Verme: ${d}`, denyPlain: 'Verme',
+    sendAlways: (d) => `Gönder ve hep ver: ${d}`, share: (d) => `Hep ver: ${d}`, never: (d) => `Hiç verme: ${d}`,
+  },
+  en: {
+    alwaysDo: (d) => `Always do ${d}`, always: (d) => `Always answer ${d}`, deny: (d) => `Never ${d}`, denyPlain: 'Don\'t answer this',
+    sendAlways: (d) => `Send, and always share ${d}`, share: (d) => `Always share ${d}`, never: (d) => `Never share ${d}`,
+  },
 };
 
 /**
  * A room request card's buttons, THE one set for a Slack channel and a Telegram group alike:
- * Onayla / Reddet, plus "Hep yap: <domain>" on a row of its own when the request names grantable
- * domains the person does not have yet (rule 2juqp6yltw). Its index stays after Onayla / Reddet,
- * so a press on an older two-button card still means what it showed.
+ * Onayla / Reddet, plus "Hep yap: <domain>" on a row of its own when a lasting yes would really stop
+ * the next card (rule 2juqp6yltw, `lastingGrant`). Its index stays after Onayla / Reddet, so a press
+ * on an older two-button card still means what it showed.
  */
-export function requestCardButtons(o: { domains?: readonly DomainId[]; lang: RoomLang }): { rows: string[][]; choices: AccessButtonChoice[] } {
-  const domains = o.domains ?? [];
+export function requestCardButtons(o: { grants?: readonly GrantId[]; lang: RoomLang }): { rows: string[][]; choices: AccessButtonChoice[] } {
+  const grants = o.grants ?? [];
   const say = CHOICE_LABELS[o.lang];
-  if (!domains.length) return { rows: [[say.approve, say.reject]], choices: ['approve', 'reject'] };
-  return { rows: [[say.approve, say.reject], [alwaysDoLabel(domains, o.lang)]], choices: ['approve', 'reject', 'always'] };
+  if (!grants.length) return { rows: [[say.approve, say.reject]], choices: ['approve', 'reject'] };
+  return { rows: [[say.approve, say.reject], [alwaysDoLabel(grants, o.lang)]], choices: ['approve', 'reject', 'always'] };
 }
 
-/** "Hep yap: Veri ve analitik": a request card's standing yes for its domains. */
-export function alwaysDoLabel(domains: readonly DomainId[], lang: RoomLang): string {
-  return DOMAIN_LABELS[lang].alwaysDo(buttonDomains(domains, lang));
+/** "Hep yap: Veri ve analitik": a request card's standing yes. */
+export function alwaysDoLabel(grants: readonly GrantId[], lang: RoomLang): string {
+  return GRANT_LABELS[lang].alwaysDo(buttonNames(grants, lang));
 }
 
-/** A card's domains on a button: the full name for one, short names for several ("Veri + Gelir"). */
-function buttonDomains(domains: readonly DomainId[], lang: RoomLang): string {
-  return domains.length === 1 ? domainOf(domains[0])[lang].name : domains.map((d) => domainOf(d)[lang].short).join(' + ');
+/** What a button names: the full name for one, short names for several ("Veri + Gelir"). */
+function buttonNames(ids: readonly GrantId[], lang: RoomLang): string {
+  return ids.length === 1 ? grantName(ids[0], lang) : ids.map((d) => grantShort(d, lang)).join(' + ');
 }
 
-/** "Cevap verme" for a new person; "Verme: <domain>" for a known one ("Verme" when it has none). */
-function denyLabel(isNew: boolean, domains: readonly DomainId[], lang: RoomLang): string {
+/** "Cevap verme" for a new person; "Verme: <domain>" for a known one ("Verme" when nothing it names
+ *  can be refused for good). */
+function denyLabel(isNew: boolean, refuses: readonly DomainId[], lang: RoomLang): string {
   if (isNew) return CHOICE_LABELS[lang].deny;
-  return domains.length ? DOMAIN_LABELS[lang].deny(buttonDomains(domains, lang)) : DOMAIN_LABELS[lang].denyPlain;
+  return refuses.length ? GRANT_LABELS[lang].deny(buttonNames(refuses, lang)) : GRANT_LABELS[lang].denyPlain;
 }
 
 /** "Hep cevap ver: Veri ve analitik" (plan izin-domain D7). */
-function alwaysLabel(domains: readonly DomainId[], lang: RoomLang): string {
-  return domains.length ? DOMAIN_LABELS[lang].always(buttonDomains(domains, lang)) : CHOICE_LABELS[lang].always;
+function alwaysLabel(grants: readonly GrantId[], lang: RoomLang): string {
+  return grants.length ? GRANT_LABELS[lang].always(buttonNames(grants, lang)) : CHOICE_LABELS[lang].always;
 }
 
+/** What the yes of a card that opens its job says (izin-varsayilan C9, the drawing). `yes`: Approve and
+ *  "Just this job"; `rest`: Send in a job that went with no card; `adds`: Send of an answer that names
+ *  something the running job does not open yet. `names`: what still asks, or what is added. */
+export interface JobSay { kind: 'yes' | 'rest' | 'adds'; names: readonly DomainId[] }
+
+/** Names inside a sentence: "revenue, spend and work" / "gelir, harcama ve iş". */
+function inSentence(ids: readonly DomainId[], lang: RoomLang): string {
+  const names = ids.map((d) => grantShort(d, lang).toLocaleLowerCase(lang));
+  const and = lang === 'tr' ? ' ve ' : ' and ';
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')}${and}${names[names.length - 1]}`;
+}
+
+export function jobSentence(s: JobSay, person: string, lang: RoomLang): string {
+  const who = oneLine(person).split(' ')[0] || oneLine(person);
+  const names = inSentence(s.names, lang);
+  if (lang === 'tr') {
+    if (s.kind === 'adds') return `Tam bu yazı gider. Bu işin sonraki cevaplarında ${names} da olabilir.`;
+    const still = names ? `; ${names} yine sorulur` : '';
+    return s.kind === 'yes' ? `Ajan yapar. ${who} bu iş için konuşmaya ne eklerse sana sormadan sürer${still}.` : `Tam bu yazı gider. İşin kalanı sana sormadan sürer${still}.`;
+  }
+  if (s.kind === 'adds') return `Sends exactly this text. Later answers in this job may include ${names}.`;
+  const still = names ? `; ${names} still ${s.names.length > 1 ? 'ask' : 'asks'}` : '';
+  return s.kind === 'yes' ? `The agent does it. What ${who} adds about this job in the thread goes on without asking you${still}.` : `Sends exactly this text. The rest of this job goes on without asking you${still}.`;
+}
+
+/** "Just this job": a first-time card about a job, whose yes covers the whole of it. */
+const ONCE_JOB: Readonly<Record<RoomLang, string>> = { tr: 'Yalnız bu iş', en: 'Just this job' };
+
+/** The two lists behind a card's lasting choices (`lastingGrant`). */
+export interface CardLists { grants: readonly GrantId[]; refuses: readonly DomainId[] }
+
 /** A choice's Telegram label on an access card. */
-export function accessChoiceLabel(c: AccessButtonChoice, o: { domains: readonly DomainId[]; isNew: boolean; lang: RoomLang }): string {
-  if (c === 'deny') return denyLabel(o.isNew, o.domains, o.lang);
-  if (c === 'always') return alwaysLabel(o.domains, o.lang);
+export function accessChoiceLabel(c: AccessButtonChoice, o: CardLists & { isNew: boolean; lang: RoomLang; job?: boolean }): string {
+  if (c === 'once' && o.job) return ONCE_JOB[o.lang];
+  if (c === 'deny') return denyLabel(o.isNew, o.refuses, o.lang);
+  if (c === 'always') return alwaysLabel(o.grants, o.lang);
+  return CHOICE_LABELS[o.lang][c];
+}
+
+/** A choice's label on a draft card. `whole`: the card shows the draft whole, so "always" sends it. */
+export function draftChoiceLabel(c: AccessButtonChoice, o: CardLists & { whole: boolean; lang: RoomLang }): string {
+  const say = GRANT_LABELS[o.lang];
+  if (c === 'always') return (o.whole ? say.sendAlways : say.share)(buttonNames(o.grants, o.lang));
+  if (c === 'deny') return say.never(buttonNames(o.refuses, o.lang));
   return CHOICE_LABELS[o.lang][c];
 }
 
@@ -91,10 +144,17 @@ export interface AccessCardView {
   isNew: boolean;
   firstInRoom: boolean;
   words: readonly string[];
-  /** The domains the card grants or refuses (plan izin-domain D7): named from the catalog only. */
-  domains: readonly DomainId[];
+  /** What the card can grant or refuse for good (plan izin-domain D7): named from the catalog only. */
+  names: readonly GrantId[];
   /** The person's lines, shown on a card for a known person. */
   lines: readonly { kind: 'grant' | 'refusal'; text: string }[];
+  /** A card about a job: what its yes says. The phone's buttons are bare, so it stands in the text. */
+  job?: JobSay;
+}
+
+/** The yes of a phone copy in words: the button's label, then what it does. */
+export function jobLineHtml(label: string, s: JobSay, person: string, lang: RoomLang): string {
+  return `<i>${escapeHtml(`${label}: ${jobSentence(s, person, lang)}`)}</i>`;
 }
 
 /** The most of a person's words a Telegram card quotes (Telegram's 4096 minus the frame). */
@@ -103,6 +163,19 @@ const QUOTE_MAX = 3000;
 function quote(words: readonly string[]): string {
   const all = words.join('\n');
   return all.length > QUOTE_MAX ? `${all.slice(0, QUOTE_MAX)}…` : all;
+}
+
+/** Consent matches display: did a phone card show this message whole and exactly as written? A press
+ *  on one that did not is his yes to an answer, never to words he could not read. */
+export function accessShowsWhole(words: string): boolean {
+  return words.length <= QUOTE_MAX && showsAsWritten(words);
+}
+
+/** What a card is about, on the phone and on the Mac alike: a draft by what stopped it (never by what
+ *  its buttons can save), a question or a request by the domains it can grant or refuse. */
+export function cardAboutIds(card: CardLists & { card: 'access' | 'draft' | 'request'; check: Check }, person: GatePerson | null): GrantId[] {
+  if (card.card === 'draft') return openGrants(card.check, person);
+  return [...new Set<GrantId>([...card.grants.filter((g) => g !== 'all'), ...card.refuses])];
 }
 
 /** The access card's Telegram HTML. */
@@ -115,16 +188,17 @@ export function accessCardHtml(v: AccessCardView, lang: RoomLang): string {
   return [
     `<b>${escapeHtml(head)}</b>`,
     `<blockquote>${escapeHtml(quote(v.words))}</blockquote>`,
-    v.domains.length ? `${escapeHtml(say.accessDomain)}: ${escapeHtml(domainNames(v.domains, lang))}${lines}` : lines.trim(),
+    v.names.length ? `${escapeHtml(say.accessDomain)}: ${escapeHtml(domainNames(v.names, lang))}${lines}` : lines.trim(),
+    ...(v.job ? [jobLineHtml(ONCE_JOB[lang], v.job, v.personLabel, lang)] : []),
     ...(v.firstInRoom ? [`<i>${escapeHtml(say.accessPublic)}</i>`] : []),
   ].filter(Boolean).join('\n');
 }
 
 /** The access card's buttons and the choice behind each, in order. "Hep cevap ver: <domain>" has a
- *  row of its own (its label is long) and is offered only when the card has a domain to grant. */
-export function accessCardButtons(o: { domains: readonly DomainId[]; isNew: boolean; lang: RoomLang }): { rows: string[][]; choices: AccessButtonChoice[] } {
+ *  row of its own (its label is long) and is offered only when the card has something to grant. */
+export function accessCardButtons(o: CardLists & { isNew: boolean; lang: RoomLang; job?: boolean }): { rows: string[][]; choices: AccessButtonChoice[] } {
   const label = (c: AccessButtonChoice) => accessChoiceLabel(c, o);
-  const rows: AccessButtonChoice[][] = o.domains.length ? [['always'], ['once', 'typed'], ['deny']] : [['once', 'typed'], ['deny']];
+  const rows: AccessButtonChoice[][] = o.grants.length ? [['always'], ['once', 'typed'], ['deny']] : [['once', 'typed'], ['deny']];
   return { rows: rows.map((r) => r.map(label)), choices: rows.flat() };
 }
 
@@ -139,8 +213,12 @@ export interface DraftCardView {
   carrier: string;
   draft: string;
   why: string;
+  /** What the draft holds that is not open for the person ("Gelir + Harcama"), when it has a name. */
+  open?: string;
   files?: readonly string[];
   voice?: { title: string; text: string } | null;
+  /** A draft inside a running job: what Send opens for the rest of it. */
+  job?: JobSay;
 }
 
 /** The draft card's Telegram HTML: the draft exactly as it would go, then why it was stopped. */
@@ -149,7 +227,10 @@ export function draftCardHtml(v: DraftCardView, lang: RoomLang): string {
   return [
     `<b>${escapeHtml(ROOM_LINES[lang].draftHead(oneLine(v.personLabel), oneLine(v.roomTitle), v.carrier))}</b>`,
     `<blockquote>${escapeHtml(quote([body]))}</blockquote>`,
-    escapeHtml(ROOM_LINES[lang].draftWhy(oneLine(v.personLabel), v.why || ROOM_LINES[lang].whyEmpty)),
+    ...(v.open ? [`${escapeHtml(ROOM_LINES[lang].draftOpen(oneLine(v.personLabel)))}: <b>${escapeHtml(v.open)}</b>`] : []),
+    // Its name says it all, unless it sits in a file (or nothing it names can be granted).
+    ...(v.open && !(v.files?.length && v.why) ? [] : [escapeHtml(v.open ? v.why : ROOM_LINES[lang].draftWhy(oneLine(v.personLabel), v.why || ROOM_LINES[lang].whyEmpty))]),
+    ...(v.job ? [jobLineHtml(CHOICE_LABELS[lang].send, v.job, v.personLabel, lang)] : []),
   ].join('\n');
 }
 
@@ -163,9 +244,18 @@ export function draftShowsWhole(v: DraftCardView, lang: RoomLang): boolean {
   return redactSecrets(html) === html && showsAsWritten(body);
 }
 
-export function draftCardButtons(whole: boolean, lang: RoomLang): { rows: string[][]; choices: AccessButtonChoice[] } {
-  const say = CHOICE_LABELS[lang];
-  return whole
-    ? { rows: [[say.send, say.drop]], choices: ['send', 'drop'] }
-    : { rows: [[say.drop]], choices: ['drop'] };
+/**
+ * The draft card's buttons (izin-genis C3, the drawing): Send and Don't send, then the lasting yes and
+ * the lasting no on rows of their own, each only when it has something to save. Their index stays
+ * after the first two, so a press on an older card still means what it showed.
+ */
+export function draftCardButtons(o: CardLists & { whole: boolean; lang: RoomLang }): { rows: string[][]; choices: AccessButtonChoice[] } {
+  const rows: AccessButtonChoice[][] = [o.whole ? ['send', 'drop'] : ['drop'], ...(o.grants.length ? [['always' as const]] : []), ...(o.refuses.length ? [['deny' as const]] : [])];
+  return { rows: rows.map((r) => r.map((x) => draftChoiceLabel(x, o))), choices: rows.flat() };
+}
+
+/** The same choices in the order the Mac card draws them (the approved drawing): the two that send,
+ *  then the two that do not. Nothing there is pressed by index. */
+export function macDraftChoices(choices: readonly AccessButtonChoice[]): AccessButtonChoice[] {
+  return (['send', 'always', 'drop', 'deny'] as const).filter((x) => choices.includes(x));
 }

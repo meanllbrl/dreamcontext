@@ -112,7 +112,70 @@ export function resolveTokens(tokens: readonly string[]): Record<string, string>
   return out;
 }
 
+/**
+ * `hostScriptsOnly`: no press or key takes the frame to another page, whatever element carries the
+ * address. So EVERY press loses the browser's own answer, with no exception to get wrong, and the few
+ * answers that stay inside the page are given here by hand: a `#` link, a fold, a label, a tick box.
+ * The browser's own menu ("Open Link") does not open either.
+ */
+const STAY = `<style>a, area, [href] { -webkit-touch-callout: none !important; }</style><script>(function () {
+  function near(e, s) { return e.target && e.target.closest ? e.target.closest(s) : null; }
+  function down(href) {
+    var id = href.slice(1);
+    try { id = decodeURIComponent(id); } catch (err) { /* keep it raw */ }
+    var el = id ? document.getElementById(id) || document.getElementsByName(id)[0] : null;
+    if (el) el.scrollIntoView(); else if (!id || id === 'top') window.scrollTo(0, 0);
+  }
+  window.addEventListener('click', function (e) {
+    e.preventDefault();
+    var t = near(e, 'a, area, button, input, select, textarea, summary, label');
+    if (!t) return;
+    if (t.localName === 'a' || t.localName === 'area') {
+      var href = t.getAttribute('href') || t.getAttribute('xlink:href') || '';
+      if (href[0] === '#') down(href);
+    } else if (t.localName === 'input' && (t.type === 'checkbox' || t.type === 'radio')) {
+      // The browser has ticked it already and takes that back after this event.
+      var on = t.checked;
+      setTimeout(function () { t.checked = on; }, 0);
+    } else if (t.localName === 'label' && t.control) {
+      t.control.focus();
+      t.control.click();
+    } else if (t.localName === 'summary' && t.parentNode && t.parentNode.localName === 'details') {
+      t.parentNode.open = !t.parentNode.open;
+    }
+  }, true);
+  window.addEventListener('auxclick', function (e) { e.preventDefault(); }, true);
+  window.addEventListener('contextmenu', function (e) { e.preventDefault(); }, true);
+})();</script>`;
+
+/** What the parser would act on by itself, made unknown to it: a refresh, another base for the page's
+ *  addresses, and a shadow root (where a link hides from the page). Whole names only: an SVG's
+ *  `<metadata>` is not a refresh, and renamed it would swallow every shape after it. */
+const inertMarkup = (html: string): string => html.replace(/<(meta|base)(?=[\s/>])/gi, '<x-$1').replace(/shadowrootmode/gi, 'x-$&');
+
+function newNonce(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** What a page with `hostScriptsOnly` is made of: the CSP that runs only the host's scripts, the mark
+ *  each of those carries, the author's markup with nothing the parser acts on, and the guard on presses. */
+export function hostScriptsOnly(html: string): { csp: string; own: (script: string) => string; html: string; stay: string } {
+  const nonce = newNonce();
+  const own = (script: string) => script.replace('<script>', `<script nonce="${nonce}">`);
+  return {
+    csp: `${SANDBOX_CSP.replace("script-src 'unsafe-inline'", `script-src 'nonce-${nonce}'`).replace(/;\s*$/, '')}; form-action 'none'`,
+    own,
+    html: inertMarkup(html),
+    stay: own(STAY),
+  };
+}
+
 export interface SandboxSrcdocInput {
+  /**
+   * No script of the author's runs, tag, handler or `javascript:` link; the host's own do (they carry
+   * the nonce the CSP asks for). For markup nobody here asked an agent for: a Threads post.
+   */
+  hostScriptsOnly?: boolean;
   /** The author's markup — dropped in verbatim. The sandbox is the boundary. */
   html: string;
   /** The surface's class kit, embedded after the resolved tokens. */
@@ -255,13 +318,16 @@ export function withoutKitCopy(html: string, css: string): string {
 
 export function buildSandboxSrcdoc(input: SandboxSrcdocInput): string {
   const { css, tokens, scheme = 'light', overrideCss, headScript } = input;
-  const html = withoutKitCopy(input.html, css);
+  const kitless = withoutKitCopy(input.html, css);
+  const held = input.hostScriptsOnly ? hostScriptsOnly(kitless) : null;
+  const html = held?.html ?? kitless;
+  const own = held?.own ?? ((script: string) => script);
 
   const parts = [
     '<!doctype html><html><head>',
-    `<meta http-equiv="Content-Security-Policy" content="${SANDBOX_CSP}">`,
+    `<meta http-equiv="Content-Security-Policy" content="${held?.csp ?? SANDBOX_CSP}">`,
     '<meta charset="utf-8">',
-    SRCDOC_BASE,
+    own(SRCDOC_BASE),
     // The face BEFORE the tokens that name it: `--font-family` resolves to a stack starting
     // with 'Inter', and inside this frame that name means nothing unless the @font-face is
     // already declared. See lib/sandboxFont.ts for why it has to travel in the document.
@@ -271,8 +337,9 @@ export function buildSandboxSrcdoc(input: SandboxSrcdocInput): string {
   ];
   if (overrideCss) parts.push(`<style ${HOST_STYLE_ATTR}>${overrideCss}</style>`);
   // A touch phone: two fingers in the frame never zoom the page around it (lib/noPagePinch.ts).
-  parts.push(`<script>${FRAME_NO_PAGE_PINCH}</script>`);
-  if (headScript) parts.push(`<script>${headScript}</script>`);
+  parts.push(own(`<script>${FRAME_NO_PAGE_PINCH}</script>`));
+  if (headScript) parts.push(own(`<script>${headScript}</script>`));
+  if (held) parts.push(held.stay);
   parts.push('</head><body>', html);
   parts.push('</body></html>');
   return parts.join('\n');

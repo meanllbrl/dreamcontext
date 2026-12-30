@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeTelegram, textUpdate } from '../helpers/fake-telegram.js';
 import { CFG_ACCESS, CFG_REFRESH, FakeSlack } from '../helpers/fake-slack.js';
+import { zipOf } from '../helpers/zip.js';
 import { TelegramHub } from '../../src/server/telegram/hub.js';
 import { wireTelegramRooms, type RoomRunner } from '../../src/server/telegram/room-agent.js';
 import { SLACK_NOTICES, SlackHubs } from '../../src/server/slack/hub.js';
@@ -22,7 +23,7 @@ import { resetWindowControl } from '../../src/lib/window-control.js';
 import { _resetAccessMemory, personOf, writeAccess } from '../../src/lib/access/profiles.js';
 import { openCards } from '../../src/server/access/cards.js';
 import { SLACK_BOT_SCOPES } from '../../src/lib/slack/contract.js';
-import { readCursor, readSlackApps, readSlackConfig, forgetHeldSlackHashes } from '../../src/lib/slack/store.js';
+import { readCursor, updateCursor, readSlackApps, readSlackConfig, forgetHeldSlackHashes } from '../../src/lib/slack/store.js';
 import { configAccess, saveConfigToken } from '../../src/lib/slack/config-token.js';
 import { setMuted, setUpAgentApp } from '../../src/lib/slack/apps.js';
 import { agentAbsent, createAgent, removeAgent } from '../../src/lib/agents/store.js';
@@ -62,6 +63,11 @@ function fakeExec(args: string[], opts: ClaudeExecOptions): Promise<ClaudeExecut
   const a = answers.shift() ?? { say: 'Bilmiyorum.' };
   const out = JSON.stringify({ type: 'result', is_error: false, session_id: ROOM_SID, structured_output: a });
   return Promise.resolve({ spawned: true, timedOut: false, exitCode: 0, stdout: out, stderrTail: '', startedAt: new Date(), finishedAt: new Date(), result: null });
+}
+
+/** The next message asks for something to be done, in a domain the person was not given. */
+function asksFor(topic: string, domain: 'work' | 'product'): void {
+  scopeSays = () => ({ kind: 'change', topic, verdict: 'outside', domains: [domain] });
 }
 
 function allow(user: string, label: string, lines: string[]): void {
@@ -146,7 +152,7 @@ beforeEach(async () => {
   tg.addBot(TOKEN, BOT);
   answers = []; calls = []; banners = []; raw = []; logs = []; onExec = null;
   scopeSays = () => ({ kind: 'info', topic: 'uygulama metrikleri', verdict: 'inside', domains: ['data'] });
-  egressSays = () => ({ pass: true, why: '' });
+  egressSays = () => ({ domains: [], refused: false, pass: true, why: '' });
   hub = new TelegramHub({ home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: 'acme', contextRoot: root }], openLink: () => {}, injectorWaitMs: 300 });
   rooms = wireTelegramRooms(hub, { log: (l) => logs.push(l), exec: fakeExec, brain: (r) => realpathSync(r), memory: async () => '', env: () => ({}), cli: { execPath: process.execPath, entry: join(project, 'cli.js') }, judge, fileRoots: () => [project], isGitIgnored: () => false, mcpServers: () => new Map() });
   await hub.start();
@@ -407,6 +413,20 @@ describe('a Slack room request is Slack\'s own (slack-oda-gorunum)', () => {
     expect(slack.posts().some((p) => p.text.startsWith('Bu mesajdaki dosyaları açamadım'))).toBe(false);
   });
 
+  it('a zip shared in Slack is saved as a .zip with its own bytes', async () => {
+    await install('super', 'acme Super');
+    const sent = superListens();
+    const zip = zipOf(['a.txt']);
+    const f = { ...file('F0ZIP1', 'kaynak.zip', 'application/zip'), size: zip.length };
+    slack.fileBytes[f.url_private_download] = zip;
+    slack.fileType[f.url_private_download] = 'application/zip';
+    await slack.say(CH, msg('U0DENIZ', '<@U0BOTA> bunu aç', ts(1), { files: [f] }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    const path = /\/[^\s]*agent-drops\/slack-[^\s]+\.zip/.exec(sent[0])?.[0];
+    expect(path).toBeTruthy();
+    expect(readFileSync(path!)).toEqual(zip);
+  });
+
   it('a deleted file says so, never a missing permission', async () => {
     await install('super', 'acme Super');
     const sent = superListens();
@@ -570,7 +590,7 @@ describe('a change request with no Telegram (criterion 6)', () => {
     const appId = await install('super', 'acme Super');
     allow('U0CAN', 'Can', ['uygulama metrikleri']);
     const sent = superListens();
-    answers.push({ say: '', request: { summary: 'Haftalık raporu hazırlamak.' } });
+    asksFor('Haftalık raporu hazırlamak.', 'work');
     await slack.say(CH, msg('U0CAN', '<@U0BOTA> haftalık raporu hazırlar mısın?', ts(1)));
     await vi.waitFor(() => expect(openCards(scope, home, { card: 'request' })).toHaveLength(1), { timeout: 5000 });
     await quiet();
@@ -591,7 +611,7 @@ describe('a change request with no Telegram (criterion 6)', () => {
     const appId = await install('super', 'acme Super');
     allow('U0CAN', 'Can', ['app metrics']);
     superListens();
-    answers.push({ say: '', request: { summary: 'Prepare the weekly report.' } });
+    asksFor('Prepare the weekly report.', 'work');
     await slack.say(CH, msg('U0CAN', '<@U0BOTA> can you prepare the weekly report?', ts(1)));
     await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toContain('I asked Deniz privately.'), { timeout: 5000 });
     expect(readRoom(scope, 'super', `slack-${CH}`, home).requests[0].lang).toBe('en');
@@ -603,7 +623,7 @@ describe('a change request with no Telegram (criterion 6)', () => {
     const appId = await install('super', 'acme Super');
     allow('U0CAN', 'Can', ['uygulama metrikleri']);
     superListens();
-    answers.push({ say: '', request: { summary: 'Haftalık raporu hazırlamak.' } });
+    asksFor('Haftalık raporu hazırlamak.', 'work');
     await slack.say(CH, msg('U0CAN', '<@U0BOTA> haftalık raporu hazırlar mısın?', ts(1)));
     await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toContain("Deniz'e özelden sordum."), { timeout: 5000 });
     expect(await rooms.answerCard(scope, openCards(scope, home, { card: 'request' })[0].id, 'approve', 'mac')).toMatchObject({ ok: true });
@@ -614,7 +634,7 @@ describe('a change request with no Telegram (criterion 6)', () => {
     await install('super', 'acme Super');
     allow('U0CAN', 'Can', ['uygulama metrikleri']);
     const sent = superListens();
-    answers.push({ say: '', request: { summary: 'Haftalık raporu hazırlamak.' } });
+    asksFor('Haftalık raporu hazırlamak.', 'work');
     await slack.say(CH, msg('U0CAN', '<@U0BOTA> haftalık raporu hazırlar mısın?', ts(1)));
     await vi.waitFor(() => expect(openCards(scope, home, { card: 'request' })).toHaveLength(1), { timeout: 5000 });
     const card = openCards(scope, home, { card: 'request' })[0];
@@ -639,7 +659,7 @@ describe('a granted domain is never asked again (rule 2juqp6yltw, owner 2026-12-
     await slack.say(CH, msg('U0CAN', '<@U0BOTA> niş bazlı retention tablosu verir misin', ts(1)));
     await vi.waitFor(() => expect(openCards(scope, home, { card: 'access' })).toHaveLength(1), { timeout: 5000 });
     const first = openCards(scope, home, { card: 'access' })[0];
-    expect(first.domains).toEqual(['data']);
+    expect(first).toMatchObject({ grants: ['data'], check: { named: ['data'], failed: false } });
     expect(await rooms.answerCard(scope, first.id, 'always', 'mac')).toMatchObject({ ok: true });
     await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
     expect(openCards(scope, home)).toEqual([]);
@@ -721,15 +741,17 @@ describe('a granted domain is never asked again (rule 2juqp6yltw, owner 2026-12-
       expect(owed[0].closed).toBeUndefined();
     });
 
-    it('no granted domain (only a line of his): nothing reaches the Super before his Onayla', async () => {
+    it('no granted domain, a line he typed covers the question: it goes by that line, with no card (izin-genis C5)', async () => {
       const appId = await install('super', 'acme Super');
       allow('U0CAN', 'Can', ['uygulama metrikleri verilebilir']);
       const sent = superListens();
       raw.push(lost, lost);
       await slack.say(CH, msg('U0CAN', '<@U0BOTA> dün kaç abone geldi', ts(1)));
-      await vi.waitFor(() => expect(openCards(scope, home, { card: 'request' })).toHaveLength(1), { timeout: 5000 });
+      await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
       await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toEqual([PASSED]), { timeout: 5000 });
-      expect(sent).toEqual([]);
+      expect(openCards(scope, home)).toEqual([]);
+      expect(sent[0]).not.toContain('onayladı');
+      expect(readRoom(scope, 'super', `slack-${CH}`, home).requests[0].yes).toMatchObject({ basis: 'line' });
     });
 
     it('a domain refused while it was tried: the answer is judged by the permission as it is now', async () => {
@@ -737,7 +759,7 @@ describe('a granted domain is never asked again (rule 2juqp6yltw, owner 2026-12-
       grantDomain('U0CAN', 'Can', 'data');
       onExec = () => { writeAccess(scope, { op: 'domain', person: 'slack:T0ACME:U0CAN', domain: 'data', state: 'refusal' }, { owner: true, via: 'page' }, home); };
       let kinds: string[] = [];
-      egressSays = (a) => { kinds = a.lines.map((l) => l.kind); return { pass: false, why: 'x' }; };
+      egressSays = (a) => { kinds = a.lines.map((l) => l.kind); return { domains: ['data.revenue'], refused: false, pass: false, why: 'x' }; };
       answers.push({ say: 'Kırk.' });
       await slack.say(CH, msg('U0CAN', '<@U0BOTA> dün kaç abone geldi', ts(1)));
       await vi.waitFor(() => expect(openCards(scope, home, { card: 'draft' })).toHaveLength(1), { timeout: 5000 });
@@ -769,7 +791,7 @@ describe('a granted domain is never asked again (rule 2juqp6yltw, owner 2026-12-
     await slack.say(CH, msg('U0CAN', '<@U0BOTA> sprint görevlerini güncelle', ts(1)));
     await vi.waitFor(() => expect(openCards(scope, home, { card: 'request' })).toHaveLength(1), { timeout: 5000 });
     const card = openCards(scope, home, { card: 'request' })[0];
-    expect(card.domains).toEqual(['work']);
+    expect(card.grants).toEqual(['work']);
     expect(sent).toEqual([]);
     expect(await rooms.answerCard(scope, card.id, 'always', 'mac')).toMatchObject({ ok: true });
     await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
@@ -786,12 +808,15 @@ describe('a granted domain is never asked again (rule 2juqp6yltw, owner 2026-12-
     await vi.waitFor(() => expect(openCards(scope, home, { card: 'access' })).toHaveLength(1), { timeout: 5000 });
     await slack.say(CH, msg('U0CAN', '<@U0BOTA> bir de eski kampanyayı sil', ts(2)));
     await vi.waitFor(() => expect(openCards(scope, home, { card: 'access' })[0].words).toHaveLength(2), { timeout: 5000 });
-    scopeSays = () => ({ kind: 'change', topic: 'kampanya', verdict: 'outside', domains: ['work'] });
+    scopeSays = (a) => (/sil/.test(a.words) ? { kind: 'change', topic: 'kampanya', verdict: 'outside', domains: ['work'] } : { kind: 'info', topic: 'satışlar', verdict: 'outside', domains: ['data'] });
+    answers.push({ say: 'Satışlar 40.' });
     const card = openCards(scope, home, { card: 'access' })[0];
     expect(await rooms.answerCard(scope, card.id, 'once', 'mac')).toMatchObject({ ok: true });
     await vi.waitFor(() => expect(openCards(scope, home, { card: 'request' })).toHaveLength(1), { timeout: 5000 });
+    expect(openCards(scope, home, { card: 'request' })[0].words[0]).not.toContain('satışlar');
     await quiet();
     expect(sent).toEqual([]);
+    expect(slack.posts().map((p) => p.text)).toContain('Satışlar 40.');
   });
 
   it('his own "never" line still wins over a granted domain: a refused request keeps its card', async () => {
@@ -805,14 +830,19 @@ describe('a granted domain is never asked again (rule 2juqp6yltw, owner 2026-12-
     expect(sent).toEqual([]);
   });
 
-  it('a request outside every domain (`other`) still asks, and its card has no "Hep yap"', async () => {
+  it('a request outside every domain (`other`) still asks; its card offers only the wide choice, and naming a customer it offers nothing for good', async () => {
     await install('super', 'acme Super');
     grantDomain('U0CAN', 'Can', 'data');
     const sent = superListens();
     scopeSays = () => ({ kind: 'change', topic: 'e-posta', verdict: 'outside', domains: ['other'] });
     await slack.say(CH, msg('U0CAN', '<@U0BOTA> müşteriye e-posta at', ts(1)));
     await vi.waitFor(() => expect(openCards(scope, home, { card: 'request' })).toHaveLength(1), { timeout: 5000 });
-    expect(openCards(scope, home, { card: 'request' })[0].domains).toBeUndefined();
+    expect(openCards(scope, home, { card: 'request' })[0].grants).toEqual(['all']);
+    expect(await rooms.answerCard(scope, openCards(scope, home, { card: 'request' })[0].id, 'reject', 'mac')).toMatchObject({ ok: true });
+    scopeSays = () => ({ kind: 'change', topic: 'e-posta', verdict: 'outside', domains: ['other', 'private'] });
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> ayse@example.com adresine e-posta at', ts(2)));
+    await vi.waitFor(() => expect(openCards(scope, home, { card: 'request' })).toHaveLength(1), { timeout: 5000 });
+    expect(openCards(scope, home, { card: 'request' })[0].grants).toEqual([]);
     expect(await rooms.answerCard(scope, openCards(scope, home, { card: 'request' })[0].id, 'always', 'mac')).toMatchObject({ ok: false });
     expect(sent).toEqual([]);
   });
@@ -930,6 +960,154 @@ describe('the Mac was away (criterion 9)', () => {
     await hubs.catchUp();
     await quiet();
     expect(postsBy(appId).filter((p) => p.text === 'İki.')).toHaveLength(1);
+  });
+});
+
+describe('seen late or never, and the sign that it arrived (slack-gec-gorme, 2026-12-25)', () => {
+  const LATE = 'Mesajın bana geç ulaştı, şimdi gördüm.';
+  const ago = (min: number) => `${Math.floor(Date.now() / 1000) - min * 60}.000100`;
+  /** The awake Mac's own tick, its two minutes gone by. */
+  const sweep = async () => {
+    const h = hubs as unknown as { lastSweep: number; sweep: () => Promise<void> };
+    h.lastSweep = 0;
+    await h.sweep();
+  };
+  /** The channel was last read back an hour ago. */
+  const readAt = (t: string) => updateCursor(scope, 'super', (c) => { c.channels[CH] = t; }, home);
+  const linesIn = (appId: string, thread: string) => postsBy(appId).filter((p) => p.thread === thread).map((p) => p.text);
+
+  it('awake, the event never came (tunnel down past Slack\'s retries): the next sweep answers it once, says it is late in its thread, and points the events here again', async () => {
+    const appId = await install('super', 'acme Super');
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    readAt(ago(60));
+    const t = ago(40);
+    slack.history[CH] = [{ type: 'message', user: 'U0CAN', text: '<@U0BOTA> bugünkü raporu gönder', ts: t }];
+    answers.push({ say: 'Kırk.' });
+    const updates = slack.calls.filter((c) => c.method === 'apps.manifest.update').length;
+    await sweep();
+    await vi.waitFor(() => expect(linesIn(appId, t)).toEqual([LATE, 'Kırk.']), { timeout: 5000 });
+    expect(reactions()).toEqual([t]);
+    expect(slack.calls.filter((c) => c.method === 'apps.manifest.update').length).toBe(updates + 1);
+    // Slack's own late copy, and the next sweeps: nothing twice.
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> bugünkü raporu gönder', t));
+    await sweep();
+    await quiet();
+    expect(linesIn(appId, t)).toEqual([LATE, 'Kırk.']);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('a tag missed inside a thread the agent never answered in is found by the thread\'s newest reply; a thread with nothing new is not read', async () => {
+    const appId = await install('super', 'acme Super');
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    readAt(ago(30));
+    const [parent, quietOne, reply] = [ago(600), ago(500), ago(10)];
+    slack.history[CH] = [
+      { type: 'message', user: 'U0ECE', text: 'plan', ts: parent, thread_ts: parent, latest_reply: reply },
+      { type: 'message', user: 'U0ECE', text: 'eski', ts: quietOne, thread_ts: quietOne, latest_reply: ago(400) },
+    ];
+    slack.replies[`${CH}:${parent}`] = [{ type: 'message', user: 'U0CAN', text: '<@U0BOTA> DAU?', ts: reply, thread_ts: parent }];
+    answers.push({ say: 'Konuda.' });
+    await sweep();
+    await vi.waitFor(() => expect(linesIn(appId, parent)).toContain('Konuda.'), { timeout: 5000 });
+    expect(slack.calls.filter((c) => c.method === 'conversations.replies').map((c) => c.params.ts)).not.toContain(quietOne);
+  });
+
+  it('a window longer than one page is still read whole', async () => {
+    const appId = await install('super', 'acme Super');
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    readAt(ago(60));
+    slack.pageSize = 2;
+    slack.history[CH] = [{ type: 'message', user: 'U0CAN', text: '<@U0BOTA> DAU?', ts: ago(50) }, ...[40, 30, 20, 10].map((m) => ({ type: 'message', user: 'U0ECE', text: 'laf', ts: ago(m) }))];
+    answers.push({ say: 'Uzun.' });
+    await sweep();
+    await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toContain('Uzun.'), { timeout: 5000 });
+  });
+
+  it('a long window: a tag in a thread whose parent is past the newest page is still found', async () => {
+    const appId = await install('super', 'acme Super');
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    readAt(ago(60));
+    slack.pageSize = 2;
+    const [parent, reply] = [ago(50), ago(5)];
+    slack.history[CH] = [{ type: 'message', user: 'U0ECE', text: 'plan', ts: parent, thread_ts: parent, latest_reply: reply }, ...[40, 30, 20, 10].map((m) => ({ type: 'message', user: 'U0ECE', text: 'laf', ts: ago(m) }))];
+    slack.replies[`${CH}:${parent}`] = [{ type: 'message', user: 'U0CAN', text: '<@U0BOTA> DAU?', ts: reply, thread_ts: parent }];
+    answers.push({ say: 'Derinde.' });
+    await sweep();
+    await vi.waitFor(() => expect(linesIn(appId, parent)).toContain('Derinde.'), { timeout: 5000 });
+  });
+
+  it('a live event Slack retried minutes later says it is late; an old message tagged by an edit just now does not', async () => {
+    const appId = await install('super', 'acme Super');
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    const t = ago(6);
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> how many users today?', t));
+    await vi.waitFor(() => expect(linesIn(appId, t)).toContain('Your message reached me late; I\'ve only just seen it.'), { timeout: 5000 });
+    const old = ago(90);
+    await slack.event(appId, { type: 'message', subtype: 'message_changed', channel: CH, channel_type: 'channel', ts: ago(0), previous_message: { user: 'U0CAN', text: 'DAU?', ts: old }, message: { type: 'message', user: 'U0CAN', text: '<@U0BOTA> DAU?', ts: old } });
+    await vi.waitFor(() => expect(reactions()).toContain(old), { timeout: 5000 });
+    await vi.waitFor(() => expect(linesIn(appId, old)).toEqual(['Bilmiyorum.']), { timeout: 5000 });
+  });
+
+  it('the sign comes before any model: for a stranger waiting for a yes, and for one queued behind another person\'s turn; a silenced person gets none', async () => {
+    await install('super', 'acme Super');
+    let free = () => {};
+    const held = new Promise<void>((r) => { free = r; });
+    const plain = judge.scope;
+    judge.scope = async (a) => { await held; return plain(a); };
+    try {
+      await slack.say(CH, msg('U0CAN', '<@U0BOTA> DAU?', ts(1)));
+      await slack.say(CH, msg('U0ECE', '<@U0BOTA> retention?', ts(2)));
+      await vi.waitFor(() => expect(reactions()).toEqual([ts(1), ts(2)]), { timeout: 5000 });
+      expect(openCards(scope, home)).toEqual([]);
+      expect(calls).toEqual([]);
+    } finally { judge.scope = plain; free(); }
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(2), { timeout: 5000 });
+    expect(writeAccess(scope, { op: 'status', person: 'slack:T0ACME:U0CAN', status: 'silent' }, { owner: true, via: 'page' }, home).ok).toBe(true);
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> orada mısın?', ts(3)));
+    await quiet();
+    expect(reactions()).toEqual([ts(1), ts(2)]);
+  });
+
+  it('an old install with no reactions:write: the line says it once, for a teammate and for the owner', async () => {
+    const appId = await install('super', 'acme Super');
+    superListens();
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    slack.refuse.set('reactions.add', 'missing_scope');
+    answers.push({ say: 'Bir.' });
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> bugünkü rapor nerede?', ts(1)));
+    await vi.waitFor(() => expect(linesIn(appId, ts(1))).toEqual(['Tamam, bakıyorum.', 'Bir.']), { timeout: 5000 });
+    await slack.say(CH, msg('U0DENIZ', '<@U0BOTA> bugünkü raporu hazırla', ts(2)));
+    await vi.waitFor(() => expect(linesIn(appId, ts(2)).length).toBeGreaterThan(1), { timeout: 5000 });
+    expect(linesIn(appId, ts(2)).filter((x) => x === 'Tamam, bakıyorum.')).toHaveLength(1);
+  });
+
+  it('a message whose channel list could not be read is taken by the next sweep, not lost', async () => {
+    const appId = await install('super', 'acme Super', []);
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    slack.refuse.set('users.conversations', 'internal_error');
+    const m = msg('U0CAN', '<@U0BOTA> DAU?', ago(0));
+    slack.apps.get(appId)!.channels = [{ id: CH, name: 'urun' }];
+    await slack.say(CH, m);
+    await quiet();
+    expect(calls).toEqual([]);
+    slack.refuse.delete('users.conversations');
+    slack.history[CH] = [{ type: 'message', ...m }];
+    hubs.forgetChannels(scope, 'super');
+    answers.push({ say: 'Buldum.' });
+    await sweep();
+    await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toContain('Buldum.'), { timeout: 5000 });
+  });
+
+  it('what was written while a channel was muted stays unanswered after it is let speak again', async () => {
+    await install('super', 'acme Super');
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    readAt(ago(60));
+    slack.history[CH] = [{ type: 'message', user: 'U0CAN', text: '<@U0BOTA> DAU?', ts: ago(1) }];
+    hubs.unmuted(scope, 'super', CH);
+    await sweep();
+    await quiet();
+    expect(calls).toEqual([]);
+    expect(reactions()).toEqual([]);
   });
 });
 

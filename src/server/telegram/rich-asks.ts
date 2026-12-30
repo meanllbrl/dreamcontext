@@ -41,7 +41,7 @@ import { cleanTitle } from '../../lib/telegram/urls.js';
 import { sendHubCommand, superTokenOfSession, tokenOfSession } from '../../lib/window-control.js';
 import { NOT_SENT, cardOut, fileMedia, notSentLine, pageWithOwnAssets, readProjectFile, type CardContext } from './cards.js';
 import { loneMedia } from '../../lib/telegram/preview-media.js';
-import { REFUSAL_WHY } from '../../lib/telegram/files.js';
+import { refusalWhy } from '../../lib/telegram/files.js';
 import { answerMemberPick } from './member-picks.js';
 import type { PageThumber, PreviewShooter } from './page-shot.js';
 import type { PagePdfRenderer } from './page-pdf.js';
@@ -388,7 +388,7 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
         const c = await ctx();
         if (!c) return { ok: false, why: 'no project to read it from' };
         const f = readProjectFile(c, src);
-        if (!f.ok) return { ok: false, why: REFUSAL_WHY[langOf(ab)][f.reason] ?? f.reason };
+        if (!f.ok) return { ok: false, why: refusalWhy(f, langOf(ab)) };
         const item = fileMedia(f.file, f.ext, title, langOf(ab));
         return item ? { ok: true, item } : { ok: false, why: 'not a picture or clip' };
       },

@@ -82,6 +82,7 @@ function StatView({ stat, options, granularity, series }: {
       <NumberCard
         latest={stat.value}
         unit={statUnitSuffix(format, unit)}
+        part={stat.part}
         series={[{ name: 'spark', points: spark.map((v, i) => ({ t: String(i), v })) }]}
         delta={showDelta && stat.prev !== null ? stat.value - stat.prev : null}
         showDelta={showDelta}

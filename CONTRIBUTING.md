@@ -154,6 +154,23 @@ The fix for a refused release is one edit: `gh pr edit <n> --body-file <file>`.
    - **Gotcha 3**: prose the owner wrote changes only with his yes on the card.
    - **Gotcha 6**: code layer runs first; check the ledger before acting.
 
+## Publishing a release
+
+The checks run when a version is installed, not when it is published:
+
+1. `npm run install:cut` installs the version and starts its release checks in the background
+   (type checks, the tests changed since the last stable release and those that read a changed
+   source, the Rust tests, a project made by that release opened in this build, the load measurement
+   when its surface changed). A release that changed 80 test files or more runs only its changed tests.
+   `npm run release:checks -- --status` says what this code has passed.
+2. `node scripts/release/publish.mjs <version>` from branch `release/<version>` sends it: both pull
+   requests, the tag, the build. It needs no `node_modules`. It refuses code whose checks have not
+   passed; only `CHANGELOG.md` and the two gate receipts may change after the checks.
+   `--dry-run` shows every step and sends nothing.
+
+A release's pull requests and its merge skip the CI suites; CI runs them once on the tag, after the
+build. A red run there does not take the release back: it needs a fix and a new version.
+
 ## Trademark
 
 The code is Apache 2.0, but the **dreamcontext** name and brand are not — see

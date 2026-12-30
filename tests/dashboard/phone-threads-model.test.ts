@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import {
-  chatOf, conversationItems, conversationOf, globalSlugs, hitSnippet, homeModel, matchesWords, placePosts, replyRoute, replyTarget, searchPosts, snippetOf, superInstead, threadsByAgent, unreadMark, yesNoMeans, SNIPPET_MAX,
+  chatOf, conversationItems, conversationOf, globalSlugs, hitSnippet, homeModel, matchesWords, placePosts, replyRoute, replyTarget, searchPosts, snippetOf, superInstead, threadsByAgent, unreadMark, SNIPPET_MAX,
 } from '../../dashboard/src/components/threads/phoneThreadsModel.js';
 import type { ChannelSummary, FeedAuthor, FeedPost } from '../../dashboard/src/components/threads/threadsModel.js';
 
@@ -48,7 +48,7 @@ describe('threadsByAgent (AC6)', () => {
   const posts = [
     post(DOC, '2026-12-15T07:15:00Z', { unread: true, files: ['a.patch'] }),
     post(RUN_DOC, '2026-12-15T03:05:00Z', { unread: true }),
-    post(SUPER, '2026-12-15T13:20:00Z', { postKind: 'needs-yes', unread: true }),
+    post(SUPER, '2026-12-15T13:20:00Z', { unread: true }),
     post(GLOBAL, '2026-12-14T10:00:00Z'),
     post(RUN_BARE, '2026-12-15T08:00:00Z', { unread: true }),
     post(SUPER, '2026-12-14T12:00:00Z', { project: 'harbor' }),
@@ -63,20 +63,12 @@ describe('threadsByAgent (AC6)', () => {
     expect(doc.face).toBe(DOC);
   });
   it('newest activity first; the Super row is named by its project', () => {
-    expect(rows[0]).toMatchObject({ id: 'super@orchard', asking: true, name: 'orchard', unread: 2 });
+    expect(rows[0]).toMatchObject({ id: 'super@orchard', name: 'orchard', unread: 2 });
     expect(rows.slice(1).map((r) => r.id)).toEqual(['member:darwin@orchard', 'super@harbor', 'global:atlas']);
   });
   it('the unread total equals the unread posts the Threads tab counts', () => {
     expect(total).toBe(posts.filter((p) => p.unread).length);
     expect(rows.reduce((s, r) => s + r.unread, 0)).toBe(total);
-  });
-  it('a needs-yes he already answered no longer waits', () => {
-    const answered = threadsByAgent([post(SUPER, '2026-12-15T13:20:00Z', { postKind: 'needs-yes', said: [{ kind: 'owner', at: '2026-12-15T13:30:00Z', text: 'Yes' }] })]);
-    expect(answered.rows[0].asking).toBe(false);
-  });
-  it('a row that waits on his yes keeps its place by time (the card on top is what calls him)', () => {
-    const { rows: r } = threadsByAgent([post(SUPER, '2026-12-14T13:20:00Z', { postKind: 'needs-yes' }), post(DOC, '2026-12-15T09:00:00Z')]);
-    expect(r.map((x) => [x.id, x.asking])).toEqual([['member:darwin@orchard', false], ['super@orchard', true]]);
   });
 });
 
@@ -131,7 +123,7 @@ describe('homeModel (C1): one unread post, one badge', () => {
     post(OWNER, '2026-12-15T11:00:00Z', { unread: true }),
   ];
   const summary = sum([ch('growth', { unread: 9 }), ch('old', { archived: true, unread: 1 }), ch('design')], 5);
-  const h = homeModel(posts, summary, undefined, now);
+  const h = homeModel(posts, summary, now);
 
   it('a channel post counts on its channel; one with no open channel on its agent', () => {
     expect(h.channels).toEqual([{ id: 'growth', name: 'growth', unread: 2 }, { id: 'design', name: 'design', unread: 0 }]);
@@ -153,13 +145,13 @@ describe('homeModel (C1): one unread post, one badge', () => {
     expect(h.tiles.today).toBe(posts.filter((p) => p.at.startsWith('2026-12-15')).length);
   });
   it('before the feed comes the channels stand with the server counts', () => {
-    const cold = homeModel(null, summary, undefined, now);
+    const cold = homeModel(null, summary, now);
     expect(cold.channels[0].unread).toBe(9);
     expect(cold.tiles.unread).toBe(5);
     expect(cold.dms).toEqual([]);
     // A request that has not answered claims nothing: never "0 today" or "All read".
     expect(cold.tiles).toEqual({ unread: 5, today: null, onIt: null });
-    expect(homeModel(null, undefined, undefined, now).tiles.unread).toBeNull();
+    expect(homeModel(null, undefined, now).tiles.unread).toBeNull();
   });
 });
 
@@ -303,18 +295,5 @@ describe('review r1 fixes', () => {
   it('his own reply under an agent post is his row', () => {
     const p = post(ADA, '2026-12-15T08:00:00Z', { replies: [{ ref: 'rz', project: 'orchard', author: OWNER, id: 'e2', at: '2026-12-15T08:05:00Z', text: 'Thanks', entries: [] }] });
     expect(conversationItems([p]).filter((i) => i.kind !== 'day').map((i) => i.kind)).toEqual(['post', 'mine']);
-  });
-});
-
-describe('what Yes and No bring', () => {
-  it('two lines at the end of the body, in the post\'s own words', () => {
-    expect(yesNoMeans('It held for two weeks.\n\nYes: 149 stays.\nNo: back to 129 tomorrow.\n')).toEqual({ yes: '149 stays.', no: 'back to 129 tomorrow.', rest: 'It held for two weeks.' });
-    expect(yesNoMeans('**Evet:** kalır\n\n- **Hayır**: döner')).toEqual({ yes: 'kalır', no: 'döner', rest: '' });
-    // The words after the colon keep their own marks; a line bold as a whole loses both of its own.
-    expect(yesNoMeans('**Yes: go live**\nNo: **stop** `v2`')).toEqual({ yes: 'go live', no: '**stop** `v2`', rest: '' });
-    expect(yesNoMeans('EVET: a\nHAYIR: b')).toEqual({ yes: 'a', no: 'b', rest: '' });
-  });
-  it('anything else draws no such lines and leaves the body as written', () => {
-    for (const body of ['', 'Yes: only one', 'No: a\nYes: b', 'Yes: a\nNo:', 'Yes: a\nNo: b\nMore words', 'Yes or no is up to you.\nNo: b', 'Yes: a\nEvet: b']) expect(yesNoMeans(body), body).toBeNull();
   });
 });

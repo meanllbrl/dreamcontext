@@ -104,6 +104,9 @@ export async function openMemberSuper(api: ApiClient, slug: string): Promise<Mem
   }
 }
 
+/** Waits before a member's stage that is still without its chat opens itself again; the last repeats. */
+export const MEMBER_REOPEN_MS = [4_000, 8_000, 15_000, 30_000] as const;
+
 /** What the stage says for a refused open: the approval card's line, off, gone, or a teammate's. */
 export type MemberRefusal = 'unapproved' | 'off' | 'missing' | 'not_owner' | 'unreachable';
 export function memberOpenRefusal(r: MemberOpen): MemberRefusal | null {
@@ -249,6 +252,7 @@ export function readMemberSummaries(raw: unknown): Array<SuperMemberSummary & { 
       superOnly: o.superOnly === true,
       lastAt: num(o.lastAt),
       pending: num(o.pending),
+      ...(typeof o.session === 'string' && o.session ? { session: o.session } : {}),
     });
   }
   return out;

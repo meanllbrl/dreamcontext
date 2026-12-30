@@ -2,6 +2,178 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.46] - 2026-12-30
+
+Local build: long texts in Threads stay whole.
+
+- **Everything written into Threads is kept whole:** replies and a run's post are no longer cut at 2000 characters, and a drawing inside them is drawn whole. An older record that was cut says that the rest was not kept.
+- **A routine an app sets up keeps its condition.** It still waits for your approval, and the card shows the script.
+
+## [0.50.45] - 2026-12-30
+
+Local build: an insight with several parts shows the right number.
+
+- **A pie or a breakdown that adds up shows its total,** not its first slice: on the phone widget, in `lab list` and `lab show`, and in what agents read at session start. Losses count in the sum.
+- **Parts that do not add up are named.** A return, a rate or an average reads "2.6 x · Autumn", or the surface says there is no single number.
+- **No new sync is needed.** A goal or objective tied to a named series keeps its number.
+
+## [0.50.44] - 2026-12-30
+
+Local build: a chat keeps your place when its history arrives late.
+
+- **A history that arrives late no longer moves the line you are reading.**
+- **A long stretch of steps stays on one line** when the history lands in the middle of it.
+
+## [0.50.43] - 2026-12-29
+
+Local build: a drawing in Threads is seen as a drawing.
+
+- **A drawing in a Threads post or reply is drawn,** on the Mac and on the phone. Anything else in the reply is told in words, never an empty line.
+
+## [0.50.42] - 2026-12-29
+
+Local build: one chat per window, a lighter long chat, and phone files downloaded once.
+
+- **One chat per window.** The rows on the left are the tabs; two chats side by side share one right panel.
+- **A chat that waits above its end no longer keeps growing the window's memory.** New rows are drawn when you get near them.
+- **A file you see in Threads on the phone is downloaded once.**
+
+## [0.50.41] - 2026-12-29
+
+Local build: a large whiteboard opens at its beginning, at a size you can read.
+
+- **A board too large to show whole is no longer an unreadable strip.** It opens at its start, with its usual text at 10px or more.
+- **A view you left is kept,** even a very far one. Boards that already fit, and Studio, open as before.
+
+## [0.50.40] - 2026-12-29
+
+Local build: a timed-jobs scheduler that stopped is noticed and repaired by the app.
+
+## [0.50.39] - 2026-12-29
+
+Local build: the phone chat list no longer holds the Mac's server.
+
+## [0.50.38] - 2026-12-28
+
+Local build: agents can send a zip to Slack and Telegram. (0.50.37 is another local build, not part of this one.)
+
+- **A zip goes where a picture or a PDF goes:** a Slack channel, a Telegram group, a routine's result, a draft card, and as a file in your own Telegram chat.
+- **A zip that holds a private file stays on the Mac.** A key or password file, `.git` or a closed brain folder in it stops the send, and the refusal names that file. Only the file names are read; nothing is unpacked.
+
+## [0.50.36] - 2026-12-27
+
+Local build: memory searches on your message, not on the text the app adds to it.
+
+- **The app's own notes are left out of the memory search.** The browser note, server notes and the full-session line no longer steer which files an agent gets.
+- **A command line is no longer read as naming a connected project,** so its unrelated files stay out of the chat.
+- **When a turn is too long for whole memory entries, their file paths still arrive.**
+
+## [0.50.35] - 2026-12-27
+
+Local build: your members' running work and long voice notes, and a second dashboard no longer doubles timed jobs.
+
+- **A second dashboard runs none of the app's timed jobs.** Timed jobs, wakes, Telegram and Slack bots and clean-up run only in the server the app itself started.
+- **Your words under a member's post are taken at once.** The status line shows within seconds, a second message starts beside the first, and a waiting reply survives a restart.
+- **A member's running work shows on its Agenda and Stage,** and opens read only on the phone.
+- **The team sync only speaks up for a key in a file.** A file two people changed raises nothing; a file with a key in it says it was not shared.
+- **A chat opened from History shows the last answer first** and says it is loading; what you write meanwhile stays.
+- **A long voice note goes whole in Threads,** and a long message comes folded with Show more on the phone.
+
+## [0.50.34] - 2026-12-26
+
+Local build: the phone stays connected to the Mac, and an agent's post in Threads reaches you.
+
+- **A second dashboard leaves your phone alone.** Only the server the app itself started holds the phone's address.
+- **One error line no longer drops the phone.** The Mac asks first and keeps a line that still answers; a dead one is renewed at once.
+- **A member's post counts until you see it.** It counts on Threads in any live channel, and an empty channel opens on All when others have unread posts.
+- **A post that waits for your answer rings once.** Phone and Mac ring for a priority post, also from a scheduled run, without a second banner when the run ends.
+- **An answer to what you wrote in Threads rings your phone,** and a tap opens that post.
+
+## [0.50.33] - 2026-12-26
+
+Local build: the new team sync. It no longer stops or asks you about what two people changed: the other files keep flowing and the next sleep joins the rest.
+
+- **One question no longer stops everything.** A file two people changed in a way code cannot join is set aside, and all the other files still sync.
+- **Your version stays with you.** The team's version stays beside it and both are kept until the next sleep joins them.
+- **Nothing anyone wrote is dropped.** Two edits of the same section of a task are joined, and a heading that stands twice in a file keeps both sections.
+- **A sync cannot hang.** Every step has a time limit, and a sync that was cut off is finished by the next one.
+
+## [0.50.32] - 2026-12-26
+
+Local build: a design an agent shows you opens on the screens that changed, not on the whole board.
+
+- **Only what changed.** The design opens in Studio's own viewer with just the new and changed screens.
+- **Before and after.** A changed screen stands beside its earlier version with the changed places outlined. On the phone a Before / After button switches between them.
+- **A plain whiteboard is still a whiteboard.** It opens as before, at the place the agent named.
+- **A lighter window.** While agents work, the app no longer keeps old copies of the Super's record in memory.
+
+## [0.50.31] - 2026-12-26
+
+Local build: the voice message player starts at the first tap, remembers its place and can be dragged, a Threads channel can belong to an AI Team member, and member photos and chats stay when the server restarts.
+
+- **One tap plays.** Tapping several times no longer loads the sound again.
+- **It goes on where you left it.** Leave the chat and come back, and the message is still at your place.
+- **Drag to any point.** Pull along the sound wave to move forward or back.
+- **A clear failure.** A sound that cannot open says so in one line with a Try again button.
+- **A channel can have an owner.** Give a Threads channel to an AI Team member and what you write there without @ is that member's job, answered in the same thread.
+- **Members come back by themselves.** AI Team photos show at once, and a member's chat that lost the server returns without you doing anything, with what you had typed.
+
+## [0.50.30] - 2026-12-26
+
+Local build: one Approve covers a teammate's whole Slack job, and your Slack team can start from one permission.
+
+- **One Approve, the whole job.** What the same person adds in that Slack thread goes on without another card. A new job, another person or a guest still asks you.
+- **Spending, publishing and deleting still ask.** Inside a job you approved, the known commands for these stop and a card comes. Code an agent writes itself is not seen by this check.
+- **One starting permission for your Slack team.** People & permissions has a new row, Everyone in your Slack team. It is off until you turn it on, and a person's own choice comes before it. Nobody's permission changes with the update.
+
+## [0.50.29] - 2026-12-25
+
+Local build: Threads no longer asks you for a yes, and after the app's server crashes your chats go on by themselves.
+
+- **No more Yes / No posts.** The "Needs your yes" label and its two buttons are gone on the phone and the Mac. An old post like that opens as an ordinary post, and you can still write an answer under it.
+- **A crash does not lock your chats.** A chat whose turn had ended goes on by itself. One that is still working says why it waits and has a "Close it and continue" button.
+
+## [0.50.28] - 2026-12-25
+
+Local build: a Slack message is no longer lost, a person with permission gets their answer without you being asked again, and one broken chat no longer takes the app down.
+
+- **A Slack message that did not arrive is read back.** While the Mac is awake the channels are checked every two minutes. Every tag gets its 👀 as it arrives, and a message that came late says so.
+- **Permission is asked once.** A person you allowed gets the answer and its files. A draft card can now say "always share this" or "never share this".
+- **One chat that cannot open closes alone.** It says why in the chat; your other chats and the app keep running.
+
+## [0.50.27] - 2026-12-25
+
+Local build: a job an AI Team member could not start because the project was full is no longer forgotten.
+
+- **A waiting member is woken.** When all 15 of the project's running jobs are taken and one finishes, the member whose job has waited longest is told once, so it can start the job.
+
+## [0.50.26] - 2026-12-25
+
+Local build: an update never puts an older Mac app over a newer one, and an AI Team member is no longer held back by its own job limit.
+
+- **A newer app stays.** Updating, or running the installer again, leaves the desktop app alone when the copy on your Mac is the same version or newer.
+- **A broken app is repaired.** If the app is missing the file it starts from, the install command puts it back.
+- **An AI Team member has no job limit of its own.** A member starts another job at once; only the project's limit of 15 running jobs stays.
+
+## [0.50.25] - 2026-12-25
+
+Local build: asking an agent to write on Slack in your name no longer needs a set phrase.
+
+- **Ask in your own words.** A direct message to a person goes when you ask for it. A channel post goes in your name when you say you want that, or say yes after the agent tells you it goes from your account.
+- **A no still holds.** If you say not to use your name, neither a direct message nor a channel post goes from your account. Nothing goes on somebody else's request.
+
+## [0.50.24] - 2026-12-25
+
+Local build: opening Studio or the first page no longer makes the rest of the app wait.
+
+- **Studio and the knowledge list open without holding everything else.** While they are being read, other parts of the app keep answering.
+
+## [0.50.23] - 2026-12-25
+
+Local build: nothing changes in the app; a new version reaches you sooner after it is approved.
+
+- **Releases are faster.** The checks a version needs now start by themselves when it is installed on the maker's Mac, not when it is published, and a release is tested once on GitHub.
+
 ## [0.50.22] - 2026-12-25
 
 Stable release: an App with a see-through logo keeps a readable icon on the iPhone home screen.

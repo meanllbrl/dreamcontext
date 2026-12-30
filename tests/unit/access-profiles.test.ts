@@ -50,7 +50,7 @@ describe('a new person (D11)', () => {
     mkdirSync(root, { recursive: true });
     createAgent(root, { slug: 'atlas', title: 'Atlas', prompt: 'You plan the business.' });
     ask('ghost');
-    const row = peopleRows(readAccess(SCOPE, home).store.people, root, home).find((p) => p.id === ECE)!;
+    const row = peopleRows(readAccess(SCOPE, home).store, root, home).find((p) => p.id === ECE)!;
     expect(row.asked).toEqual([{ target: 'ghost', name: 'ghost' }, { target: 'atlas', name: 'Atlas' }, { target: 'super', name: null }]);
   });
 
@@ -172,7 +172,8 @@ describe('domains (plan izin-domain C2, SG1, SG2, criterion 4)', () => {
     expect(dom('data', 'grant').ok).toBe(true);
     expect(personOf(SCOPE, CAN, home).person?.domains).toEqual({ data: { state: 'grant', source: 'page', at: expect.any(Number) } });
     expect(dom('data', 'ask', KEYLESS).ok).toBe(true);
-    expect(personOf(SCOPE, CAN, home).person?.domains).toBeUndefined();
+    // His own "Ask me" is kept: it holds when a start for the whole team comes later (izin-varsayilan C2).
+    expect(personOf(SCOPE, CAN, home).person?.domains).toEqual({ data: { state: 'ask', source: 'page', at: expect.any(Number) } });
     expect(dom('data.revenue', 'refusal', KEYLESS).ok).toBe(true);
     expect(dom('data.revenue', 'ask', KEYLESS)).toEqual({ ok: false, error: 'owner_required' });
     expect(dom('data.revenue', 'grant', KEYLESS)).toEqual({ ok: false, error: 'owner_required' });
@@ -221,5 +222,28 @@ describe('domains (plan izin-domain C2, SG1, SG2, criterion 4)', () => {
     expect(changeOf({ op: 'domain', person: CAN, domain: 'data', state: 'yes' })).toBeNull();
     expect(changeOf({ op: 'domain', person: CAN, domain: 'data', state: 'grant', source: 'card' })).toBeNull();
     expect(changeOf({ op: 'domain', person: '../x', domain: 'data', state: 'grant' })).toBeNull();
+    expect(changeOf({ op: 'domain', person: CAN, domain: 'all', state: 'grant' })).toMatchObject({ domain: 'all' });
+    expect(changeOf({ op: 'domain', person: CAN, domain: 'all', state: 'refusal' })).toBeNull();
+    expect(changeOf({ op: 'domain', person: CAN, domain: 'other', state: 'grant' })).toBeNull();
+  });
+
+  it('the two wide grants (izin-genis SG1): only the owner gives them or lifts the refusal of `files`; `all` has no refusal', () => {
+    seen();
+    expect(writeAccess(SCOPE, { op: 'status', person: CAN, status: 'allowed' }, OWNER, home).ok).toBe(true);
+    for (const d of ['all', 'files']) {
+      expect(dom(d, 'grant', KEYLESS), d).toEqual({ ok: false, error: 'owner_required' });
+      expect(personOf(SCOPE, CAN, home).person?.domains?.[d as 'all']).toBeUndefined();
+      expect(dom(d, 'grant').ok).toBe(true);
+      expect(dom(d, 'ask', KEYLESS).ok).toBe(true);
+    }
+    expect(dom('all', 'refusal')).toEqual({ ok: false, error: 'invalid' });
+    expect(dom('private', 'grant')).toEqual({ ok: false, error: 'invalid' });
+    expect(dom('files', 'refusal', KEYLESS).ok).toBe(true);
+    expect(dom('files', 'ask', KEYLESS)).toEqual({ ok: false, error: 'owner_required' });
+    // A person from before reads with what they had and nothing new.
+    seen(ECE, 'Ece');
+    expect(dom('data', 'grant', OWNER, ECE).ok).toBe(true);
+    _resetAccessMemory();
+    expect(Object.keys(personOf(SCOPE, ECE, home).person?.domains ?? {})).toEqual(['data']);
   });
 });

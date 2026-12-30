@@ -6,7 +6,7 @@
  */
 import { lstatSync, realpathSync } from 'node:fs';
 import { basename, extname, relative, resolve, sep } from 'node:path';
-import { MEDIA_FILE, readOutbound, type OutboundRefusal } from './files.js';
+import { MEDIA_FILE, PRIVATE_IN_BRAIN, SECRET_NAME_RE, readOutbound, type OutboundRefusal } from './files.js';
 import { quickReadable } from '../whiteboards/quick-readable.js';
 import { TG_UPLOAD_MAX_BYTES } from './contract.js';
 import type { UploadFile } from './transport.js';
@@ -14,18 +14,7 @@ import type { UploadFile } from './transport.js';
 /** The most one `room say` may attach in all (the one send limit, 49 MB). */
 export const ROOM_FILES_MAX_BYTES = TG_UPLOAD_MAX_BYTES;
 const PHOTO_EXT: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
-const CONTENT_EXT: Record<string, string> = { ...PHOTO_EXT, '.gif': 'image/gif', '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm' };
-
-/** A file name that holds keys or credentials, whatever folder it is in. */
-const SECRET_NAME_RE = /^(?:\.env(?:\..*)?|\.npmrc|\.netrc|\.pgpass|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|.*credentials.*|.*secrets?\.json|.*\.(?:pem|key|p12|pfx|keychain))$/i;
-
-/**
- * Folders of a brain that never leave it, pictures too. Asked of the INNERMOST brain on the path: a
- * scratch project the agent built under `tmp/` has a `_dream_context/` of its own, and a picture in
- * it is the agent's work (2026-12-23: a report picture there was called a private page), but a copy
- * of somebody's `people/` or `state/` stays closed wherever it lies.
- */
-const PRIVATE_IN_BRAIN = /^(?:people|state(?!\/assets\/)|core|knowledge|inbox|lab|agents|automations|theses|council|apps)\//i;
+const CONTENT_EXT: Record<string, string> = { ...PHOTO_EXT, '.gif': 'image/gif', '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.zip': 'application/zip' };
 
 /** The rule a refused file met and what to do instead, for the agent that named it. */
 const RULE: Record<OutboundRefusal, string> = {
@@ -34,15 +23,17 @@ const RULE: Record<OutboundRefusal, string> = {
   symlink: 'it is a link, and a link may lead to a private file: name the file itself',
   not_file: 'it is not a plain file',
   hardlink: 'it is hard-linked to another file: copy it into _dream_context/tmp/ and send the copy',
-  outside_root: 'it is outside the project, its worktrees, linked repos and the temp folder: copy a picture, clip or PDF into _dream_context/tmp/ and send that',
+  outside_root: 'it is outside the project, its worktrees, linked repos and the temp folder: copy a picture, clip, PDF or zip into _dream_context/tmp/ and send that',
   git_dir: 'it is inside a .git folder, which never leaves the Mac',
   secret_class: 'it counts as a key or secret file, which never leaves the Mac',
-  gitignored: 'git ignores it, so it is kept on this Mac: put a picture, clip or PDF you made in _dream_context/tmp/ and send that',
+  gitignored: 'git ignores it, so it is kept on this Mac: put a picture, clip, PDF or zip you made in _dream_context/tmp/ and send that',
   too_large: 'it is larger than 49 MB: make it smaller',
   changed: 'it changed while it was read: send it again',
-  not_media: 'from there only a real picture (png, jpg, gif, webp), clip (mp4, mov, m4v, webm) or PDF may go: export it as one',
+  not_media: 'from there only a real picture (png, jpg, gif, webp), clip (mp4, mov, m4v, webm), PDF or zip may go: export it as one',
+  not_zip: 'its bytes are not a zip that opens: make it again with `zip -r`',
+  zip_private: 'a file in it never leaves the Mac (a key or password file, .git, or a closed folder of the brain): zip it again without',
 };
-const PRIVATE_PAGE = 'is a private page of the brain (people, state, core, knowledge and other brain folders stay closed; under _dream_context/tmp/ and state/assets/ only a picture, clip or PDF goes): write what the group may know as text, or export it as a picture or PDF into _dream_context/tmp/';
+const PRIVATE_PAGE = 'is a private page of the brain (people, state, core, knowledge and other brain folders stay closed; under _dream_context/tmp/ and state/assets/ only a picture, clip, PDF or zip goes): write what the group may know as text, or export it as a picture or PDF into _dream_context/tmp/';
 
 /** Where a group file may come from: the project, the media-only folders of his private chat, and
  *  the brain (whose private pages stay closed). */
@@ -51,7 +42,7 @@ export interface RoomFileRules {
   mediaRoots: readonly string[];
   brain?: string | null;
   isGitIgnored?: (root: string, rel: string) => boolean;
-  /** A routine's result (`automations post --file`): a picture, clip or PDF anywhere in the brain
+  /** A routine's result (`automations post --file`): a picture, clip, PDF or zip anywhere in the brain
    *  may go (its report folder is often git-ignored), checked by its bytes like any media-only
    *  file. Pages of the brain still follow `quickReadable`. */
   brainMedia?: boolean;
@@ -60,12 +51,13 @@ export interface RoomFileRules {
 /**
  * The files a `room say` names, read whole BEFORE anything is sent (a bad one refuses the say, so
  * nothing half-lands). THE rule of his private chat (`files.ts` `readOutbound`, owner 2026-11-21:
- * "atabilmesi gerektiğini düşünüyorum"): inside the project, or a picture, clip or PDF from the
+ * "atabilmesi gerektiğini düşünüyorum"): inside the project, or a picture, clip, PDF or zip from the
  * folders a Super's screenshots live in (linked repos, worktrees, the temp folders); never a
  * symlink, a hardlink, `.git`, the secret class or a git-ignored project file. Because others read
  * the group, also never a dot file or a key file by name, never empty, and inside the brain only a
- * page the room may read (`quickReadable`: never `people/`, `lab/`, `inbox/`) or a picture, clip or
- * PDF the Super made under `tmp/` or a task's `state/assets/`; together within Telegram's upload size.
+ * page the room may read (`quickReadable`: never `people/`, `lab/`, `inbox/`) or a picture, clip,
+ * PDF or zip the Super made under `tmp/` or a task's `state/assets/`; together within Telegram's upload size.
+ * A zip is also looked into by name (`files.ts` `zipRefusal`).
  * A refusal names its rule and what to do instead.
  */
 export function readRoomFiles(paths: readonly string[], rules: RoomFileRules): { ok: true; files: { file: UploadFile; photo: boolean; path: string }[] } | { ok: false; message: string } {
@@ -89,14 +81,14 @@ export function readRoomFiles(paths: readonly string[], rules: RoomFileRules): {
         roots: [rules.projectRoot], projectRoot: rules.projectRoot, mediaRoots: [...rules.mediaRoots, ...(brainReal ? [resolve(brainReal, 'tmp')] : [])],
         maxBytes: ROOM_FILES_MAX_BYTES, ...(rules.isGitIgnored ? { isGitIgnored: rules.isGitIgnored } : {}),
       });
-    if (!r.ok) return { ok: false, message: `${name} may not go to a group (${r.reason}): ${RULE[r.reason]}` };
+    if (!r.ok) return { ok: false, message: `${name} may not go to a group (${r.reason}): ${RULE[r.reason]}${r.entry ? ` ${r.entry}` : ''}` };
     const at = real(p) ?? p;
     if (basename(at).startsWith('.') || SECRET_NAME_RE.test(basename(at))) return { ok: false, message: `${name} may not go to a group: a dot file, or a name that says keys or credentials, never leaves the Mac` };
     // Under a dot folder (`.claude/`, `.vscode/`, `.cursor/`: settings, MCP configs) only a picture,
-    // clip or PDF, the way his private chat sends a worktree's screenshots.
-    if (r.file.rel.split('/').slice(0, -1).some((seg) => seg.startsWith('.')) && !MEDIA_FILE.test(at)) return { ok: false, message: `${name} may not go to a group: from a dot folder (settings) only a picture, clip or PDF goes` };
+    // clip, PDF or zip, the way his private chat sends a worktree's screenshots.
+    if (r.file.rel.split('/').slice(0, -1).some((seg) => seg.startsWith('.')) && !MEDIA_FILE.test(at)) return { ok: false, message: `${name} may not go to a group: from a dot folder (settings) only a picture, clip, PDF or zip goes` };
     // Inside ANY brain (this project's, or a worktree's or a linked repo's copy of `_dream_context/`):
-    // only a page the room may read, or a picture, clip or PDF the Super made under `tmp/` or a
+    // only a page the room may read, or a picture, clip, PDF or zip the Super made under `tmp/` or a
     // task's `state/assets/`.
     const segs = (brainReal && under(at, brainReal) ? ['_dream_context', ...relative(brainReal, at).split(sep)] : at.split(sep));
     const bi = segs.lastIndexOf('_dream_context');

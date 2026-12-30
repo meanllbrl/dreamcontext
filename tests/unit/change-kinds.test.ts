@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { GLOBAL_KIND_FILES, GLOBAL_KINDS, GLOBAL_PER_VAULT, VAULT_KIND_FILES, VAULT_KINDS, vaultKindRev, type StampRoot } from '../../src/lib/live-data/change-stamps.js';
 import { endpointKinds } from '../../src/lib/live-data/endpoint-kinds.js';
+import { closeInboxRows, raiseInboxRow } from '../../src/lib/owner-inbox.js';
+import { queryKindOf } from '../../dashboard/src/lib/queryKinds.js';
 import { markSeen, noteReply, readReadMarks, unseenReplies } from '../../src/lib/super/read-marks.js';
 
 /** Does a path of `a`'s set fall into `b`'s set (prefix rules, the match and skip filters)? */
@@ -85,5 +87,33 @@ describe('the drawer\'s unread count needs no timer (release 0.50.8 load gate)',
     const bridge = readFileSync(join(__dirname, '../../dashboard/src/components/layout/newshell/DrawerFactsBridge.tsx'), 'utf-8');
     expect(bridge).toMatch(/onKindsMoved\(DRAWER_KINDS, vault, \(\) => \{ p\.poke\(\);/);
     expect(bridge).toMatch(/\}\),\s*(?:\/\/[^\n]*\n\s*)*\(\) => null,\s*\);/);
+  });
+});
+
+describe('the owner inbox moves its own kind, by its content', () => {
+  it('a new row and a closed one move `inbox` alone; the same row written again moves nothing', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'dc-inbox-kind-'));
+    try {
+      const project = join(home, 'acme');
+      const root = join(project, '_dream_context');
+      mkdirSync(join(root, 'state'), { recursive: true });
+      const revs = async () => Object.fromEntries(await Promise.all(VAULT_KINDS.map(async (k) => [k, await vaultKindRev(root, k, { home })] as const)));
+      const moved = (a: Record<string, string>, b: Record<string, string>) => Object.keys(b).filter((k) => a[k] !== b[k]);
+      const raise = () => raiseInboxRow(project, { kind: 'brain-sync-paused', ref: 'scrub', agent: null, title: 'Stopped', actions: ['dismiss'], dedupeKey: 'x' }, home);
+      const none = await revs();
+      raise();
+      const one = await revs();
+      expect(moved(none, one)).toEqual(['inbox']);
+      raise();
+      expect(moved(one, await revs())).toEqual([]);
+      closeInboxRows(project, () => true, home);
+      expect(moved(one, await revs())).toEqual(['inbox']);
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  });
+
+  it('only the inbox query reads it, never the team list', () => {
+    expect(queryKindOf(['agents', 'inbox'])).toMatchObject({ kinds: { vault: ['automations', 'inbox'] } });
+    expect(queryKindOf(['agents'])).toMatchObject({ kinds: { vault: ['automations'] } });
+    expect(endpointKinds('/agents/inbox')?.vault).toContain('inbox');
   });
 });

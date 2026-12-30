@@ -20,7 +20,7 @@ import {
 } from '../../src/server/routes/brain.js';
 import { addVault } from '../../src/lib/vaults.js';
 import { readSetupConfig, writeBrainLocal } from '../../src/lib/setup-config.js';
-import { writeConflictReport } from '../../src/lib/git-sync/conflict-report.js';
+import { writeConflictReport } from '../setup/old-report.js';
 import { readFileSync, existsSync } from 'node:fs';
 
 function makeRes(): { res: ServerResponse; status: () => number; body: () => any } {

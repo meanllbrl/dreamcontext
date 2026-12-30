@@ -25,13 +25,13 @@ const LOOP = [
 
 describe('heavyStepUnder', () => {
   it('a --wait loop: the detached step\'s id, and its command from the runner outside the tree', () => {
-    expect(heavyStepUnder(parseTable(LOOP), 100)).toEqual({ id: 'hmy0o578bkiepae', what: 'npm run install:cut' });
+    expect(heavyStepUnder(parseTable(LOOP), 100)).toMatchObject({ id: 'hmy0o578bkiepae', what: 'npm run install:cut' });
   });
   it('a wait through the child\'s own script, and a foreground step', () => {
     const script = ['100 1 claude', '101 100 bash /tmp/x/wait.sh hmy0ku3xx5gnrc0 80', `102 101 ${NODE} builder heavy --wait hmy0ku3xx5gnrc0`].join('\n');
     expect(heavyStepUnder(parseTable(script), 100)).toEqual({ id: 'hmy0ku3xx5gnrc0' });
     const fg = ['100 1 claude', '101 100 bash /tmp/x/runs.sh', `102 101 ${NODE} builder heavy -- node scripts/verify/a.mjs`].join('\n');
-    expect(heavyStepUnder(parseTable(fg), 100)).toEqual({ what: 'node scripts/verify/a.mjs' });
+    expect(heavyStepUnder(parseTable(fg), 100)).toMatchObject({ what: 'node scripts/verify/a.mjs' });
   });
   it('none: another child\'s step, a shell that only names one, a plain silent shell', () => {
     expect(heavyStepUnder(parseTable(LOOP), 555)).toBeNull();

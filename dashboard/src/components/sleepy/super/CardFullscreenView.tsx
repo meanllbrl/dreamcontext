@@ -26,7 +26,7 @@ export function CardFullscreenView({ subject, cardId, onClose, agenda }: { subje
     case 'page':
       return <FrameViewer subject={{ kind: 'page', href: subject.href, title: subject.title }} deviceKey={cardId} onClose={onClose} />;
     case 'board':
-      return <BoardFullscreen path={subject.path} onClose={onClose} />;
+      return <BoardFullscreen path={subject.path} title={subject.title} design={subject.design} focus={subject.focus} onClose={onClose} />;
     case 'pdf':
       return <PdfViewer path={subject.path} label={subject.title} onClose={onClose} />;
     case 'agenda':

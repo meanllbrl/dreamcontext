@@ -563,6 +563,8 @@ export class TelegramHub implements TelegramHubApi {
       this.activate(row.scope, row.target, row.read.binding);
     }
     this.manager?.start();
+    // Requests he already said yes to that a stop left waiting go on (izin-genis C5).
+    this.rooms?.resumeRooms('telegram');
     this.unsubs.push(onOwnerLanguageMoved(() => this.syncProfileLanguages()));
     const tickMs = this.deps.sadeTickMs ?? 30_000;
     if (tickMs > 0) { this.sadeTimer = setInterval(() => { void this.tickSade().catch(() => {}); }, tickMs); this.sadeTimer.unref?.(); }
@@ -1858,11 +1860,13 @@ export class TelegramHub implements TelegramHubApi {
   /** Writes one owner turn into the project's Super under a fresh Telegram ref (B1, D1): the
    *  window reopened when needed; the ref put in the store BEFORE the text goes; turns.json,
    *  status and typing begun. False = it did not reach the Super (the owner was told). */
-  async injectText(ab: ActiveBinding, updateId: number, text: string, sessionId: string, as: { kind: 'run-report'; cardRef: string } | { kind: 'schedule' } | { kind: 'room-request'; requestId: string } | null = null, own = '', hold: { arrivedAt: number } | null = null): Promise<string | false> {
+  async injectText(ab: ActiveBinding, updateId: number, text: string, sessionId: string, as: { kind: 'run-report'; cardRef: string } | { kind: 'schedule' } | { kind: 'room-request'; requestId: string; member?: { still: () => boolean } } | null = null, own = '', hold: { arrivedAt: number } | null = null): Promise<string | false> {
     const drop = () => this.journal(ab, (p) => p.filter((e) => e.updateId !== updateId));
     // Only a caller on `ab.chain` (his message, his voice tap) may wait for a closed Super: a button
     // handler runs inside the poll loop and keeps the 45 s fail-fast, as do run reports and schedules.
     let inj: ReturnType<typeof chatInjector>;
+    // A person's request (izin-genis C7): the room runner tries again and tells him once, not this.
+    const member = as?.kind === 'room-request' ? as.member : undefined;
     if (hold) {
       const r = await this.holdInjector(ab, sessionId, hold.arrivedAt);
       if (r === 'stopped') return false;
@@ -1872,8 +1876,10 @@ export class TelegramHub implements TelegramHubApi {
       // Only his own message may reopen the Super's window; a run report or a schedule never
       // opens one (owner 2026-11-30: an automation popped a second app window over his work).
       inj = await this.waitInjector(ab, sessionId, { window: as === null });
-      if (!inj) { await this.notice(ab, 'warn', LINES[langOf(ab)].cannotOpen, true); return false; }
+      if (!inj) { if (!member) await this.notice(ab, 'warn', LINES[langOf(ab)].cannotOpen, true); return false; }
     }
+    // The Super may have taken a minute to wake: his permission is read again right before it goes.
+    if (member && !member.still()) return false;
     const ref = this.mintRef(ab);
     telegramRefs.put(inj.chatRegistryId, ref, { updateId, at: this.now(), written: false, kind: as?.kind ?? 'text', ...(as?.kind === 'run-report' ? { cardRef: as.cardRef } : {}), ...(as?.kind === 'room-request' ? { requestId: as.requestId } : {}) });
     // Handed to a Super now: his words leave the journal (a replay could only repeat them).
@@ -1895,7 +1901,7 @@ export class TelegramHub implements TelegramHubApi {
       telegramRefs.forget(inj.chatRegistryId, ref);
       this.endTurn(ref);
       drop();
-      await this.notice(ab, 'warn', LINES[langOf(ab)].notWritten, true);
+      if (!member) await this.notice(ab, 'warn', LINES[langOf(ab)].notWritten, true);
       return false;
     }
     // A run report or a scheduled job is the app's, not a message he wrote: it moves no presence.

@@ -127,7 +127,7 @@ const ROWS: Row[] = [
   },
 ];
 
-const CHAT = 'src/server/routes/agent-chat.ts#startChatSession';
+const CHAT = 'src/server/routes/agent-chat.ts#openChatSession';
 const APP_DIR = '/work/fictional-app';
 /** Row 12's shape: Auto in a chat the owner sits in. */
 const CHAT_AUTO = (surface: string, o: Partial<SurfacePolicy> = {}): SurfacePolicy =>
@@ -191,7 +191,7 @@ const OUT_OF_SCOPE: { key: string; why: string }[] = [
   { key: 'src/server/routes/agent-terminal.ts#parseEffortsFromCli', why: '`claude --help`, read for the effort list' },
   { key: 'src/lib/apps/assistant-ask.ts#startOwnAsk', why: 'the app assistant, not in the owner\'s list' },
   { key: 'src/server/rooms/runner.ts#spawn', why: 'a Telegram group\'s or Slack channel\'s room agent, not in the owner\'s list' },
-  { key: 'src/server/access/judge-run.ts#runJudge', why: 'tool-less judges and evals' },
+  { key: 'src/server/access/judge-run.ts#runOnce', why: 'tool-less judges and evals' },
   { key: 'src/cli/onboarding-tty.ts#handOffToClaude', why: 'onboarding' },
   { key: 'src/lib/sleep-eval/runner.ts#runRound', why: 'tool-less judges and evals' },
   { key: 'src/cli/commands/sleep-eval.ts#candidateRunner', why: 'tool-less judges and evals' },

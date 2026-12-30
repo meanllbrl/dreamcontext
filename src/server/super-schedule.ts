@@ -251,7 +251,7 @@ async function enqueueSchedule(contextRoot: string, slug: string, fireIso: strin
 
 let timer: ReturnType<typeof setInterval> | null = null;
 
-/** Boot sweep, then one every minute. Desktop server only. */
+/** Boot sweep, then one every minute. The app's own server only (desktop.ts `isAppServer`). */
 export function startSuperSchedule(deps: ScheduleDeps = {}): () => void {
   // One sweep at a time: a slow one (a Telegram hand-over waits up to 45 s) is never overlapped.
   let sweeping = false;

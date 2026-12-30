@@ -12,7 +12,7 @@
  *   Super's; hash-checked), a channel that bot is still in, through `web.ts` (kind `routine-post`).
  * A target that is gone is skipped, and the owner is told once in his private chat.
  *
- * The post's files (`automations post --file`: a PDF, a picture, a clip) go with the text, through
+ * The post's files (`automations post --file`: a PDF, a picture, a clip, a zip) go with the text, through
  * the same reader `room say --file` uses (`readRoomFiles`) and the same Slack upload
  * (`SlackWeb.uploadFile`). What did not go is never silent: the closure returns, place by place,
  * what landed and why the rest did not, and `noteUndelivered` writes that into the run's thread.
@@ -35,6 +35,7 @@ import { voiceCaptionHtml } from '../telegram/system-lines.js';
 import { readRoomFiles } from '../telegram/room-files.js';
 import { appendThreadEntry } from './threads.js';
 import { ROUTINE_POST_RE, type ThreadVia } from './types.js';
+import { postInBareWords, shortMarkdown } from '../threads/post-blocks.js';
 import type { UploadFile } from '../telegram/transport.js';
 import type { BotBinding } from '../telegram/contract.js';
 
@@ -59,6 +60,10 @@ export interface RoutinePostInput {
 }
 
 const TELL_FILE = 'post-stale.json';
+
+/** The longest result a group or a channel gets. */
+const OUTWARD_MAX = 3500;
+const SHORTENED = both({ tr: '(Kısaltıldı, tamamı dreamcontext\'te.)', en: '(Shortened, the whole text is in dreamcontext.)' });
 
 /** Told to the owner once when a place he picked takes the result no more. */
 const STALE_LINES = both({
@@ -146,7 +151,7 @@ export function slackIdentityBlock(input: { contextRoot: string; slug: string; a
   if (!app) return '';
   const places = input.post.filter((p) => p.startsWith('slack:'));
   return [
-    `SLACK: you have your own Slack app, "${app.name}". A Slack MCP tool posts under the OWNER's own Slack account, in his name, never yours: do not use one to post this routine's result or to speak as yourself. One that writes is stopped before it runs, unless this routine's approved prompt asks for a message in the owner's own name.`,
+    `SLACK: you have your own Slack app, "${app.name}". A Slack MCP tool posts under the OWNER's own Slack account, in his name, never yours: do not use one to post this routine's result or to speak as yourself. One that writes is stopped before it runs, unless this routine's approved prompt asks for a message in the owner's own name, in any wording.`,
     places.length
       ? `Your result reaches ${places.join(', ')} through your own app by itself when the run ends: just write it.`
       : `This routine posts to no Slack channel yet. To send its result through your own app, set it with \`dreamcontext automations edit ${input.slug} --post slack:<channel id>\` (the owner approves it on its card once); never post it with a Slack MCP tool meanwhile.`,
@@ -188,7 +193,10 @@ export function buildRoutinePosts(input: RoutinePostInput): (() => Promise<Routi
     // its raw fence: a voice note in a group, an audio file in Slack; when it cannot be made or does
     // not land, its words go as text and the report names it.
     const split = voiceAnswer(summary);
-    const clean = redactSecrets(split.text).slice(0, 3500);
+    // Telegram takes 4096 characters: a longer result goes as a short form that says so. Its chat blocks
+    // are told in words, here as everywhere outside the app.
+    const whole = redactSecrets(postInBareWords(split.text));
+    const clean = whole.length > OUTWARD_MAX ? `${shortMarkdown(whole, OUTWARD_MAX)}\n\n${SHORTENED[lang]}` : whole;
     const spoken = split.voice?.text.trim() ? { title: redactSecrets(split.voice.title ?? '').trim(), text: redactSecrets(split.voice.text).trim() } : null;
     const spokenText = spoken ? (spoken.title ? `${spoken.title}\n${spoken.text}` : spoken.text) : '';
     let ogg: Promise<{ ok: true; ogg: Buffer; seconds: number } | { ok: false; reason: string; why?: FailCause[] }> | null = null;

@@ -48,8 +48,9 @@ function mintRef(chatRegistryId: string): string {
 }
 
 /** THE way a Slack room turn reaches its agent's Super. `own`: the owner's own words; `''` = files that
- *  came late for a request they did write (data, but still their request's turn). */
-export async function deliverRoomTurn(deps: DeliverDeps, session: string, text: string, requestId: string, hold: { arrivedAt: number } | null, own?: string): Promise<boolean> {
+ *  came late for a request they did write (data, but still their request's turn). `member`: a person's
+ *  request, asked once more right before it goes. */
+export async function deliverRoomTurn(deps: DeliverDeps, session: string, text: string, requestId: string, hold: { arrivedAt: number } | null, own?: string, member?: { still: () => boolean }): Promise<boolean> {
   const now = deps.now ?? Date.now;
   let inj = await deps.injector(hold !== null).catch(() => null);
   if (!inj && hold) {
@@ -61,6 +62,7 @@ export async function deliverRoomTurn(deps: DeliverDeps, session: string, text: 
     }
   }
   if (!inj) return false;
+  if (member && !member.still()) return false;
   const ref = mintRef(inj.chatRegistryId);
   telegramRefs.put(inj.chatRegistryId, ref, { updateId: 0, at: now(), written: false, kind: 'room-request', requestId, ...(own === '' ? { ownFiles: true as const } : {}) });
   // The owner's own Slack message (the carrier proved him by id): his words, so they count as his word.

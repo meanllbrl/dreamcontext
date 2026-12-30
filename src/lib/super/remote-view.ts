@@ -5,6 +5,7 @@ import { childDigestName, superDigest } from './phone-mirror.js';
 import { ownerHead } from './inbox.js';
 import type { TeamLiveRow } from './team.js';
 import type { SuperState } from './types.js';
+import { boardCardFields } from '../whiteboards/design-shown.js';
 
 /**
  * The Super Agent's stage as a REMOTE screen may see it (hands-free sekmeler W1): the computer
@@ -129,7 +130,8 @@ function remoteContainer(c: SuperState['containers'][number], tunnelHost: string
     default: {
       if (!PATH_KINDS.has(c.kind)) return { ...base, blocked: 'mac_only' };
       const ref = relativeRef(c.ref);
-      return ref ? { ...base, ref } : { ...base, blocked: 'mac_only' };
+      // A design card's screens and marks (keys and version numbers only), a board card's place.
+      return ref ? { ...base, ref, ...(c.kind === 'whiteboard' ? boardCardFields(c) : {}) } : { ...base, blocked: 'mac_only' };
     }
   }
 }

@@ -3,12 +3,13 @@
  * screen in one grid, grouped by date, searched by the picture store's own BM25) and one asset
  * (its versions, its render job, its view state and that state's copy). Pure reads.
  */
-import { listWhiteboards } from '../whiteboards/store.js';
+import { listWhiteboards, type WhiteboardSummary } from '../whiteboards/store.js';
 import { openCommentCount } from '../whiteboards/comments.js';
-import { designState } from '../whiteboards/design-state.js';
+import { designState, designStateInSlices, type DesignState } from '../whiteboards/design-state.js';
+import { runInSlices, runSteps, type Steps } from '../slices.js';
 import { listRecords } from '../media/store.js';
 import { mediaSearch } from '../media/recall.js';
-import { assetBoards, isProblem, readAsset, resolveAssetHome, type AssetHome, type StudioAsset, type StudioProblem } from './asset.js';
+import { assetBoards, isProblem, readAsset, resolveAssetHome, type AssetHome, type AssetRow, type StudioAsset, type StudioProblem } from './asset.js';
 import { movedAssets, movedScreen } from './moved.js';
 import { listVersions, versionRecords, type VersionMeta } from './versions.js';
 import { readJob, type RenderJob } from './render.js';
@@ -73,35 +74,43 @@ export function posterStamp(file: string): number | null {
   try { return Math.round(statSync(file).mtimeMs); } catch { return null; }
 }
 
-function assetItems(contextRoot: string): LibraryItem[] {
+function* assetItems(contextRoot: string, boards: readonly WhiteboardSummary[], state: DesignState | null): Steps<LibraryItem[]> {
   // C7 studio-yapi: a moved image lives on as its design screen; it is listed nowhere while that screen exists.
+  const rows = assetBoards(contextRoot, boards);
   let moved = new Map<string, unknown>();
-  try { moved = movedAssets(contextRoot); } catch { /* no design: nothing hidden */ }
-  return assetBoards(contextRoot).filter((row) => !moved.has(row.slug)).map((row) => {
-    const meta = isProblem(row.asset) ? {} : { ...(row.asset.folders?.length ? { folders: row.asset.folders } : {}), ...(row.asset.tags?.length ? { tags: row.asset.tags } : {}) };
-    const note = !isProblem(row.asset) && row.asset.movedTo ? { problem: `moved screen not found: ${row.asset.movedTo}` } : {};
-    const base = { slug: row.slug, title: row.name, openComments: openCommentCount(contextRoot, row.slug), ...meta, ...note };
-    if (isProblem(row.asset)) return { ...base, kind: 'image' as const, thumb: null, when: row.updatedAt, version: null, problem: row.asset.problem };
-    const home = resolveAssetHome(contextRoot, row.slug, row.asset);
-    if (isProblem(home)) return { ...base, kind: row.asset.kind, thumb: null, when: row.updatedAt, version: null, problem: home.problem };
-    const versions = listVersions(home);
-    const pinned = currentOf(row.asset, versions.map((v) => v.n));
-    const last = versions.find((v) => v.n === pinned) ?? versions[versions.length - 1];
-    const posterAt = last ? posterStamp(join(home.local, posterName(home, last.n))) : null;
-    return {
-      ...base,
-      kind: row.asset.kind,
-      thumb: last && posterAt ? `/api/studio/assets/${encodeURIComponent(row.slug)}/thumb/${last.n}?t=${posterAt}` : null,
-      when: versions[versions.length - 1]?.meta.at || row.updatedAt,
-      version: last?.n ?? null,
-    };
-  });
+  try { if (state) moved = movedAssets(contextRoot, state, rows); } catch { /* no design: nothing hidden */ }
+  const out: LibraryItem[] = [];
+  for (const row of rows) {
+    if (moved.has(row.slug)) continue;
+    yield;
+    out.push(assetItem(contextRoot, row));
+  }
+  return out;
 }
 
-function screenItems(contextRoot: string): LibraryItem[] {
-  let state;
-  try { state = designState(contextRoot); } catch { return []; }
-  const updated = new Map(listWhiteboards(contextRoot).map((b) => [b.slug, b.updatedAt]));
+function assetItem(contextRoot: string, row: AssetRow): LibraryItem {
+  const meta = isProblem(row.asset) ? {} : { ...(row.asset.folders?.length ? { folders: row.asset.folders } : {}), ...(row.asset.tags?.length ? { tags: row.asset.tags } : {}) };
+  const note = !isProblem(row.asset) && row.asset.movedTo ? { problem: `moved screen not found: ${row.asset.movedTo}` } : {};
+  const base = { slug: row.slug, title: row.name, openComments: openCommentCount(contextRoot, row.slug), ...meta, ...note };
+  if (isProblem(row.asset)) return { ...base, kind: 'image' as const, thumb: null, when: row.updatedAt, version: null, problem: row.asset.problem };
+  const home = resolveAssetHome(contextRoot, row.slug, row.asset);
+  if (isProblem(home)) return { ...base, kind: row.asset.kind, thumb: null, when: row.updatedAt, version: null, problem: home.problem };
+  const versions = listVersions(home);
+  const pinned = currentOf(row.asset, versions.map((v) => v.n));
+  const last = versions.find((v) => v.n === pinned) ?? versions[versions.length - 1];
+  const posterAt = last ? posterStamp(join(home.local, posterName(home, last.n))) : null;
+  return {
+    ...base,
+    kind: row.asset.kind,
+    thumb: last && posterAt ? `/api/studio/assets/${encodeURIComponent(row.slug)}/thumb/${last.n}?t=${posterAt}` : null,
+    when: versions[versions.length - 1]?.meta.at || row.updatedAt,
+    version: last?.n ?? null,
+  };
+}
+
+function screenItems(boards: readonly WhiteboardSummary[], state: DesignState | null): LibraryItem[] {
+  if (!state) return [];
+  const updated = new Map(boards.map((b) => [b.slug, b.updatedAt]));
   const out: LibraryItem[] = [];
   for (const f of state.flows) {
     for (const g of f.groups) for (const s of g.screens) {
@@ -117,12 +126,29 @@ function screenItems(contextRoot: string): LibraryItem[] {
 }
 
 /** The Library: search, kind chip, date groups. An empty query lists newest first. */
-export function libraryState(contextRoot: string, opts: { q?: string; kind?: LibraryKind; folder?: string | null; open?: boolean; now?: Date } = {}): LibraryState {
+export function libraryState(contextRoot: string, opts: LibraryOptions = {}): LibraryState {
+  return runSteps(librarySteps(contextRoot, opts));
+}
+
+/** {@link libraryState} for the server: the same answer, other requests let in between boards. */
+export async function libraryStateInSlices(contextRoot: string, opts: LibraryOptions = {}): Promise<LibraryState> {
+  // Leaves every board read and the design state current, so the pass below finds both.
+  await designStateInSlices(contextRoot).catch(() => undefined);
+  return runInSlices(librarySteps(contextRoot, opts));
+}
+
+export interface LibraryOptions { q?: string; kind?: LibraryKind; folder?: string | null; open?: boolean; now?: Date }
+
+function* librarySteps(contextRoot: string, opts: LibraryOptions): Steps<LibraryState> {
   const q = (opts.q ?? '').trim().slice(0, 200);
   const kind = opts.kind ?? 'all';
   const folder = opts.folder?.trim() ? opts.folder.trim() : null;
   const open = opts.open === true;
-  let all = [...assetItems(contextRoot), ...screenItems(contextRoot)];
+  let state: DesignState | null = null;
+  try { state = designState(contextRoot); } catch { /* no design: no screens, nothing hidden */ }
+  yield;
+  const boards = listWhiteboards(contextRoot);
+  let all = [...yield* assetItems(contextRoot, boards, state), ...screenItems(boards, state)];
   const folderCount = new Map<string, number>();
   for (const i of all) for (const f of i.folders ?? []) folderCount.set(f, (folderCount.get(f) ?? 0) + 1);
   const folders = [...folderCount].map(([name, count]) => ({ name, count })).sort((a, b) => a.name.localeCompare(b.name, 'tr'));

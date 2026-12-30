@@ -1,4 +1,5 @@
 import manifestJson from '../../../generated/cli-manifest.json';
+import { perItem } from '../../../lib/perItem';
 
 /**
  * Recognising dreamcontext's OWN CLI inside a shell call.
@@ -615,6 +616,14 @@ export function normalizedAnswer(text: string): string {
   return text.toLocaleLowerCase('tr').replace(/[\p{P}\p{S}]+/gu, ' ').replace(/\s+/g, ' ').trim();
 }
 
+/** What a finished step told the Super Agent, normalised; null for any other step. */
+const doneWordsOf = perItem((it: { name?: string; input?: unknown; status?: string }): string | null => {
+  if (it.status === 'error') return null;
+  const cmd = it.input && typeof it.input === 'object' ? (it.input as Record<string, unknown>).command : undefined;
+  const t = teamDoneText(typeof cmd === 'string' ? cmd : undefined);
+  return t ? normalizedAnswer(t) : null;
+});
+
 /**
  * The member's closing words that only repeat what it passed to `super team done` (plan r4 E4'):
  * hidden, so the answer shows once. Only when the final text, normalised, EQUALS the done text or
@@ -627,10 +636,7 @@ export function teamDoneRepeats(items: ReadonlyArray<{ kind: string; id: string;
   for (const it of items) {
     if (it.kind === 'user') { done = null; continue; }
     if (it.kind === 'tool' && it.name === 'Bash') {
-      const cmd = it.input && typeof it.input === 'object' ? (it.input as Record<string, unknown>).command : undefined;
-      const failed = (it as { status?: string }).status === 'error';
-      const t = failed ? null : teamDoneText(typeof cmd === 'string' ? cmd : undefined);
-      if (t) done = normalizedAnswer(t);
+      done = doneWordsOf(it) ?? done;
       continue;
     }
     if (it.kind === 'text' && done && it.text) {

@@ -37,6 +37,7 @@ export function toSummary(detail: NonNullable<ReturnType<typeof useLabInsight>['
     unit: m.unit,
     binding: m.binding,
     latest: detail.cache?.latest ?? null,
+    latestPart: detail.headline?.part ?? null,
     fetchedAt: detail.cache?.fetchedAt ?? null,
     granularity: detail.cache?.granularity ?? null,
     error: detail.cache?.error ?? null,

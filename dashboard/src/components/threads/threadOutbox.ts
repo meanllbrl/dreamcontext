@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useLayoutEffect, useSyncExternalStore } from 'react';
 import { threadBucketDraft, threadBucketHost } from '../agents/agentsChannelHost';
 import { readScratch } from '../sleepy/chat/composerScratch';
 import { readPendingVoice } from '../../lib/voice/pendingVoice';
@@ -59,6 +59,16 @@ export interface Unsent {
   readonly text?: string;
 }
 
+/** One message drawn where it will stand, before the server's copy of it (owner 2026-12-26: what he
+ *  sent came on screen only after the answer and a refetch). */
+export interface GoingMessage {
+  readonly id: string; readonly place: SendPlace; readonly text: string; readonly at: number;
+  /** The server has it; its copy is not drawn yet. */
+  readonly landed: boolean;
+}
+/** How long a landed message waits for its copy (a view that filters it out never draws one). */
+const LANDED_KEEP_MS = 30_000;
+
 const KEY = 'dreamcontext:threads-out:';
 const NOT_SENT = 'threads.say.failed';
 const records = new Map<string, OutMessage>();
@@ -73,6 +83,10 @@ const subs = new Set<() => void>();
 const NONE: readonly OutMessage[] = Object.freeze([]);
 let failedOf = new Map<string, readonly OutMessage[]>();
 let unsent: readonly Unsent[] = [];
+/** What is on its way or just landed, drawn in its place until the server's own copy is there. */
+let going: readonly GoingMessage[] = [];
+/** Messages the server has, kept for the eye only (never stored) until their copy is drawn. */
+const landed = new Map<string, OutMessage>();
 let seq = 0;
 
 function store(): Storage | null {
@@ -121,6 +135,8 @@ function changed(): void {
     if (!shown.has(m.id) && !m.closed) says.set(m.box, { id: m.box, where: m.where, place: m.place, text: m.text });
   }
   unsent = [...says.values()];
+  going = [...all.filter((m) => m.state === 'waiting'), ...landed.values()].sort((a, b) => a.at - b.at)
+    .map((m) => ({ id: m.id, place: m.place, text: m.text, at: m.at, landed: landed.has(m.id) }));
   for (const fn of [...subs]) fn();
 }
 
@@ -174,8 +190,34 @@ export function sendStarted(box: string, m: SentMessage): string {
 
 /** The server has it. */
 export function sendLanded(id: string): void {
+  const m = records.get(id);
   erase(id);
+  if (m) {
+    landed.set(id, m);
+    setTimeout(() => { if (landed.delete(id)) changed(); }, LANDED_KEEP_MS);
+  }
   changed();
+}
+
+const placeKey = (p: SendPlace): string => ('ref' in p ? `r:${p.ref}` : `c:${p.channel ?? ''}`);
+export function goingFor(all: readonly GoingMessage[], place: SendPlace): readonly GoingMessage[] {
+  const key = placeKey(place);
+  return all.filter((g) => placeKey(g.place) === key);
+}
+
+/** The ones to draw (pure): a message whose own copy the view's data holds (`kept`: the ids of his
+ *  messages there) is drawn by that copy, never twice. Known by its id, never by its words: the server
+ *  may keep those another way, and he may say the same word twice. */
+export function stillGoing(mine: readonly GoingMessage[], kept: ReadonlySet<string>): readonly GoingMessage[] {
+  return mine.length === 0 ? mine : mine.filter((g) => !kept.has(g.id));
+}
+
+export function readGoing(): readonly GoingMessage[] {
+  return going;
+}
+
+export function useGoing(): readonly GoingMessage[] {
+  return useSyncExternalStore(subscribeOutbox, readGoing, readGoing);
 }
 
 /** It did not go: `why` is an i18n key. */
@@ -184,6 +226,22 @@ export function sendFailed(id: string, why: string): void {
   if (!m) return;
   shown.delete(id);
   put({ ...m, state: 'failed', why, closed: false });
+}
+
+/** The server's own data holds these messages of his (`kept`: their ids), so one marked as not sent
+ *  did go: only its answer was lost. Its record goes, and with it the false line and Try again. One
+ *  still on its way is left to its own answer. */
+export function serverHolds(kept: ReadonlySet<string>): void {
+  const gone = [...records.values()].filter((m) => m.state === 'failed' && kept.has(m.id));
+  if (gone.length === 0) return;
+  for (const m of gone) erase(m.id);
+  changed();
+}
+
+/** Every view that reads his messages from the server says which it holds. Asked again when a send
+ *  ends too (`now`): the copy can be there before the lost answer is known to be lost. */
+export function useServerHolds(kept: ReadonlySet<string>, now: readonly GoingMessage[]): void {
+  useLayoutEffect(() => { serverHolds(kept); }, [kept, now]);
 }
 
 /** Try again: the same message, on its way once more. Null = it is on its way already, or gone. */
@@ -252,24 +310,6 @@ export function subscribeOutbox(fn: () => void): () => void {
 export function useFailed(box: string): readonly OutMessage[] {
   const read = useCallback(() => readFailed(box), [box]);
   return useSyncExternalStore(subscribeOutbox, read, read);
-}
-
-const under = (m: OutMessage, ref: string): boolean => 'ref' in m.place && m.place.ref === ref;
-
-/** Is a message of his under this post on its way, from whichever box? */
-export function readSending(ref: string | null): boolean {
-  return ref !== null && [...records.values()].some((m) => m.state === 'waiting' && under(m, ref));
-}
-
-export function useSending(ref: string | null): boolean {
-  const read = useCallback(() => readSending(ref), [ref]);
-  return useSyncExternalStore(subscribeOutbox, read, read);
-}
-
-/** This very answer under this post, when it is kept as not sent. "Not sent" only means nobody heard
- *  that it was taken, so the same answer goes again as THIS record, under its own id. */
-export function keptAnswer(ref: string, text: string): string | null {
-  return [...records.values()].find((m) => m.state === 'failed' && m.intent === 'job' && m.text === text && under(m, ref))?.id ?? null;
 }
 
 export function useUnsent(): readonly Unsent[] {

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type RefObject, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../../context/I18nContext';
+import { unitWithPart } from '../../../lib/labValueFormat';
 import { phoneAllows } from '../../../lib/phoneSurface';
 import { useQueryClient } from '@tanstack/react-query';
 import { refreshScorecard, useScorecard, useScorecardWrite, type ScorecardWrite } from '../../../hooks/useScorecard';
@@ -291,7 +292,7 @@ function GoalBand({ ctx }: { ctx: Ctx }) {
             </span>
           )}
         </span>
-        <span className="mcb-muted">{g.title} · {t('scorecard.target')} {formatValue(g.target ?? 0, g.unit)}</span>
+        <span className="mcb-muted">{unitWithPart(g.title, g.part)} · {t('scorecard.target')} {formatValue(g.target ?? 0, g.unit)}</span>
       </div>
       <GoalLine points={g.points ?? []} runs={ctx.data.runs} target={g.target} lower={lower} />
       <div className="sc-goal-src">
@@ -392,7 +393,7 @@ export function GoalForm({ ctx, current, onDone, preselect, lede }: {
           <label className="sc-field">
             <span className="sc-label">{t('scorecard.labCard')}</span>
             <select value={insight} onChange={(e) => setInsight(e.target.value)} data-testid="sc-goal-insight">
-              {cands.map((c) => <option key={c.slug} value={c.slug}>{c.title} ({formatValue(c.latest, c.unit)})</option>)}
+              {cands.map((c) => <option key={c.slug} value={c.slug}>{c.title} ({unitWithPart(formatValue(c.latest, c.unit), c.part)})</option>)}
             </select>
           </label>
           <label className="sc-field">
@@ -1329,7 +1330,7 @@ function GoalCard({ ctx }: { ctx: Ctx }) {
   const lower = lowerIsBetter(g);
   const change = goalChange(g);
   const prog = goalProgress(g)!;
-  const title = g.title ?? g.insight;
+  const title = unitWithPart(g.title ?? g.insight, g.part);
   const cut = title.indexOf(' · ');
   const pts = (g.points ?? []).filter((p) => Number.isFinite(p.v)).sort((a, b) => (a.t < b.t ? -1 : 1));
   const lastAt = pts.length > 0 ? pts[pts.length - 1].t : null;

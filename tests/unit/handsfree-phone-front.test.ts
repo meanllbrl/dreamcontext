@@ -86,6 +86,21 @@ describe('phone app in front: in-app, not iOS', () => {
     expect(pushedTo()).toEqual(['https://web.push.apple.com/ipad']);
   });
 
+  it('knows which thread the phone in front shows, until it leaves the thread or the app', () => {
+    const ref = 'proj:scout:2026-12-06T10:00:00.000Z';
+    front.beat(PHONE, null, ref);
+    expect(front.readerOf(ref)).toBe(PHONE);
+    expect(front.readerOf('proj:scout:2026-12-07T10:00:00.000Z')).toBeNull();
+    front.beat(PHONE);
+    expect(front.readerOf(ref)).toBeNull();
+    front.beat(PHONE, null, ref);
+    front.away(PHONE);
+    expect(front.readerOf(ref)).toBeNull();
+    front.beat(PHONE, null, ref);
+    now += PHONE_FRONT_TTL_MS + 1;
+    expect(front.readerOf(ref)).toBeNull();
+  });
+
   it('a device in the background (never beat) gets the iOS notification as before', async () => {
     finishedTurn();
     await settle();

@@ -43,6 +43,9 @@ is ONE master, on one board. Everything that varies is a setting of that master,
   (`nav-arti`, not `nav-arti-390` and `nav-arti-1440`).
 - **Audience, page, state** (bireysel/kurum, Finans/Öğrenciler, open/narrow): a variant or a prop
   (`page-header --variant finans`, `--prop title=Finans`), not a master per page.
+- **A change to a screen he has seen** is written on that screen's own master, never as a second
+  variant: the version before it is kept, and his card then shows Before and After. Show it by name
+  (`super open studio <flow>/<screen> …`, in a chat `present <flow>/<screen> …`), never the whole board.
 - **Try-out rounds and options**: the round the owner picks updates the master in place. Options
   not picked and older rounds go to an archive board, never into the library. Make one with
   `whiteboard create "<name> · archive" --design`, then `design archive <archive> --of <board>`: the

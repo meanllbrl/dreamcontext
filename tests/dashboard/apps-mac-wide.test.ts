@@ -36,7 +36,7 @@ vi.mock('../../dashboard/src/components/apps/Sheet.js', async (orig) => {
     Sheet: ({ children, foot }: { children: unknown; foot?: unknown }) => React.createElement('div', { 'data-sheet': '' }, children as never, foot as never),
   };
 });
-vi.mock('../../dashboard/src/lib/phoneSurface.js', () => ({ phoneAllows: () => true, isMacPhoneSurface: () => false, isPhoneSurface: () => false }));
+vi.mock('../../dashboard/src/lib/phoneSurface.js', () => ({ phoneAllows: () => true, serverAnswered: () => true, isMacPhoneSurface: () => false, isPhoneSurface: () => false }));
 
 const { VaultProvider, AppApiScope, useApi, useVault } = await import('../../dashboard/src/context/VaultContext.js');
 const { AppTile, AppPage } = await import('../../dashboard/src/components/apps/AppCard.js');

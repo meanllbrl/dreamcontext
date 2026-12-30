@@ -63,6 +63,7 @@
 .dsn-btn kbd { font: inherit; font-size: var(--font-size-2xs); color: var(--color-text-tertiary); }
 .dsn-btn-n { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--color-bg-tertiary); font-size: var(--font-size-2xs); text-align: center; }
 .dsn-icon-btn { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-secondary); color: var(--color-text-secondary); cursor: pointer; }
+.dsn-stage[data-phone] .dsn-review-sizes .dsn-icon-btn { width: 44px; height: 44px; }
 .dsn-icon-btn:hover { background: var(--color-bg-tertiary); color: var(--color-text); }
 .dsn-theme[aria-pressed='true'] { color: var(--color-accent-ink); }
 
@@ -305,3 +306,56 @@
 .dsn-token-note[data-focus] td { box-shadow: inset 3px 0 0 var(--color-accent-strong); }
 .dsn-more { align-self: center; justify-self: start; height: 32px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-md); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font: inherit; cursor: pointer; }
 .dsn-more:hover { color: var(--color-text); }
+
+/* ── a design card: the screens an agent shows (DesignCard.tsx) ── */
+.dsn-shown { display: flex; flex-direction: column; flex: 1 1 auto; width: 100%; height: 100%; min-width: 0; min-height: 0; background: var(--color-bg); color: var(--color-text); font-size: var(--font-size-sm); }
+.dsn-shown-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); }
+.dsn-shown-bar .dsn-bar-end { display: inline-flex; gap: var(--space-2); margin-left: auto; }
+.dsn-shown-body { flex: 1; min-height: 0; display: flex; }
+.dsn-shown-system { display: block; overflow: auto; padding: var(--space-4); }
+
+.dsn-review-head { display: flex; align-items: center; gap: var(--space-2); min-height: 24px; }
+.dsn-review-head:has(.dsn-mark) .dsn-review-name { width: auto; min-width: 0; }
+.dsn-mark {
+  flex: none; display: inline-flex; align-items: center; height: 24px; padding: 0 var(--space-3); border-radius: 12px;
+  background: var(--color-accent-soft); color: var(--color-accent-ink); font-size: var(--font-size-xs); font-weight: var(--font-weight-medium); white-space: nowrap;
+}
+.dsn-mark[data-mark='new'] { background: var(--color-accent-strong); color: var(--color-accent-text); }
+.dsn-stage[data-only] .dsn-review-screen { transition: opacity 200ms var(--ease-out); }
+.dsn-stage[data-only] .dsn-review-screen:not([data-selected]) { opacity: .55; }
+.dsn-beside { display: flex; gap: var(--space-6); }
+.dsn-beside figure { margin: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.dsn-beside figcaption { height: 24px; line-height: 24px; text-align: center; color: var(--color-text-secondary); }
+.dsn-beside figure[data-after] figcaption { color: var(--color-text); font-weight: var(--font-weight-medium); }
+.dsn-review-screen[data-selected] .dsn-device[data-earlier] { outline: none; }
+.dsn-before-after { align-self: center; }
+.dsn-earlier { position: absolute; inset: 0; background: var(--color-bg); }
+.dsn-changed-part {
+  position: absolute; box-sizing: border-box; pointer-events: none; border: 2px solid var(--color-accent); border-radius: 12px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 28%, transparent);
+}
+
+.dsn-phone-comment { position: relative; }
+.dsn-phone-comment svg { width: 20px; height: 20px; }
+.dsn-phone-comment[aria-pressed='true'] { color: var(--color-accent-ink); }
+
+.dsn-dots { flex: none; display: flex; justify-content: center; }
+.dsn-dots button { display: grid; place-items: center; width: 16px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; }
+.dsn-dots button::before { content: ''; width: 6px; height: 6px; border-radius: 3px; background: var(--color-text-tertiary); opacity: .5; }
+.dsn-dots button[aria-current]::before { background: var(--color-text); opacity: 1; }
+/* One screen a page, edge to edge: it stands in the middle, its neighbours wait outside. */
+.dsn-stage[data-phone] .dsn-stage-main { padding-inline: 0; }
+.dsn-stage[data-phone] .dsn-review { align-items: flex-start; scroll-snap-type: x mandatory; gap: var(--space-4); padding-inline: 0; }
+.dsn-stage[data-phone] .dsn-review-screen { width: 100%; align-items: center; }
+.dsn-stage[data-phone] .dsn-before-after .dsn-seg-btn { height: 40px; padding: 0 var(--space-6); }
+.dsn-stage[data-phone] .dsn-review-screen[data-selected] .dsn-device { outline: none; }
+
+/* an inline ![board] of a design: its screens' covers in a row */
+.dsn-row { display: flex; align-items: flex-end; gap: var(--space-4); width: 100%; padding: var(--space-4); border: 0; background: none; color: var(--color-text); font: inherit; text-align: left; cursor: pointer; overflow: hidden; }
+.dsn-row-one { flex: 0 1 148px; min-width: 88px; display: flex; flex-direction: column; gap: var(--space-2); }
+.dsn-row-pic { display: block; height: 220px; overflow: hidden; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-tertiary); }
+.dsn-row-pic img { display: block; width: 100%; }
+.dsn-row-name { display: flex; align-items: center; gap: var(--space-2); min-height: 24px; }
+.dsn-row-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-xs); }
+.dsn-row-more { align-self: center; color: var(--color-text-secondary); }
+@media (prefers-reduced-motion: reduce) { .dsn-stage[data-only] .dsn-review-screen { transition: none; } }

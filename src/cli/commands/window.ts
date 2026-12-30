@@ -1,5 +1,5 @@
 import { Command } from 'commander';
-import { request } from 'node:http';
+import { callFromChat, type CallResult } from '../lib/window-call.js';
 
 /**
  * `dreamcontext window …` — an agent drives the dreamcontext chat surface it is drawn in:
@@ -11,16 +11,15 @@ import { request } from 'node:http';
  * project chat's spawn (`DREAMCONTEXT_WINDOW_URL`, `DREAMCONTEXT_WINDOW_TOKEN`). The token
  * names THAT chat's socket, so the verb lands in the window showing the chat that ran it.
  * In the new shell a project holds several named chat windows: every verb is scoped to the
- * CALLER's one (its tabs, its panes), even while another is on screen, and never reaches the
- * tabs of another window. From a terminal or a `claude -p` it refuses: there is no window.
+ * CALLER's one (its tabs, its panes) plus the windows of chats that came out of it (one chat per
+ * window: a chat it opens gets its own), even while another is on screen, and never reaches the
+ * tabs of any other window. From a terminal or a `claude -p` it refuses: there is no window.
  *
  * `--tab` takes a tab id from `window state` (a chat's conversation id); omitted, the verb
  * acts on the calling chat itself.
  */
 
 export const NOT_A_CHAT = 'window control works only from an agent running in a dreamcontext chat tab';
-
-interface CallResult { status: number; body: Record<string, unknown> }
 
 export function windowEnv(env: NodeJS.ProcessEnv = process.env): { url: string; token: string } | null {
   const url = env.DREAMCONTEXT_WINDOW_URL;
@@ -49,30 +48,7 @@ export function notAChat(message: string, env: NodeJS.ProcessEnv = process.env):
 export function callWindow(verb: string, body: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): Promise<CallResult> {
   const e = windowEnv(env);
   if (!e) return Promise.resolve({ status: 401, body: notAChat(NOT_A_CHAT, env) });
-  const url = new URL(`/api/window/${verb}`, e.url);
-  const payload = JSON.stringify(body);
-  return new Promise((resolve) => {
-    const req = request(url, {
-      method: 'POST',
-      headers: {
-        'x-dreamcontext-window-token': e.token,
-        'content-type': 'application/json',
-        'content-length': Buffer.byteLength(payload),
-      },
-    }, (res) => {
-      let data = '';
-      res.setEncoding('utf-8');
-      res.on('data', (c: string) => { data += c; });
-      res.on('end', () => {
-        let parsed: Record<string, unknown> = {};
-        try { parsed = JSON.parse(data) as Record<string, unknown>; } catch { parsed = { message: data }; }
-        resolve({ status: res.statusCode ?? 0, body: parsed });
-      });
-    });
-    req.on('error', (err) => resolve({ status: 0, body: { error: 'unreachable', message: `the app is not reachable: ${err.message}` } }));
-    req.write(payload);
-    req.end();
-  });
+  return callFromChat(e, `/api/window/${verb}`, body, (err) => ({ error: 'unreachable', message: `the app is not reachable: ${err.message}` }), env);
 }
 
 /** JSON is the contract. A refusal exits 1 with the reason on stderr. */
@@ -97,7 +73,7 @@ export function registerWindowCommand(program: Command): void {
     .action(() => run('state', {}));
 
   w.command('new')
-    .description('Open a new chat as a tab of the focused pane, or beside it with --split')
+    .description('Open a new chat: its own row in the left drawer, or beside this one with --split')
     .option('--prompt <text>', 'First message to send')
     .option('--mode <mode>', 'basic | plan | develop', 'basic')
     .option('--model <id>', 'Model id or alias, e.g. opus (the list: dreamcontext models)')
@@ -108,12 +84,12 @@ export function registerWindowCommand(program: Command): void {
       run('new', { prompt: o.prompt ?? '', mode: o.mode, model: o.model, effort: o.effort, split: !!o.split, terminal: !!o.terminal }));
 
   w.command('split')
-    .description('Move a tab into its own pane beside its current one (default: this chat)')
+    .description('Show a tab beside the current one, side by side (default: this chat)')
     .option('--tab <id>', 'The tab to move')
     .action((o: { tab?: string }) => run('split', { tab: o.tab }));
 
   w.command('join')
-    .description('Move a tab into another tab\'s pane, undoing a split (default: this chat)')
+    .description('Undo a split (default: this chat): in the desktop shell the chat gets its own window back, elsewhere it moves into the other tab\'s pane')
     .requiredOption('--into <id>', 'A tab in the pane to join')
     .option('--tab <id>', 'The tab to move')
     .action((o: { tab?: string; into: string }) => run('join', { tab: o.tab, into: o.into }));

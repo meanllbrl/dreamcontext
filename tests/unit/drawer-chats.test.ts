@@ -36,10 +36,10 @@ const live = (vault: string | null, id: string, state: LiveChatWire['state'] = '
 });
 const chatRows = (cs: DrawerChild[]) => cs.filter((c): c is Extract<DrawerChild, { kind: 'chat' }> => c.kind === 'chat');
 
-describe('the Mac drawer: flat window rows, never a chat row (1 Kasım: back to 0.36.10)', () => {
+describe('the Mac drawer: flat rows, one per chat (26 Aralık: the rows are the tabs)', () => {
   const far = (o: Partial<FanoutFacts>): FanoutFacts => ({ tabs: 1, superOn: false, team: [], windows: [{ id: 'main', name: 'Chat', tabs: 1 }], ...o });
 
-  it('a mounted project with published tabs: its window rows only, however many windows', () => {
+  it('a mounted project with published tabs: one row per chat, in window order', () => {
     const rows = buildDrawerRows({
       projects: [project('acme', { mounted: true })],
       activeVault: 'acme', expanded: ['acme'], fanout: {},
@@ -52,17 +52,18 @@ describe('the Mac drawer: flat window rows, never a chat row (1 Kasım: back to 
     });
     const kids = rows[0].children;
     expect(chatRows(kids)).toEqual([]);
-    // The empty window draws no row; the two with tabs do, flat.
-    expect(kids.map((c) => (c.kind === 'window' ? `win:${c.id}` : c.kind))).toEqual(['super', 'win:main', 'win:w2']);
+    // The empty window draws no row; the two with chats draw one per chat, flat.
+    expect(kids.map((c) => (c.kind === 'window' ? `win:${c.id}` : c.kind))).toEqual(['super', 'win:main', 'win:w2', 'win:w2']);
+    expect(kids.flatMap((c) => (c.kind === 'window' ? [c.name] : []))).toEqual(['T a', 'T b', 'T c']);
   });
 
-  it('one window holding chats keeps its window row (it is not replaced by its chats)', () => {
+  it('one window holding two chats side by side draws both', () => {
     const rows = buildDrawerRows({
       projects: [project('acme', { mounted: true })],
       activeVault: 'acme', expanded: ['acme'], fanout: {},
       facts: { acme: facts({ windows: [win('main', 'Chat', 3)], activeWindowId: 'main', chats: [tab('a', 'ready'), tab('b', 'working')] }) },
     });
-    expect(rows[0].children.map((c) => c.kind)).toEqual(['super', 'window']);
+    expect(rows[0].children.map((c) => c.kind)).toEqual(['super', 'window', 'window']);
   });
 
   it('no chats at all: the New Chat row, as before', () => {
@@ -74,7 +75,7 @@ describe('the Mac drawer: flat window rows, never a chat row (1 Kasım: back to 
     expect(rows[0].children.map((c) => c.kind)).toEqual(['super', 'new-chat']);
   });
 
-  it('folded: the sum counts the window rows, not the tabs by name', () => {
+  it('folded: the sum counts the chats its rows would show', () => {
     const rows = buildDrawerRows({
       projects: [project('acme', { mounted: true })],
       activeVault: 'acme', expanded: [], fanout: {},
@@ -85,7 +86,7 @@ describe('the Mac drawer: flat window rows, never a chat row (1 Kasım: back to 
         }),
       },
     });
-    expect(rows[0].sum).toMatchObject({ working: 1, idle: 1, asking: 0 });
+    expect(rows[0].sum).toMatchObject({ working: 1, idle: 1, asking: 1 });
   });
 
   it('an unmounted project: its window row, never the Mac\'s running chats', () => {
@@ -181,12 +182,29 @@ describe('the intents', () => {
     const src = read('dashboard/src/components/sleepy/AgentSurface.tsx');
     const body = src.slice(src.indexOf('const closeChatRow = useCallback'), src.indexOf('const openChatTab = useCallback'));
     // The state the row shows decides: sub-agents at work and a starting chat ask too.
-    expect(body).toMatch(/deriveSessionStatus\(\{[^}]*agentsWorking: agentsWorkingOf\(live\)/);
-    expect(body).toMatch(/shown === 'working' \|\| shown === 'asking' \|\| shown === 'starting'/);
+    const atWork = src.slice(src.indexOf('const stillAtWork = useCallback'), src.indexOf('const closeChatWindow = useCallback('));
+    expect(atWork).toMatch(/deriveSessionStatus\(\{[^}]*agentsWorking: agentsWorkingOf\(live\)/);
+    expect(atWork).toMatch(/shown === 'working' \|\| shown === 'asking' \|\| shown === 'starting'/);
+    expect(body).toMatch(/if \(stillAtWork\(meta\)\) \{/);
+    // The whole window's close reads the same state, and one chat's close ends that chat alone.
+    const windowClose = src.slice(src.indexOf('const closeChatWindow = useCallback('), src.indexOf('const endOne = useCallback('));
+    expect(windowClose).toContain('filter(stillAtWork)');
+    const one = src.slice(src.indexOf('const endOne = useCallback('), src.indexOf('const closeChatRow = useCallback'));
+    expect(one).not.toMatch(/for \(const|closeChatWindow\(/);
+    expect(one).toContain('closeSessionById(sid)');
+    // An agent's close leaves no empty window behind either; ⌘W reads the panes that are drawn.
+    expect(src).toContain('close: (sid) => endOne(sid),');
+    // Every close of a chat in a window goes that way: the Assistant's, a tab's and a pane's own.
+    expect(src.match(/onClose=\{endOne\}/g)).toHaveLength(2);
+    expect(src).not.toContain('onClose={closeSessionById}');
+    const assistant = src.slice(src.indexOf('closeChat: (claudeId) => {'), src.indexOf('// ── Bottom strip'));
+    expect(assistant).toContain('endOne(entry.id)');
+    expect(assistant).not.toContain('closeSessionById(');
+    expect(src).toMatch(/shownPanesRef\.current\.find\(\(p\) => p\.id === at\)\?\.active \|\| focusedSessionId/);
     expect(body).toMatch(/await confirmAction\(/);
     expect(body).not.toMatch(/window\.confirm|[^.]confirm\(/);
     expect(body.indexOf('markClosed(')).toBeGreaterThan(-1);
-    expect(body.indexOf('markClosed(')).toBeLessThan(body.indexOf('closeSessionById(id)'));
+    expect(body.indexOf('markClosed(')).toBeLessThan(body.indexOf('endOne(id)'));
     // A close returns before anything expands or moves.
     const run = src.slice(src.indexOf('runDrawerIntentRef.current = (intent) =>'));
     expect(run.indexOf("intent.kind === 'close-chat'")).toBeLessThan(run.indexOf('setExpanded(true)'));

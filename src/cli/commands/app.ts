@@ -189,14 +189,19 @@ export function validateAppBundle(appDir: string): void {
   }
 }
 
-/** Read CFBundleShortVersionString from a .app's Info.plist via plutil. */
-export function readBundleVersion(appDir: string): string | null {
+function readBundleKey(appDir: string, key: string): string | null {
   const plist = join(appDir, 'Contents', 'Info.plist');
+  if (!existsSync(plist)) return null;
   try {
-    return runCapture('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', plist]) || null;
+    return runCapture('plutil', ['-extract', key, 'raw', '-o', '-', plist]) || null;
   } catch {
     return null;
   }
+}
+
+/** Read CFBundleShortVersionString from a .app's Info.plist via plutil. */
+export function readBundleVersion(appDir: string): string | null {
+  return readBundleKey(appDir, 'CFBundleShortVersionString');
 }
 
 // ─── Source materialization ────────────────────────────────────────────────────
@@ -462,6 +467,23 @@ export function isAppRunning(path?: string): boolean {
   }
 }
 
+/** An update found its own version or a newer one on disk, so it wrote nothing. */
+export class NewerOnDiskError extends Error {
+  constructor(readonly onDisk: string, readonly offered: string) {
+    super(`${offered} not installed: ${onDisk} is already on disk`);
+  }
+}
+
+/**
+ * The version of a bundle that still has the executable it names; null when it is missing or
+ * broken. The same rule as the in-app updater's `bundle_version` (desktop/src-tauri/src/updater.rs).
+ */
+function installedBundleVersion(appDir: string): string | null {
+  const exe = readBundleKey(appDir, 'CFBundleExecutable');
+  if (!exe || !statSync(join(appDir, 'Contents', 'MacOS', exe), { throwIfNoEntry: false })?.isFile()) return null;
+  return readBundleVersion(appDir);
+}
+
 /**
  * Install a .app bundle from `source` into `installDir`, atomically.
  *
@@ -482,6 +504,12 @@ export function installAppBundle(
      * bundle that already carries the release signature: that one is never re-signed.
      */
     signIdentity?: string | null;
+    /**
+     * An update, not an install the user asked for by name: look at the disk right before the
+     * swap and throw {@link NewerOnDiskError} when it holds this version or a newer one (another
+     * install can land while this one downloads). A missing or broken app is replaced.
+     */
+    onlyOverOlder?: boolean;
   } = {},
 ): InstallResult {
   if (detectPlatform().os !== 'darwin') {
@@ -536,6 +564,9 @@ export function installAppBundle(
       }
 
       wasRunning = isAppRunning();
+      const offered = opts.onlyOverOlder ? readBundleVersion(staging) : null;
+      const onDisk = offered ? installedBundleVersion(target) : null;
+      if (offered && onDisk && compareVersions(onDisk, offered) >= 0) throw new NewerOnDiskError(onDisk, offered);
       replaced = existsSync(target);
 
       // Atomic-ish swap on the same volume.
@@ -842,10 +873,17 @@ export function maybeTriggerAppUpdate(
 
 // ─── Command actions ────────────────────────────────────────────────────────────
 
-async function doInstall(from: string | undefined, dir: string | undefined): Promise<void> {
+/**
+ * Set to `1` by whoever runs `app install` for the user (install.sh, install.ps1, `setup`): a
+ * newer app already on disk stays. A hand-typed `app install` may still go back. A variable, not
+ * a flag: the scripts also drive older published CLIs, which would refuse an unknown flag.
+ */
+export const KEEP_NEWER_ENV = 'DREAMCONTEXT_APP_KEEP_NEWER';
+
+async function doInstall(from: string | undefined, dir: string | undefined, onlyOverOlder = false): Promise<void> {
   const plat = detectPlatform();
   if (plat.os === 'win32') {
-    await doWindowsInstall(from, { update: false, background: false });
+    await doWindowsInstall(from, { update: onlyOverOlder, background: false });
     return;
   }
   if (plat.os !== 'darwin') {
@@ -881,7 +919,7 @@ async function doInstall(from: string | undefined, dir: string | undefined): Pro
   }
 
   try {
-    const res = installAppBundle(source, { installDir: installDirFor(dir), sourceLabel });
+    const res = installAppBundle(source, { installDir: installDirFor(dir), sourceLabel, onlyOverOlder });
     console.log(chalk.green(`✓ Installed dreamcontext-beta ${res.version ?? ''}`.trim()) + chalk.dim(` → ${res.path}`));
     if (res.signatureValid === false) {
       console.log(
@@ -902,6 +940,9 @@ async function doInstall(from: string | undefined, dir: string | undefined): Pro
     } else {
       console.log(chalk.dim(`Launch it:  open "${res.path}"`));
     }
+  } catch (e) {
+    if (!(e instanceof NewerOnDiskError)) throw e;
+    console.log(`up to date: ${e.message}`);
   } finally {
     if (tempToClean) rmSync(tempToClean, { recursive: true, force: true });
   }
@@ -915,7 +956,7 @@ async function doUpdate(from: string | undefined, dir: string | undefined, backg
   const installed = readAppManifest();
   if (!installed) {
     console.log(chalk.dim('No installed app recorded — running a fresh install.'));
-    await doInstall(from, dir);
+    await doInstall(from, dir, !from);
     return;
   }
   if (from) {
@@ -933,8 +974,8 @@ async function doUpdate(from: string | undefined, dir: string | undefined, backg
   };
   const { channel, release } = await resolveUpdateRelease(current);
   // What Settings › Software update shows: the outcome of this run, whoever started it.
-  const record = (state: AppUpdateCheckState, published: string | null, message?: string) =>
-    writeAppUpdateCheck({ checkedAt: Date.now(), running: current, published, channel, state, ...(message ? { message } : {}) });
+  const record = (state: AppUpdateCheckState, published: string | null, message?: string, running = current) =>
+    writeAppUpdateCheck({ checkedAt: Date.now(), running, published, channel, state, ...(message ? { message } : {}) });
   if (!release) {
     say(`no published ${channel} release could be read; ${current} (${installed.source}) stays`);
     record('error', null, `The ${channel} update feed could not be read. Check your connection and try again.`);
@@ -964,8 +1005,13 @@ async function doUpdate(from: string | undefined, dir: string | undefined, backg
   try {
     let res: ReturnType<typeof installAppBundle>;
     try {
-      res = installAppBundle(dl.archivePath, { installDir: installDirFor(dir), sourceLabel: 'github' });
+      res = installAppBundle(dl.archivePath, { installDir: installDirFor(dir), sourceLabel: 'github', onlyOverOlder: true });
     } catch (e) {
+      if (e instanceof NewerOnDiskError) {
+        say(`up to date: ${e.message}`);
+        record('current', published, undefined, e.onDisk);
+        return;
+      }
       record('error', published, `${published} could not be installed: ${(e as Error).message}`);
       throw e;
     }
@@ -1130,7 +1176,8 @@ async function windowsInstallLocked(
       return 'none';
     }
     version = versionFromTag(release.tag_name);
-    if (mode.update && before?.version && compareVersions(before.version, version) >= 0) {
+    // An uninstall entry whose exe is gone is a broken install: it is installed again.
+    if (mode.update && before?.exePath && before.version && compareVersions(before.version, version) >= 0) {
       clearAppUpdateAvailable(home);
       if (!mode.background) log(chalk.green(`Desktop app is up to date (${before.version}).`));
       return 'current';
@@ -1165,6 +1212,13 @@ async function windowsInstallLocked(
     }
     const privateTemp = join(workDir, 'temp');
     mkdirSync(privateTemp, { recursive: true });
+    // Asked again: another install can land while this one downloads.
+    const now = mode.update && version ? readInstall() : null;
+    if (version && now?.exePath && now.version && compareVersions(now.version, version) >= 0) {
+      clearAppUpdateAvailable(home);
+      if (!mode.background) log(chalk.green(`Desktop app is up to date (${now.version}).`));
+      return 'current';
+    }
     if (!mode.background) log(chalk.cyan('Running the installer (per-user, silent)…'));
     runSetup(setupPath, privateTemp);
   } catch (e) {
@@ -1223,7 +1277,7 @@ export function registerAppCommand(program: Command): void {
     .option('--from <path>', 'Install from a local .app, .tar.gz, or .zip (Windows: a setup .exe) instead of GitHub Releases')
     .option('--dir <dir>', 'Install directory (default: beside the installed app, else ~/Applications)')
     .action(async (opts: { from?: string; dir?: string }) => {
-      await doInstall(opts.from, opts.dir);
+      await doInstall(opts.from, opts.dir, !opts.from && process.env[KEEP_NEWER_ENV] === '1');
     });
 
   app

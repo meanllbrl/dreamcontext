@@ -18,7 +18,7 @@ import { homedir } from 'node:os';
 import { dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { resolveLinkedRepos } from '../linked-repos.js';
 import { sniffImageType } from '../image-sniff.js';
-import { createWhiteboard, listWhiteboards, mutateWhiteboard, readWhiteboard, type WhiteboardSummary } from '../whiteboards/store.js';
+import { assetFrontmatter, createWhiteboard, listWhiteboards, mutateWhiteboard, readWhiteboard, type WhiteboardSummary } from '../whiteboards/store.js';
 import { DESIGN_ROLE_KEY } from '../whiteboards/design.js';
 import { WhiteboardValidationError } from '../whiteboards/errors.js';
 
@@ -317,12 +317,15 @@ export interface AssetRow {
   description: string;
 }
 
-/** Every asset board (C1), with its studio block read. A board that does not parse is a problem row. */
-export function assetBoards(contextRoot: string): AssetRow[] {
-  const rows: WhiteboardSummary[] = listWhiteboards(contextRoot).filter((b) => b.role === 'asset');
+/**
+ * Every asset board (C1), with its studio block read. A board that does not parse is a problem row.
+ * `boards`: a list taken in this same tick, so it is not walked again.
+ */
+export function assetBoards(contextRoot: string, boards: readonly WhiteboardSummary[] = listWhiteboards(contextRoot)): AssetRow[] {
+  const rows = boards.filter((b) => b.role === 'asset');
   return rows.map((b) => {
     let asset: StudioAsset | StudioProblem;
-    try { asset = readStudio(readWhiteboard(contextRoot, b.slug).board.frontmatter, b.slug); }
+    try { asset = readStudio(assetFrontmatter(contextRoot, b.slug) ?? readWhiteboard(contextRoot, b.slug).board.frontmatter, b.slug); }
     catch (e) { asset = { problem: `the asset's board does not read: ${(e as Error).message}`, fix: `open whiteboards/${b.slug}` }; }
     return { slug: b.slug, name: b.name, updatedAt: b.updatedAt, asset, description: b.description };
   });

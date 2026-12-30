@@ -17,7 +17,7 @@ export interface NoticeFace {
 export function noticeFace(contextRoot: string, vault: string, memberSlug: string | null): NoticeFace {
   const photo = memberSlug ? memberPhotoStamp(contextRoot, memberSlug) : undefined;
   const member = memberSlug ? { member: { slug: memberSlug, ...(photo !== undefined ? { photo } : {}) } } : {};
-  if (memberSlug && photo !== undefined) return { icon: `/api/agents/${encodeURIComponent(memberSlug)}/photo?${new URLSearchParams({ vault, v: String(photo) })}`, ...member };
+  if (memberSlug && photo !== undefined) return { icon: `/api/agents/${encodeURIComponent(memberSlug)}/photo?${new URLSearchParams({ vault, v: String(photo), thumb: '256' })}`, ...member };
   const logo = projectLogoStamp(contextRoot);
   return { ...(logo !== undefined ? { icon: `/api/project-logo?vault=${encodeURIComponent(vault)}&ts=${logo}` } : {}), ...member };
 }

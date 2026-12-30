@@ -9,13 +9,14 @@ import {
   AUTO_SYNC_AFTER_MS,
   classifyOutcome,
   FAILED_RETRY_MS,
+  noteSyncOutcome,
   parseOutcome,
   runBrainAutoSync,
   type AutoSyncOutcome,
   type BrainAutoSyncDeps,
 } from '../../src/lib/brain-auto-sync.js';
 import { readBrainLocal, writeBrainLocal } from '../../src/lib/setup-config.js';
-import { listInboxRows } from '../../src/lib/owner-inbox.js';
+import { closeInboxRows, listInboxRows, raiseInboxRow } from '../../src/lib/owner-inbox.js';
 import { brainAutoSyncDisabledReason, startBrainAutoSyncJob } from '../../src/server/brain-auto-sync-job.js';
 import type { Vault } from '../../src/lib/vaults.js';
 
@@ -228,6 +229,39 @@ describe('runBrainAutoSync: a stop only the owner settles', () => {
     expect(runSync).toHaveBeenCalledTimes(2);
   });
 
+  it('a lock stuck for a day is told once, with who holds it (criterion 15)', async () => {
+    writeBrainLocal(root, { lastFullSyncAt: T0 - 25 * H });
+    outcome = { action: 'locked', note: 'A sync runs here (boards) (61 min), pid 4242.' };
+    const stuck = deps({ lockStuck: () => true });
+    await runBrainAutoSync(stuck);
+    expect(rows()).toHaveLength(1);
+    // The holder's age grows; it is still the same stop, told once.
+    outcome = { action: 'locked', note: 'A sync runs here (boards) (125 min), pid 4242.' };
+    clock += FAILED_RETRY_MS;
+    await runBrainAutoSync(stuck);
+    expect(rows()).toHaveLength(1);
+    outcome = { action: 'pushed', note: null };
+    clock += FAILED_RETRY_MS;
+    await runBrainAutoSync(stuck);
+    expect(rows()).toEqual([]);
+  });
+
+  it('the sync after a sleep tells its failure by the same row, only a day behind and with something waiting; held files alone never do', () => {
+    const fail: AutoSyncOutcome = { action: 'error', note: 'git push timed out at push' };
+    const told = (waits: boolean): void => noteSyncOutcome(root, fail, { home, now: clock, waits: () => waits });
+    writeBrainLocal(root, { lastFullSyncAt: T0 - 2 * H });
+    told(true);
+    expect(rows()).toEqual([]);
+    writeBrainLocal(root, { lastFullSyncAt: T0 - 25 * H });
+    told(false); // only a held file is there: it waits for sleep, not for a sync
+    expect(rows()).toEqual([]);
+    told(true);
+    told(true);
+    expect(rows()).toHaveLength(1);
+    noteSyncOutcome(root, { action: 'pushed', note: null }, { home, now: clock });
+    expect(rows()).toEqual([]);
+  });
+
   it('one project throwing never stops the next', async () => {
     const beta = project('beta');
     const r = await runBrainAutoSync(deps({
@@ -289,5 +323,59 @@ describe('where a scrub stop sits (the note the job keeps)', () => {
     expect(scrubStopPlace({ blocks: [], warns: [warn('knowledge/a.md', 'home-path')] })).toBeNull();
     expect(scrubStopPlace({ blocks: [], warns: [warn('knowledge/a.md', 'home-path'), warn('core/b.md', 'generic-secret-assignment')] })).toBe('core/b.md:4 (generic-secret-assignment)');
     expect(scrubStopPlace({ blocks: [{ file: '.env', line: 1, rule: 'github-pat', severity: 'block', excerpt: 'x' }], warns: [] })).toBe('.env:1 (github-pat)');
+  });
+});
+
+describe('held files: only one that holds a secret has a row (owner 2026-12-23)', () => {
+  const F = (path: string, reason = 'both-changed') => ({ path, reason }) as never;
+  const refs = () => rows().map((r) => r.ref).sort();
+
+  it('a file the next sleep joins raises nothing, and the row an earlier build raised for it closes by itself', async () => {
+    expect(parseOutcome('{"action":"pushed","note":null,"held":[{"path":"a.md","reason":"both-changed"}]}')).toEqual({ action: 'pushed', note: null, held: [F('a.md')] });
+    raiseInboxRow(root, { kind: 'brain-sync-paused', ref: 'waiting-files', agent: null, title: '1 file waits for the next sleep', detail: '{"reason":"waiting-files","files":["a.md"],"onOwner":false}', actions: ['dismiss'], dedupeKey: 'brain-sync-paused:waiting-files' }, home, new Date(clock));
+    outcome = { action: 'pushed', note: null, held: [F('b.md'), F('a.md', 'busy')] };
+    await runBrainAutoSync(deps({ heldFiles: () => null }));
+    expect(runSync).toHaveBeenCalledTimes(1);
+    expect(rows()).toEqual([]);
+    await runBrainAutoSync(deps({ heldFiles: () => [F('a.md')] }));
+    expect(rows()).toEqual([]);
+  });
+
+  it('a closed notice comes back when a held file is later kept out for a secret, once, and goes with the secret', async () => {
+    writeBrainLocal(root, { lastFullSyncAt: T0 });
+    let now = [F('_dream_context/a.json')];
+    const check = () => runBrainAutoSync(deps({ heldFiles: () => now }));
+    const dismiss = () => closeInboxRows(root, (r) => r.kind === 'brain-sync-paused', home);
+    await check();
+    dismiss();
+    now = [F('_dream_context/a.json', 'kept-out')];
+    await check();
+    expect(refs()).toEqual(['kept-out']);
+    expect(JSON.parse(rows()[0].detail!)).toEqual({ reason: 'kept-out', note: 'a.json' });
+    dismiss();
+    await check();
+    expect(rows()).toEqual([]);
+    // The secret went, and later came back.
+    now = [F('_dream_context/a.json')];
+    await check();
+    now = [F('_dream_context/a.json', 'kept-out')];
+    await check();
+    expect(refs()).toEqual(['kept-out']);
+    now = [];
+    await check();
+    expect(rows()).toEqual([]);
+  });
+
+  it('a stop has its own row beside it, and each closes alone', async () => {
+    writeBrainLocal(root, { lastFullSyncAt: T0 });
+    const held = () => [F('key.json', 'kept-out')];
+    clock += 25 * H;
+    outcome = { action: 'blocked-scrub', note: 'x' };
+    await runBrainAutoSync(deps({ heldFiles: held }));
+    expect(refs()).toEqual(['kept-out', 'scrub']);
+    clock += 25 * H;
+    outcome = { action: 'pushed', note: null };
+    await runBrainAutoSync(deps({ heldFiles: held }));
+    expect(refs()).toEqual(['kept-out']);
   });
 });

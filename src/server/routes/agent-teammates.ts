@@ -6,7 +6,7 @@ import { sanitizeUuid } from './agent-spawn-shared.js';
 import { goalLiveRunFor } from './agent-terminal.js';
 import { liveTranscriptPath } from '../../lib/transcript-locate.js';
 import { isPhoneSocket, phoneTranscriptRefused } from '../phone-origin.js';
-import { isRunSession, phoneReadsAsRun, phoneRunItems } from '../../lib/automations/run-chat.js';
+import { phoneReadsAsRun, phoneRunItems, runChecks } from '../../lib/automations/run-chat.js';
 import type { ChatHistoryItem } from '../../lib/transcript-history.js';
 
 /** AC16: a phone sees a pane's teammates only when the PANE's conversation is a chosen
@@ -172,9 +172,10 @@ export async function handleAgentTeammates(
     if (isPhoneSocket(req)) {
       if (phoneReadsAsRun(contextRoot, [query.claudeId ?? ''])) { sendJson(res, 200, { teammates: [] }); return; }
       const { teammates } = await computeTeammates(contextRoot, query);
+      const runs = runChecks();
       sendJson(res, 200, {
-        teammates: teammates.filter((t) => !isRunSession(contextRoot, [t.session]))
-          .map((t) => (phoneReadsAsRun(contextRoot, [t.session]) ? phoneTeammate(t) : t)),
+        teammates: teammates.filter((t) => !runs.isRunSession(contextRoot, [t.session]))
+          .map((t) => (runs.phoneReadsAsRun(contextRoot, [t.session]) ? phoneTeammate(t) : t)),
       });
       return;
     }

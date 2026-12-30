@@ -345,12 +345,11 @@ describe('semantic-merge: status by rank, unknown preserved and named', () => {
     expect(mergeTaskMd(doc('todo'), doc('completed'), doc('cancelled'), { statuses: set }).merged).toMatch(/status: completed/);
   });
 
-  it('known vs unknown (no override on this machine): the unknown side survives and is named', () => {
+  it('known vs unknown (no override on this machine): the unknown side survives', () => {
     const r1 = mergeTaskMd(doc('todo'), doc('completed'), doc('cancelled'));
     const r2 = mergeTaskMd(doc('todo'), doc('cancelled'), doc('completed'));
     expect(r1.merged).toMatch(/status: cancelled/);
     expect(r2.merged).toMatch(/status: cancelled/);
-    expect(r1.unknownStatuses).toEqual(['cancelled']);
   });
 
   it('both unknown: later updated_at wins from either side', () => {
@@ -360,10 +359,9 @@ describe('semantic-merge: status by rank, unknown preserved and named', () => {
     expect(mergeTaskMd(doc('todo'), b, a).merged).toMatch(/status: blocked/);
   });
 
-  it('resolveConflicts returns notes naming the unknown status', () => {
-    // No git repo here — exercise only the shape of a clean result on no conflicts.
-    const r = resolveConflicts(root, [], { contextRoot: root });
-    expect(r.notes).toEqual([]);
+  it('a header nobody can read is never taken for an empty one, asked twice too', () => {
+    const broken = doc('todo').replace('---\n', '---\n- broken\n');
+    for (let i = 0; i < 2; i++) expect(() => mergeTaskMd(doc('todo'), broken, doc('in_progress'))).toThrow();
   });
 
   it('shipped behaviour unchanged with no set: furthest status wins', () => {

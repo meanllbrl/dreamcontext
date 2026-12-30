@@ -1,3 +1,5 @@
+import { resolveBrainSyncEnabled, resolveMode } from '../../lib/git-sync/brain-repo.js';
+import { syncSnapshotLine } from '../../lib/git-sync/sync-health.js';
 import { Command } from 'commander';
 import { hookTool } from '../../lib/hook-tool.js';
 import { readFileSync, existsSync, statSync } from 'node:fs';
@@ -52,6 +54,8 @@ import { pendingInboxCount } from '../../lib/federation-inbox.js';
 import { listPending } from '../../lib/peer-mail.js';
 import { buildRoadmapModel, type RoadmapObjective } from '../../lib/roadmap-model.js';
 import { listInsights, readCache } from '../../lib/lab/store.js';
+import { headlineText, pickHeadline } from '../../lib/lab/headline.js';
+import type { InsightManifest } from '../../lib/lab/types.js';
 import { insightFreshness, type Freshness } from '../../lib/lab/freshness.js';
 import { listTheses } from '../../lib/theses/store.js';
 import type { ThesisManifest } from '../../lib/theses/types.js';
@@ -1041,16 +1045,17 @@ function isDemoInsight(slug: string, title: string): boolean {
 }
 
 /** One insight's snapshot line: title / latest+unit / staleness (vs ttl) / group. */
-function insightSnapshotLine(root: string, slug: string, title: string, group: string | null, unit: string | null, ttlMinutes: number): { line: string; freshness: InsightFreshness } {
-  const cache = readCache(root, slug);
-  const latest = cache?.latest !== null && cache?.latest !== undefined ? String(cache.latest) : 'no data yet';
-  const unitStr = unit ? ` ${unit}` : '';
+function insightSnapshotLine(root: string, m: InsightManifest): { line: string; freshness: InsightFreshness } {
+  const { title, group } = m;
+  const cache = readCache(root, m.slug);
+  // The one number and, where the parts have no total, whose it is (lab/headline.ts).
+  const value = headlineText(pickHeadline(m, cache), m.unit, 'no data yet');
   // The one freshness rule the member's WHAT YOU WATCH block shares (lab/freshness.ts).
-  const { freshness, ageMin } = insightFreshness(cache, ttlMinutes);
+  const { freshness, ageMin } = insightFreshness(cache, m.refresh.ttl_minutes);
   const staleness = freshness === 'never' ? 'never synced' : freshness === 'stale' ? `stale (${Math.round((ageMin ?? 0) / 60)}h old)` : 'fresh';
   const errBadge = cache?.error ? ' — ⚠ last sync failed' : '';
   const groupStr = group ? ` [${group}]` : '';
-  return { line: `- ${title}${groupStr}: ${latest}${unitStr} · ${staleness}${errBadge}`, freshness };
+  return { line: `- ${title}${groupStr}: ${value} · ${staleness}${errBadge}`, freshness };
 }
 
 /**
@@ -1083,7 +1088,7 @@ function renderLabSection(root: string, v2 = false): { full: string; demotions: 
     const quiet: string[] = [];
     let demos = 0;
     for (const m of insights) {
-      const { line, freshness } = insightSnapshotLine(root, m.slug, m.title, m.group, m.unit, m.refresh.ttl_minutes);
+      const { line, freshness } = insightSnapshotLine(root, m);
       if (freshness === 'fresh' && !isDemoInsight(m.slug, m.title)) fresh.push(line);
       // V2: a template demo measures nothing of this project, so it is counted, never named.
       else if (v2 && isDemoInsight(m.slug, m.title)) demos++;
@@ -1475,6 +1480,10 @@ export function measureSnapshot(
     const newer = requiresNewerLine(root);
     if (newer) parts.push(newer);
   }
+
+  // A sync that stopped says so at the top (nothing on a healthy brain; held files are not a stop).
+  const syncLine = opts.peer === true ? null : brainSyncLine(root);
+  if (syncLine) parts.push(syncLine);
 
   // The H1 gets its own never-evict section. It used to ride along in whichever
   // block flushed first — harmless while that block was always never-evict, but
@@ -2725,6 +2734,16 @@ export function measureSnapshot(
  * — every caller (the hook, the `snapshot` command, the test suites) is
  * untouched, and callers that need the ladder verdict call `measureSnapshot`.
  */
+/** The one line of a sync that stopped, only where cloud sync is on. */
+function brainSyncLine(root: string): string | null {
+  try {
+    const projectRoot = dirname(root);
+    const cfg = readSetupConfig(projectRoot);
+    if (resolveMode(cfg) !== 'full-repo' || !resolveBrainSyncEnabled(projectRoot, cfg).enabled) return null;
+    return syncSnapshotLine(projectRoot);
+  } catch { return null; }
+}
+
 /**
  * The pinned line of a brain whose mark requires a newer dreamcontext than this one (plan
  * hafiza-v2-ayar C8, D9b), or null. With requires 0.50.6 it cannot show in the release that ships
