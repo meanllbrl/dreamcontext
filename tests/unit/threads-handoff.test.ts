@@ -21,7 +21,7 @@ import { emptySuperState } from '../../src/lib/super/types.js';
 import { createAgent } from '../../src/lib/agents/store.js';
 import { buildThreadsFeed } from '../../src/lib/threads/feed.js';
 import {
-  GLOBAL_HOME_REFUSAL, LONG_REPORT, _resetHandoffEvents, authorOfSuper, cleanIntent, globalVaultFor, inGlobalHome, listThreadTargets, planTarget, sayToThread, threadPostVerb, threadReplyVerb,
+  GLOBAL_HOME_REFUSAL, _resetHandoffEvents, authorOfSuper, cleanIntent, globalVaultFor, inGlobalHome, listThreadTargets, planTarget, sayToThread, threadPostVerb, threadReplyVerb,
 } from '../../src/lib/threads/handoff.js';
 
 const HOME = homedir();
@@ -68,12 +68,11 @@ describe('authors and the Global team home', () => {
     expect(reply).toMatchObject({ ok: false, status: 403, message: GLOBAL_HOME_REFUSAL });
   });
 
-  it('a post needs a title, and a body over 2000 characters is refused with the long-report line', async () => {
+  it('a post needs a title and a known kind', async () => {
     const root = vault('orchard', true);
     register('orchard');
     const c = { who: { vault: 'orchard', contextRoot: root }, superId: 'main' as const, state: emptySuperState() };
     expect(await threadPostVerb(c, {})).toMatchObject({ ok: false, status: 400 });
-    expect(await threadPostVerb(c, { title: 'Report', body: 'x'.repeat(2001) })).toMatchObject({ ok: false, status: 400, message: LONG_REPORT });
     expect(await threadPostVerb(c, { title: 'Report', kind: 'gossip' })).toMatchObject({ ok: false, status: 400 });
     // An older agent's retired kind is published as an ordinary post, never refused.
     expect(await threadPostVerb(c, { title: 'Raise the price?', kind: 'needs-yes' })).toMatchObject({ ok: true });

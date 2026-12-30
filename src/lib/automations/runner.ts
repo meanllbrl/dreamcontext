@@ -17,6 +17,7 @@ import { homedir } from 'node:os';
 import { safeWriteTarget } from '../vault-read.js';
 import { wrapUntrusted } from '../assistant/autonomy.js';
 import { activeChannels } from '../threads/channels.js';
+import { shortWords } from '../threads/post-blocks.js';
 import { runToldInThreads } from '../threads/feed.js';
 import { vaultAtPath } from '../vaults.js';
 import { GLOBAL_REGISTRY_KEY, safeMemberWrite, underGlobalAgents } from '../agents/scope.js';
@@ -330,6 +331,7 @@ export function buildPreamble(
     'a number that moved, something that needs a decision — with ' +
     `\`dreamcontext automations post ${m.slug} "<the point, in markdown>" [--file <brain-relative path>]\`. ` +
     'A post is short and follows the same skimmable shape; a newline inside the quotes starts a new line. ' +
+    'It is kept and shown whole, a drawing included: never split or trim an answer to fit. ' +
     'Your slug and run are already in your environment; no ids needed. Do NOT post progress ' +
     'narration, "starting now", or your whole document (it is saved for them already). ' +
     'Zero posts is the right number for an unremarkable run.' +
@@ -707,7 +709,7 @@ function lastAgentPost(
   try {
     const posts = readThreadRun(contextRoot, slug, runId).filter((e) => e.kind === 'agent');
     // Flattened: the post is markdown for the channel, the banner is one plain line.
-    return plainPostText(posts[posts.length - 1]?.text ?? '') || null;
+    return shortWords(plainPostText(posts[posts.length - 1]?.text ?? ''), NOTIFY_BODY_MAX_CHARS) || null;
   } catch (err) {
     logFn(`automation "${slug}": could not read the thread for the banner — ${(err as Error).message}`);
     return null;

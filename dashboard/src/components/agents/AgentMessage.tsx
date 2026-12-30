@@ -9,6 +9,7 @@ import { MediaEmbed } from '../sleepy/chat/MediaEmbed';
 import { MarkdownPreview } from '../core/MarkdownPreview';
 import { parseChatActions } from '../sleepy/chat/chatActions';
 import { fitRunReport } from '../sleepy/chat/runReport';
+import { postInWords, withoutCutTail } from '../../../../src/lib/threads/post-blocks.js';
 import { ChatBlockSegment, ChatViewNotices } from '../sleepy/chat/ChatViews';
 import { graphContentUrl } from '../../api/client';
 import { useVault } from '../../context/VaultContext';
@@ -387,14 +388,19 @@ function cost(usd: number | null): string | null {
  * goes — here, a reply in the run's thread, which resumes the agent exactly as typing would.
  * Only an AGENT's words get blocks: a human's reply is shown as what they typed.
  */
-export function AgentProse({ text, className = '', blocks = false, reading = false, report }: {
+export function AgentProse({ text: saved, cut = false, className = '', blocks = false, reading = false, report }: {
   text: string;
+  /** An older version cut it when it was saved (`ThreadEntry.cut`): it ends at a whole word and says so. */
+  cut?: boolean;
   /** The chat's own reading style (`answer-prose`, cards.css) instead of the channel's smaller one. */
   reading?: boolean;
   className?: string;
   blocks?: boolean;
   report?: (text: string) => void;
 }) {
+  const { t } = useI18n();
+  // What is left of a broken drawing is told in words, as Threads tells it.
+  const text = useMemo(() => (cut ? postInWords(withoutCutTail(saved)) : saved), [cut, saved]);
   const parsed = useMemo(() => (blocks ? parseChatActions(text) : null), [blocks, text]);
   const prose = reading ? 'answer-prose answer-reading' : 'agent-msg-md';
   if (!parsed) {
@@ -423,14 +429,15 @@ export function AgentProse({ text, className = '', blocks = false, reading = fal
           ? <MarkdownPreview key={i} content={seg.text} />
           : <ChatBlockSegment key={i} segment={seg} report={report} />
       ))}
+      {cut && <p className="agent-msg-cut">{t('threads.msg.cut')}</p>}
       <ChatViewNotices notices={[...parsed.notices, ...hostNotices]} />
     </div>
   );
 }
 
-/** The server's cap on one thread reply — mirrors `THREAD_TEXT_MAX_CHARS` (src/lib/automations/
+/** The server's cap on one reply of his — mirrors `OWNER_TEXT_MAX_CHARS` (src/lib/automations/
  *  types.ts); the dashboard cannot import across the bundle boundary. */
-export const THREAD_REPLY_MAX_CHARS = 2000;
+export const THREAD_REPLY_MAX_CHARS = 65536;
 
 /**
  * The hand-back for a card in a feed row: a reply in that run's thread, the same request the
@@ -731,7 +738,7 @@ export function AgentMessage({
         {message.text ? (
           message.textFrom === 'error' || message.textFrom === 'skipped'
             ? <p className="agent-msg-text agent-msg-text--error">{message.text}</p>
-            : <AgentProse text={message.text} blocks report={report} />
+            : <AgentProse text={message.text} cut={message.cut} blocks report={report} />
         ) : message.status === 'running' ? (
           // A run in flight has nothing to say YET. Saying so is the honest
           // state; an empty row reads as a message that failed to load.

@@ -572,7 +572,7 @@ function Item({
               {item.question && <span className="aiteam-msg-needs">{t('aiteam.msg.needs')}</span>}
               {item.failed && <span className="aiteam-msg-failed">{t('aiteam.msg.failed')}</span>}
             </div>
-            {item.text && <AgentProse text={item.text} blocks reading />}
+            {item.text && <AgentProse text={item.text} blocks reading cut={item.cut} />}
             {item.summary && item.summary.length > 0 && <AgentSummaryBlock rows={item.summary} />}
             {item.report?.text && <FoldedReport text={item.report.text} onOpenFile={onOpenFile} />}
             {item.files.length > 0 && (

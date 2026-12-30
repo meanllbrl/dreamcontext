@@ -35,6 +35,7 @@ import { voiceCaptionHtml } from '../telegram/system-lines.js';
 import { readRoomFiles } from '../telegram/room-files.js';
 import { appendThreadEntry } from './threads.js';
 import { ROUTINE_POST_RE, type ThreadVia } from './types.js';
+import { postInBareWords, shortMarkdown } from '../threads/post-blocks.js';
 import type { UploadFile } from '../telegram/transport.js';
 import type { BotBinding } from '../telegram/contract.js';
 
@@ -59,6 +60,10 @@ export interface RoutinePostInput {
 }
 
 const TELL_FILE = 'post-stale.json';
+
+/** The longest result a group or a channel gets. */
+const OUTWARD_MAX = 3500;
+const SHORTENED = both({ tr: '(Kısaltıldı, tamamı dreamcontext\'te.)', en: '(Shortened, the whole text is in dreamcontext.)' });
 
 /** Told to the owner once when a place he picked takes the result no more. */
 const STALE_LINES = both({
@@ -188,7 +193,10 @@ export function buildRoutinePosts(input: RoutinePostInput): (() => Promise<Routi
     // its raw fence: a voice note in a group, an audio file in Slack; when it cannot be made or does
     // not land, its words go as text and the report names it.
     const split = voiceAnswer(summary);
-    const clean = redactSecrets(split.text).slice(0, 3500);
+    // Telegram takes 4096 characters: a longer result goes as a short form that says so. Its chat blocks
+    // are told in words, here as everywhere outside the app.
+    const whole = redactSecrets(postInBareWords(split.text));
+    const clean = whole.length > OUTWARD_MAX ? `${shortMarkdown(whole, OUTWARD_MAX)}\n\n${SHORTENED[lang]}` : whole;
     const spoken = split.voice?.text.trim() ? { title: redactSecrets(split.voice.title ?? '').trim(), text: redactSecrets(split.voice.text).trim() } : null;
     const spokenText = spoken ? (spoken.title ? `${spoken.title}\n${spoken.text}` : spoken.text) : '';
     let ogg: Promise<{ ok: true; ogg: Buffer; seconds: number } | { ok: false; reason: string; why?: FailCause[] }> | null = null;

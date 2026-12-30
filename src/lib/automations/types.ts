@@ -715,9 +715,6 @@ export function postKindOf(raw: unknown): ThreadPostKind | undefined | null {
 export type ThreadPostPriority = 'normal' | 'priority';
 /** Threads (C1): a post's title, plain text. */
 export const THREAD_POST_TITLE_MAX_CHARS = 140;
-/** Threads (C1): a post body over this is refused, never cut. */
-export const THREAD_POST_BODY_MAX_CHARS = 2000;
-export const THREAD_POST_LONG_REPORT = 'Long report: attach it with --file';
 
 /** Threads (C1): one hand-off the owner made in a `user` entry under a post. */
 export interface ThreadHandoff {
@@ -759,6 +756,12 @@ export interface ThreadEntry {
    *  disagree, and `id` is what survives that. */
   at: string;
   text: string;
+  /** Its text is exactly {@link THREAD_TEXT_OLD_MAX} long and whole: written so {@link cut} is never
+   *  guessed of it. An older version ignores the field. */
+  whole?: true;
+  /** Set by the READER, never stored: an older version cut this text when it saved it, and the rest is
+   *  gone (`wasCut` in threads.ts). `text` stays as stored, since its hash covers it. */
+  cut?: true;
   /** Brain-relative paths only, validated at write. An absolute or escaping
    *  path is rejected before it is stored, never after it is read. */
   files?: string[];
@@ -818,16 +821,21 @@ export interface ThreadRunSummary {
   lastEntry: ThreadEntry | null;
 }
 
-/** Per entry. A post is a summary, not a document: the document rides as a
- *  `files[]` path. */
-export const THREAD_TEXT_MAX_CHARS = 2000;
+/** Per entry, in a run's thread and in a post: a storage ceiling against abuse, far above any real
+ *  message (a long answer with a drawing is about 7,000 characters). What is said is kept WHOLE: a text
+ *  over this is REFUSED ({@link threadTextTooLong}), never cut. A place with little room (a banner, a
+ *  prompt, Telegram) makes its own short form from the whole text (`threads/post-blocks.ts`). */
+export const THREAD_TEXT_MAX_CHARS = 256 * 1024;
+/** Where an agent's text was cut, without a word, before 0.50.45. Only to tell such a record apart. */
+export const THREAD_TEXT_OLD_MAX = 2000;
+/** Why a text is refused: its size, the ceiling, that nothing was saved, and the way out. */
+export const threadTextTooLong = (chars: number, max: number = THREAD_TEXT_MAX_CHARS): string =>
+  `This text is ${chars} characters; one message holds at most ${max}. Nothing was saved. Shorten it, or attach the long part with --file.`;
 /** His own words are never a summary: a 20 minute voice note is about 20,000 characters, and it goes
  *  whole (owner 2026-12-26: a 2:30 note was refused at the agents' cap). The owner ledger's cap. */
 export const OWNER_TEXT_MAX_CHARS = 64 * 1024;
-/** Hard ceiling on one serialized entry block, after text truncation. */
-export const THREAD_ENTRY_MAX_BYTES = 8 * 1024;
-/** The same ceiling for an entry of his ({@link OWNER_TEXT_MAX_CHARS}, escaped). */
-export const OWNER_ENTRY_MAX_BYTES = 512 * 1024;
+/** Hard ceiling on one serialized entry block: the longest text with every character escaped, and its fields. */
+export const THREAD_ENTRY_MAX_BYTES = 2 * 1024 * 1024;
 /** Per day file. A further append that day is REFUSED with an error, never
  *  dropped silently — a post the agent believes it made is worse than one it
  *  knows it could not. */

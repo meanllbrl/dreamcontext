@@ -376,6 +376,8 @@ export type ConversationItem =
     key: string;
     message: FeedMessage;
     text: string;
+    /** An older version cut the text when it saved it: the rest is gone. */
+    cut?: true;
     at: string;
     summary: ThreadSummaryRow[] | null;
     files: string[];
@@ -447,6 +449,7 @@ export function buildConversation(
         key: `${m.key}:post`,
         message: m,
         text: m.textFrom === 'result' && report ? '' : rootText,
+        ...(m.cut ? { cut: true as const } : {}),
         at: m.at,
         summary: m.summary,
         files: m.files.map((f) => f.path),
@@ -484,6 +487,7 @@ export function buildConversation(
             key: `${m.key}:${e.id}`,
             message: m,
             text: e.text,
+            ...(e.cut ? { cut: true as const } : {}),
             at: e.at,
             summary: e.summary ?? null,
             files: e.files ?? [],

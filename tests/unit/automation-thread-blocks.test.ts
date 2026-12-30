@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import { askClause, buildAskBlock, buildPreamble, THREAD_BLOCKS } from '../../src/lib/automations/runner.js';
 import { buildThreadMessagePreamble } from '../../src/lib/automations/verdict.js';
 import { reviewMismatch } from '../../src/lib/automations/store.js';
-import { THREAD_TEXT_MAX_CHARS, type AutomationManifest } from '../../src/lib/automations/types.js';
+import { OWNER_TEXT_MAX_CHARS, type AutomationManifest } from '../../src/lib/automations/types.js';
 import { threadsParts } from '../../dashboard/src/components/threads/threadsBody';
 import { parseViewBlock } from '../../dashboard/src/lib/chatViewSpec';
 import { parseChatActions } from '../../dashboard/src/components/sleepy/chat/chatActions';
@@ -98,15 +98,16 @@ describe('a card\'s report fits the thread reply cap', () => {
   it('the dashboard cap mirrors the server\'s', () => {
     const src = readFileSync(join(ROOT, 'dashboard/src/components/agents/AgentMessage.tsx'), 'utf-8');
     const m = /export const THREAD_REPLY_MAX_CHARS = (\d+);/.exec(src);
-    expect(Number(m?.[1])).toBe(THREAD_TEXT_MAX_CHARS);
+    expect(Number(m?.[1])).toBe(OWNER_TEXT_MAX_CHARS);
   });
 
   it('a long output keeps the command, the exit code and the NEWEST lines', () => {
     const tail = Array.from({ length: 40 }, (_, i) => `line ${i} ${'x'.repeat(120)}`).join('\n');
     const report = buildRunReport('npm run corpus:weekly -- --apply', { code: 1, tail, seconds: 12 }, { includeOutput: true });
-    expect(report.length).toBeGreaterThan(THREAD_TEXT_MAX_CHARS);
-    const fit = fitRunReport(report, THREAD_TEXT_MAX_CHARS);
-    expect(fit.length).toBeLessThanOrEqual(THREAD_TEXT_MAX_CHARS);
+    const max = 2000;
+    expect(report.length).toBeGreaterThan(max);
+    const fit = fitRunReport(report, max);
+    expect(fit.length).toBeLessThanOrEqual(max);
     expect(fit).toContain('$ npm run corpus:weekly -- --apply');
     expect(fit).toContain('exit 1');
     expect(fit).toContain('line 39');
@@ -116,6 +117,6 @@ describe('a card\'s report fits the thread reply cap', () => {
 
   it('a report that already fits is returned unchanged', () => {
     const report = buildRunReport('true', { code: 0, tail: 'ok', seconds: 1 }, { includeOutput: true });
-    expect(fitRunReport(report, THREAD_TEXT_MAX_CHARS)).toBe(report);
+    expect(fitRunReport(report, OWNER_TEXT_MAX_CHARS)).toBe(report);
   });
 });

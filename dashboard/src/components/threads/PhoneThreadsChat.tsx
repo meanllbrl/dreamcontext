@@ -123,7 +123,7 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
                 return (
                   <ThreadPostMessage key={it.key} testId={it.kind === 'mine' ? 'threads-chat-mine' : 'threads-chat-post'}
                     author={rowAuthor(p.author, p.project, t)} at={hhmm(p.at)}
-                    title={p.titleInBody ? undefined : p.title} body={p.body} attachedProject={p.attachedIn} files={p.files}
+                    title={p.titleInBody ? undefined : p.title} body={p.body} cut={p.cut} attachedProject={p.attachedIn} files={p.files}
                     priority={p.priority === 'priority'}
                     unread={!!seen} seen={seen && { ref: seen.ref, lastId: seen.last }}
                     onOpen={() => onThread(p.ref)}
@@ -136,7 +136,7 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
               return (
                 <ThreadPostMessage key={it.key} testId={reply ? 'threads-chat-reply' : 'threads-chat-mine'}
                   author={reply ? rowAuthor(reply.author, reply.project, t) : { ...ownerAuthor(byRef.get(it.ref), t), project: byRef.get(it.ref)?.project ?? row.vault }}
-                  at={hhmm(it.at)} body={it.text} files={reply?.files} sub={repliedTo(it.ref)}
+                  at={hhmm(it.at)} body={it.text} cut={reply?.cut} files={reply?.files} sub={repliedTo(it.ref)}
                   unread={!!it.seen} seen={it.seen && { ref: it.seen.ref, lastId: it.seen.last }}
                   onOpen={() => onThread(it.ref)}
                   actions={actionsOf({ ref: it.ref, author: reply?.author ?? null, project: reply?.project ?? row.vault, text: it.text })} />

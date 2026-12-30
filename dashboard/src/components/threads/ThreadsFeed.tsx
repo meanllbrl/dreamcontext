@@ -217,6 +217,7 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
                 at={hhmm(post.at)}
                 title={post.titleInBody ? undefined : post.title}
                 body={post.body}
+                cut={post.cut}
                 attachedProject={post.attachedIn}
                 files={post.files}
                 priority={post.priority === 'priority'}

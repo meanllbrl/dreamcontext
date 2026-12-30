@@ -174,7 +174,9 @@ function readBoard(contextRoot: string, v: unknown): string | null | undefined {
 /** What a human reads back for a message carrying `dcref:wb/…` tokens: each one as
  *  `[title]`. The thread stores this; the run re-expands the raw text fresh. */
 function displayText(contextRoot: string, text: string): string {
-  return expandBoardRefs(contextRoot, text, randomBytes(3).toString('hex')).display;
+  const shown = expandBoardRefs(contextRoot, text, randomBytes(3).toString('hex')).display;
+  // Titles can make it longer than what he typed: past the ceiling his own text is kept instead.
+  return shown.length > OWNER_TEXT_MAX_CHARS ? text : shown;
 }
 
 /**

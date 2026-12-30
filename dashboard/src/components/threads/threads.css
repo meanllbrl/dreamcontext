@@ -338,6 +338,7 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 .threads-window[data-phone] .th-stream .th-msg { padding: var(--space-2) 16px; }
 /* A long message, folded (LongMessage.tsx writes `data-long` and the cut; the phone only). The
    press reaches 44px with no height of its own. */
+.threads-window .th-cut { margin: var(--space-1) 0 0; font-size: var(--font-size-sm); color: var(--color-text-secondary); }
 .th-long-btn { display: none; }
 .threads-window[data-phone] .th-long[data-long]:not([data-open]) .th-long-clip {
   max-height: var(--th-fold); overflow: hidden;

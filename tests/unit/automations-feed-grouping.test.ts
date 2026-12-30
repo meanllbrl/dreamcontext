@@ -82,6 +82,13 @@ describe('one run becomes one message', () => {
     expect(m.key).toBe('digest::2026-09-20T18:00:00.000Z');
   });
 
+  it('a first post an older version cut carries its mark, any other none', () => {
+    const cut = { ...entry({ kind: 'agent', via: 'cli', text: 'Half a wo' }), cut: true as const };
+    expect(buildFeedMessage(contextRoot, MANIFEST, false, RUN, [cut], runEvent(), null).cut).toBe(true);
+    const later = [entry({ kind: 'agent', via: 'cli', text: 'Whole.' }), { ...entry({ kind: 'agent', via: 'cli', text: 'Half a wo' }), cut: true as const }];
+    expect(buildFeedMessage(contextRoot, MANIFEST, false, RUN, later, runEvent(), null).cut).toBeUndefined();
+  });
+
   it('a silent run falls back to its own opening result line — never a blank card', () => {
     const outputPath = join(contextRoot, 'automations', 'output', 'digest', '2026-09-20.md');
     mkdirSync(join(contextRoot, 'automations', 'output', 'digest'), { recursive: true });

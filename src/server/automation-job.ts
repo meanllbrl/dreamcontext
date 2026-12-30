@@ -13,7 +13,7 @@ import {
 import {
   resumeWithAnswer, resumeWithMessage, type TalkOutcome, type VerdictOptions,
 } from '../lib/automations/verdict.js';
-import type { BoardTurnInput, RunKind, RunStatus, SpawnModelOverride, ThreadEntry } from '../lib/automations/types.js';
+import { THREAD_TEXT_MAX_CHARS, type BoardTurnInput, type RunKind, type RunStatus, type SpawnModelOverride, type ThreadEntry } from '../lib/automations/types.js';
 import type { TaskRef } from '../lib/automations/runner.js';
 import type { AppRunBrief } from '../lib/apps/brief.js';
 import { processStart } from '../lib/agents/scorecard.js';
@@ -633,8 +633,10 @@ function settleReplyThread(
       const spokeSince = readThread(contextRoot, job.slug, { runId: job.runId })
         .some((e) => e.kind === 'agent' && e.id > job.entryId);
       if (!spokeSince) {
+        const long = outcome.result.length > THREAD_TEXT_MAX_CHARS;
         appendThreadEntry(contextRoot, job.slug, {
-          runId: job.runId, kind: 'agent', via: 'runner', text: outcome.result,
+          runId: job.runId, kind: 'agent', via: 'runner',
+          text: long ? `The answer is ${outcome.result.length} characters, too long to keep here. Open this run's chat to read it.` : outcome.result,
         });
       }
     }
