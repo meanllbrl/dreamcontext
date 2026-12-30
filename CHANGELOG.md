@@ -2,6 +2,13 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.46] - 2026-12-30
+
+Local build: long texts in Threads stay whole.
+
+- **Everything written into Threads is kept whole:** replies and a run's post are no longer cut at 2000 characters, and a drawing inside them is drawn whole. An older record that was cut says that the rest was not kept.
+- **A routine an app sets up keeps its condition.** It still waits for your approval, and the card shows the script.
+
 ## [0.50.45] - 2026-12-30
 
 Local build: an insight with several parts shows the right number.
