@@ -1175,6 +1175,26 @@ function postWidens(before: readonly string[] | undefined, next: readonly string
   return !!next && next.some((p) => !(before ?? []).includes(p));
 }
 
+/**
+ * The condition script of an APP's create. Only the gateway names an app, so a body without one
+ * (the dashboard's) that carries a condition is refused, never silently dropped: his save there
+ * shows no script. The store checks the script itself, and approves nothing: with no witness the
+ * routine waits for the owner's card (kosullu-otomasyon C2).
+ */
+function readAppCondition(body: Record<string, unknown>, app: string | undefined): { condition?: string; conditionWake?: boolean } {
+  const { condition, conditionWake } = body;
+  const hasScript = condition !== undefined && condition !== null;
+  const hasWake = conditionWake !== undefined && conditionWake !== null;
+  if (!hasScript && !hasWake) return {};
+  if (!app) {
+    throw new AutomationError('A condition cannot be set here: only an app\'s backend (dc.automations.create) or "dreamcontext automations create --condition" sets one.');
+  }
+  if (!hasScript) throw new AutomationError('conditionWake needs a condition.');
+  if (typeof condition !== 'string') throw new AutomationError('Invalid condition: expected a shell script as text.');
+  if (hasWake && typeof conditionWake !== 'boolean') throw new AutomationError('Invalid conditionWake: expected true or false.');
+  return { condition, ...(hasWake ? { conditionWake: conditionWake as boolean } : {}) };
+}
+
 function readTimeout(v: unknown): number | undefined {
   if (v === undefined || v === null) return undefined;
   const n = Number(v);
@@ -1272,12 +1292,12 @@ export async function createFromBody(
   body: Record<string, unknown>,
   app?: string,
 ): Promise<void> {
-  const appField = app ? { app } : {};
   try {
+    const appFields = { ...(app ? { app } : {}), ...readAppCondition(body, app) };
     const title = (str(body.title) ?? '').trim();
     if (!title) throw new AutomationError('Give the agent a name.');
     if (body.agent !== undefined) {
-      await createBoundFromBody(res, contextRoot, body, title, appField);
+      await createBoundFromBody(res, contextRoot, body, title, appFields);
       return;
     }
     const prompt = (str(body.prompt) ?? '').trim();
@@ -1322,7 +1342,7 @@ export async function createFromBody(
       timeoutMinutes: readTimeout(body.timeoutMinutes),
       prompt,
       whiteboard,
-      ...appField,
+      ...appFields,
     });
     // Same ordering as the CLI's create: the flow is derived and written
     // BEFORE approval, so the hash granted covers the exact manifest on disk.
@@ -1355,7 +1375,7 @@ async function createBoundFromBody(
   contextRoot: string,
   body: Record<string, unknown>,
   title: string,
-  appField: { app?: string } = {},
+  appFields: { app?: string; condition?: string; conditionWake?: boolean } = {},
 ): Promise<void> {
   const agentSlug = typeof body.agent === 'string' ? body.agent.trim() : '';
   if (!isSafeAutomationSlug(agentSlug)) throw new AutomationError('Pick the agent this automation runs as.');
@@ -1390,7 +1410,7 @@ async function createBoundFromBody(
     at: str(body.at) ?? '09:00',
     slots: readSlots(body.slots),
     timeoutMinutes: readTimeout(body.timeoutMinutes),
-    ...appField,
+    ...appFields,
   }, { approve: { now: new Date() } });
   sendJson(res, 200, { automation: summarize(projectRoot, contextRoot, manifest) });
 }
